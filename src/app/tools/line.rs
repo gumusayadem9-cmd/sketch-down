@@ -2,6 +2,7 @@
 
 use super::{Pointer, Tool, ToolInfo};
 use crate::app::App;
+use crate::app::infer::Lines;
 use crate::app::snap::Snapping;
 use eframe::egui::{Key, Painter};
 use glam::DVec3;
@@ -41,6 +42,9 @@ impl Line {
         true
     }
     fn finish_typed(&mut self, app: &mut App, from: DVec3, towards: DVec3, text: &str) -> bool {
+        if let Some(to) = app.coordinates(text, from) {
+            return self.finish(app, from, to);
+        }
         let len = app.unit.parse(text);
         let Some(d) = len.and_then(|l| app.frame().along(towards - from, l)) else { return false };
         self.finish(app, from, from + d)
@@ -50,11 +54,11 @@ impl Line {
 impl Tool for Line {
     fn hint(&self) -> (&'static str, &'static str) {
         if self.from.is_none() {
-            ("Başlangıç noktasını tıkla", "Click the start point")
+            ("Başlangıç noktasını tıkla · Ok tuşları: eksene kilitle", "Click the start point · Arrows: lock axis")
         } else {
             (
-                "Bitişi tıkla ya da uzunluk yaz + Enter · Ok tuşları: eksene kilitle · Esc: bitir",
-                "Click the end, or type a length + Enter · Arrows: lock axis · Esc: finish",
+                "Bitişi tıkla ya da yaz: uzunluk, [x;y;z], <x;y;z> · Oklar: eksen · ↓: paralel/dik · Shift: yönü tut · Alt: çıkarım · Esc: bitir",
+                "Click the end or type a length, [x,y,z], <x,y,z> · Arrows: axis · ↓: parallel/square · Shift: hold direction · Alt: inference · Esc: finish",
             )
         }
     }
@@ -67,10 +71,23 @@ impl Tool for Line {
         }
     }
     fn typed(&mut self, app: &mut App, text: &str, e: &Pointer) -> bool {
-        self.from.is_some_and(|from| self.finish_typed(app, from, e.snap.p, text))
+        let Some(from) = self.from else { return false };
+        // While the pointer has not left the end of the last segment, that is what is meant.
+        let just_drawn = app.retypable && self.last.is_some_and(|l| l.1 == from);
+        if just_drawn && app.dist(from, e.snap.p) < 1e-4 {
+            return false;
+        }
+        self.finish_typed(app, from, e.snap.p, text)
     }
     fn retyped(&mut self, app: &mut App, text: &str) -> bool {
         self.last.is_some_and(|(a, b)| self.finish_typed(app, a, b, text))
+    }
+    fn alt(&mut self, app: &mut App) {
+        app.infer.lines = match app.infer.lines {
+            Lines::All => Lines::None,
+            Lines::None => Lines::Relations,
+            Lines::Relations => Lines::All,
+        };
     }
     fn cancel(&mut self, _: &mut App) {
         self.from = None;

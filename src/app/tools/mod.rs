@@ -5,6 +5,7 @@
 
 mod circle;
 mod erase;
+pub mod lasso;
 mod line;
 mod measure;
 pub mod move_tool;
@@ -22,7 +23,7 @@ use eframe::egui::{CursorIcon, Key, Modifiers, Painter, Pos2};
 
 /// The toolbar, top to bottom; the inner lists are its sections.
 pub static TOOLS: &[&[&ToolInfo]] = &[
-    &[&select::INFO],
+    &[&select::INFO, &lasso::INFO],
     &[&line::INFO, &rect::INFO, &circle::INFO],
     &[&push_pull::INFO, &move_tool::INFO, &erase::INFO],
     &[&paint::INFO, &measure::INFO],
@@ -81,6 +82,8 @@ pub trait Tool {
     }
     /// Ctrl was tapped.
     fn ctrl(&mut self, _app: &mut App) {}
+    /// Alt was tapped.
+    fn alt(&mut self, _app: &mut App) {}
     /// Abandons the operation in progress, putting a previewed document back.
     /// Must leave the tool ready for a fresh start.
     fn cancel(&mut self, _app: &mut App) {}
@@ -131,6 +134,7 @@ impl App {
         if let Some(i) = self.tools.iter().position(|t| std::ptr::eq(t.0, info)) {
             self.cancel();
             self.active = i;
+            self.infer.lines = Default::default();
             self.note.clear();
         }
     }

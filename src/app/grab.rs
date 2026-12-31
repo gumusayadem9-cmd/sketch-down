@@ -35,7 +35,7 @@ impl Grab {
             if let Some((v, _)) = corner {
                 verts = HashSet::from([v]);
             } else {
-                items = app.item_at(e.pos).into_iter().collect();
+                items = app.unit_at(e.pos);
                 verts = app.item_verts(&items);
             }
         }
@@ -129,7 +129,7 @@ pub fn inst_edges(doc: &Doc, i: &Inst) -> Vec<(DVec3, DVec3)> {
 }
 fn model_edges(m: &Model, xf: &DAffine3) -> Vec<(DVec3, DVec3)> {
     let at = |v| xf.transform_point3(m.v(v));
-    m.edges().filter(|(_, e)| !e.soft).map(|(_, e)| (at(e.a), at(e.b))).collect()
+    m.edges().filter(|(_, e)| e.visible()).map(|(_, e)| (at(e.a), at(e.b))).collect()
 }
 
 impl App {

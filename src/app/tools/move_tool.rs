@@ -84,7 +84,7 @@ impl Tool for Move {
             State::Drag { grab, .. } => self.finish(app, grab),
             State::Place { def, .. } => {
                 if app.doc.can_place(def) {
-                    app.edit_doc(|d| d.insts.push(Inst { def, xf: DAffine3::from_translation(e.snap.p) }));
+                    app.edit_doc(|d| d.insts.push(Inst::new(def, DAffine3::from_translation(e.snap.p))));
                     app.sel = HashSet::from([Item::Inst(app.doc.insts.len() as u32 - 1)]);
                 }
             }

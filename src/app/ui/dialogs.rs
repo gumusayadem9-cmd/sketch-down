@@ -48,12 +48,16 @@ impl App {
             }
             for (k, tr, en) in [
                 ("→ ← ↑", "X / Y / Z eksenine kilitle", "Lock to X / Y / Z"),
+                ("↓", "Son gösterilen kenara paralel / dik", "Parallel / square to the last edge"),
+                ("Shift", "Çizerken yönü tut", "Hold the direction while drawing"),
+                ("Shift+Boşluk", "Kementle seç", "Lasso select"),
+                ("Ctrl+T", "Seçimi kaldır", "Select none"),
                 ("0-9 Enter", "Tam ölçü gir (2,5 · 250cm · 3;4)", "Exact size (2.5 · 250cm · 3;4)"),
                 ("Ctrl+G", "Grup yap", "Make group"),
                 ("G", "Bileşen yap", "Make component"),
                 ("Ctrl+Shift+G", "Grubu dağıt", "Explode group"),
                 ("Ctrl", "Taşırken kopyala", "Copy while moving"),
-                ("Z", "Tümünü göster", "Zoom to fit"),
+                ("Shift+Z", "Tümünü göster", "Zoom to fit"),
                 ("Esc", "İptal", "Cancel"),
             ] {
                 ui.monospace(k);

@@ -1,7 +1,6 @@
 //! What the tools that draw a closed shape on a plane have in common.
 
 use super::Pointer;
-use crate::app::snap::{AXES, Kind};
 use crate::app::{App, PREVIEW};
 use crate::geom::{Plane, newell};
 use eframe::egui::{Painter, Stroke};
@@ -21,14 +20,13 @@ impl Start {
     }
     /// Normal of the drawing plane; an arrow key turns it.
     pub fn normal(&self, app: &App) -> DVec3 {
-        app.lock.map_or(self.n, |i| AXES[i])
+        app.lock_normal().unwrap_or(self.n)
     }
     /// The pointer's snap brought into the drawing plane.
     pub fn to(&self, app: &App, e: &Pointer) -> DVec3 {
         let pl = Plane::new(self.from, self.normal(app));
-        let snapped = matches!(e.snap.kind, Kind::End | Kind::Mid | Kind::Edge);
         match app.on_plane(e.pos, &pl) {
-            Some(p) if !snapped => p,
+            Some(p) if !e.snap.kind.exact() => p,
             _ => e.snap.p - pl.n * pl.dist(e.snap.p),
         }
     }

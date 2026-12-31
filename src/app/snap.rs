@@ -3,13 +3,17 @@
 //! Scenes, camera and rays live in the world, so distances on screen and along
 //! rays compare directly. Results are given in the coordinates of the group being
 //! edited, whose own axes are the ones inferred and locked to.
+//!
+//! This file finds the geometry under the pointer and decides between inferences;
+//! `infer` knows the lines and planes the pointer can be guided by.
 
 use super::App;
 use super::grab::Grab;
+use super::infer::{Bound, Rail};
 use crate::frame::Frame;
 use crate::geom::{EPS, Plane, Ray, segment_cross};
 use crate::render::{Hit, Item};
-use eframe::egui::{Color32, Pos2};
+use eframe::egui::{Color32, Pos2, Rect, vec2};
 use glam::DVec3;
 
 pub const AXES: [DVec3; 3] = [DVec3::X, DVec3::Y, DVec3::Z];
@@ -20,10 +24,43 @@ pub const AXIS_COLORS: [Color32; 3] =
 pub enum Kind {
     End,
     Mid,
+    /// Centre of a circle or arc whose rim was hovered before.
+    Center,
+    /// Where an edge crosses another edge or a face.
+    Cross,
     Edge,
     Face,
+    /// On the axis through the anchor.
     Axis(usize),
+    /// In line, along an axis, with a point hovered before.
+    From(usize),
+    /// On a line through the anchor that relates to an edge, face or point hovered before.
+    Along(Rel),
     Free,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Rel {
+    Parallel,
+    Perpendicular,
+    /// Continues the edge.
+    Extension,
+    /// At right angles to a face.
+    Normal,
+    /// Towards a point, kept with Shift.
+    Through,
+}
+
+impl Kind {
+    /// The snapped point itself is meant, not just the place where the pointer's ray ends.
+    /// Tools that bring the pointer into a plane of their own should project such points.
+    pub fn exact(self) -> bool {
+        !matches!(self, Kind::Face | Kind::Axis(_) | Kind::Free)
+    }
+    /// One particular point of the geometry.
+    pub fn point(self) -> bool {
+        matches!(self, Kind::End | Kind::Mid | Kind::Center | Kind::Cross)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -32,6 +69,27 @@ pub struct Snap {
     pub kind: Kind,
     /// Normal of the surface under the pointer.
     pub n: Option<DVec3>,
+    /// What the inference is based on.
+    pub via: Via,
+}
+
+/// Details of an inference, mostly for showing it. Points are active ones.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Via {
+    /// Owner of the geometry found, unless that is the active model.
+    pub owner: Option<Item>,
+    /// The edge it is on or refers to.
+    pub edge: Option<[DVec3; 2]>,
+    /// The active face it is on or refers to.
+    pub face: Option<u32>,
+    /// Points hovered before that it is in line with, and the axis along which.
+    pub from: [Option<(DVec3, usize)>; 2],
+    /// The line it is on, as a point and a direction.
+    pub rail: Option<(DVec3, DVec3)>,
+    /// The line or plane is locked.
+    pub locked: bool,
+    /// Point of the geometry under the pointer that was brought onto what is locked.
+    pub foot: Option<DVec3>,
 }
 
 /// What a tool wants from the inference.
@@ -39,7 +97,7 @@ pub struct Snap {
 pub struct Snapping<'a> {
     /// The point the operation started from.
     pub anchor: Option<DVec3>,
-    /// Infer and lock to the axes through the anchor.
+    /// Infer and lock to lines through the anchor, such as the axes.
     pub axes: bool,
     /// Geometry being dragged must not attract the pointer.
     pub held: Option<&'a Grab>,
@@ -49,7 +107,7 @@ impl Snapping<'_> {
     fn moving(&self) -> Option<&Grab> {
         self.held.filter(|g| !g.copying())
     }
-    fn skips_vert(&self, v: u32) -> bool {
+    pub fn skips_vert(&self, v: u32) -> bool {
         self.moving().is_some_and(|g| g.verts.contains(&v))
     }
     fn skips(&self, app: &App, i: Item) -> bool {
@@ -102,37 +160,14 @@ impl App {
     // ---- picking ------------------------------------------------------------------
 
     fn raycast(&self, ray: &Ray, skip: impl Fn(Item) -> bool) -> Option<Hit> {
-        match (self.scene.raycast(ray, &skip), self.rest.raycast(ray, &skip)) {
-            // A face drawn on a group's surface is as far away as the group; it wins.
-            (Some(own), Some(other)) if other.t < own.t * (1.0 - 1e-6) - EPS => Some(other),
-            (own, other) => own.or(other),
-        }
-    }
-    fn hidden(&self, world: DVec3, skip: &impl Fn(Item) -> bool) -> bool {
-        let v = world - self.camera.eye;
-        let len = v.length();
-        let hit = self.raycast(&Ray { o: self.camera.eye, d: v / len }, skip);
-        hit.is_some_and(|h| h.t < len * (1.0 - 1e-4) - 1e-4)
+        nearer(self.scene.raycast(ray, &skip), self.rest.raycast(ray, &skip))
     }
     /// The edge under the pointer: one of the active model, or its owner when it lies elsewhere.
     pub fn edge_at(&self, pos: Pos2) -> Option<Item> {
-        let (ray, f, m) = (self.ray(pos), self.frame(), &self.doc.model);
-        let own = m
-            .edges()
-            .filter(|(_, e)| !e.soft)
-            .map(|(i, e)| (Item::Edge(i), f.world(m.v(e.a)), f.world(m.v(e.b))));
-        let mut c: Vec<(f32, Item, DVec3)> = own
-            .chain(self.rest.edges.iter().map(|e| (e.0, e.1, e.2)))
-            .filter_map(|(i, a, b)| {
-                let [p, q] = self.camera.project_seg(a, b, self.rect)?;
-                let d = seg_dist(pos, p, q);
-                let len = a.distance(b);
-                let s = ray.closest_on_line(a, (b - a) / len).unwrap_or(0.0);
-                (d < 7.0).then(|| (d, i, a + (b - a) / len * s.clamp(0.0, len)))
-            })
-            .collect();
-        c.sort_by(|a, b| a.0.total_cmp(&b.0));
-        c.into_iter().take(8).find(|x| !self.hidden(x.2, &|_| false)).map(|x| x.1)
+        let ctx = Snapping::default();
+        let probe = Probe::new(self, pos, &ctx);
+        let mut near = probe.edges.iter().filter(|e| e.d < 7.0).take(8);
+        near.find(|e| !probe.covered(e.at)).map(|e| e.owner.unwrap_or(Item::Edge(e.id)))
     }
     pub fn surface_at(&self, pos: Pos2) -> Option<Item> {
         self.raycast(&self.ray(pos), |_| false).map(|h| h.item)
@@ -168,131 +203,392 @@ impl App {
     // ---- inference -------------------------------------------------------------------
 
     pub fn snap(&self, pos: Pos2, ctx: &Snapping) -> Snap {
-        let free = self.snap_free(pos, ctx);
-        let (Some(a), Some(i), true) = (ctx.anchor, self.lock, ctx.axes) else { return free };
-        if let Some(p) = self.axis_meets_edge(pos, a, i, ctx) {
-            return Snap { p, kind: Kind::Axis(i), n: None };
+        let probe = Probe::new(self, pos, ctx);
+        let mut base = Base::new(&probe);
+        base.n = self.held_normal(ctx).or(base.n);
+        match self.bound(ctx, base.n) {
+            Some(Bound::Rail(r)) => return probe.on_locked_rail(r, &base),
+            Some(Bound::Plane(pl, mut via)) => {
+                let found = base.point.or(base.edge);
+                (via.locked, via.foot) = (true, found.map(|s| s.p));
+                let p = found.map(|s| s.p - pl.n * pl.dist(s.p)).or_else(|| self.on_plane(pos, &pl));
+                let p = p.unwrap_or(pl.n * pl.d);
+                return Snap { p, kind: Kind::Face, n: Some(pl.n), via };
+            }
+            None => {}
         }
-        let s = match free.kind {
-            Kind::Free | Kind::Axis(_) => self.along_line(pos, a, AXES[i]).unwrap_or(0.0),
-            _ => (free.p - a).dot(AXES[i]),
+        if let Some(s) = base.point {
+            return Snap { n: base.n, ..s };
+        }
+        let guided = |rails: Vec<(Rail, f32)>| {
+            let near = rails.into_iter().filter_map(|(r, bias)| {
+                let p = r.o + r.d * self.along_line(pos, r.o, r.d)?;
+                Some((probe.near(self.frame().world(p), 9.0)? + bias, r, p))
+            });
+            let (_, r, p) = near.min_by(|x, y| x.0.total_cmp(&y.0))?;
+            Some(probe.on_rail(r, &base).unwrap_or(r.snap(p, base.n_at(p))))
         };
-        Snap { p: a + AXES[i] * s, kind: Kind::Axis(i), n: None }
-    }
-
-    /// Hard edges tools can refer to, in the world: the active model's and those of its surroundings.
-    fn snap_edges<'a>(&'a self, ctx: &'a Snapping) -> impl Iterator<Item = (DVec3, DVec3, bool)> + 'a {
-        let (m, f) = (&self.doc.model, self.frame());
-        let own = m
-            .edges()
-            .filter(|(_, e)| !e.soft && !ctx.skips_vert(e.a) && !ctx.skips_vert(e.b))
-            .map(move |(_, e)| (f.world(m.v(e.a)), f.world(m.v(e.b)), e.curve));
-        own.chain(self.rest.edges.iter().filter(|e| !ctx.skips(self, e.0)).map(|e| (e.1, e.2, e.3)))
-    }
-
-    /// Where the axis through `a` crosses an edge near the pointer, so lines end exactly on it.
-    fn axis_meets_edge(&self, pos: Pos2, a: DVec3, axis: usize, ctx: &Snapping) -> Option<DVec3> {
+        // An edge crossing the line is still respected.
+        if let Some(s) = guided(self.axis_rails(ctx)) {
+            return s;
+        }
+        if let Some(s) = probe.square_to_edge() {
+            return Snap { n: base.n, ..s };
+        }
+        if let Some(s) = guided(self.other_rails(ctx, base.n)) {
+            return s;
+        }
+        if let Some(s) = base.edge {
+            return Snap { n: base.n, ..s };
+        }
         let f = self.frame();
-        self.snap_edges(ctx)
-            .filter_map(|(p, q, _)| {
-                let [x, y] = self.camera.project_seg(p, q, self.rect)?;
-                if seg_dist(pos, x, y) > 12.0 {
-                    return None;
-                }
-                // Local, because the result has to weld there.
-                let (p, q) = (f.local(p), f.local(q));
-                let (s, t) = segment_cross(a, a + AXES[axis], p, q)?;
-                let (c, on) = (a + AXES[axis] * s, p + (q - p) * t);
-                let hits = (-1e-9..=1.0 + 1e-9).contains(&t) && c.distance(on) < EPS && s.abs() > EPS;
-                let d = self.camera.project(f.world(on), self.rect)?.distance(pos);
-                (hits && d < 12.0).then_some((d, on))
-            })
-            .min_by(|x, y| x.0.total_cmp(&y.0))
-            .map(|x| x.1)
+        if let Some(h) = base.hit {
+            let mut via = Via::default();
+            match h.item {
+                Item::Face(i) => via.face = Some(i),
+                other => via.owner = Some(other),
+            }
+            return Snap { p: f.local(probe.ray.at(h.t)), kind: Kind::Face, n: base.n, via };
+        }
+        let p = self.empty_space(&probe.ray, f.world(ctx.anchor.unwrap_or(DVec3::ZERO)));
+        Snap { p: f.local(p), kind: Kind::Free, n: base.n, via: Via::default() }
+    }
+}
+
+/// A face drawn on a group's surface is as far away as the group; it wins.
+fn nearer(own: Option<Hit>, other: Option<Hit>) -> Option<Hit> {
+    match (own, other) {
+        (Some(a), Some(b)) if b.t < a.t * (1.0 - 1e-6) - EPS => Some(b),
+        (a, b) => a.or(b),
+    }
+}
+
+/// An edge close to the pointer, in the world.
+struct Near {
+    /// Distance on screen.
+    d: f32,
+    id: u32,
+    owner: Option<Item>,
+    a: DVec3,
+    b: DVec3,
+    /// The point of it that is under the pointer.
+    at: DVec3,
+}
+
+/// Everything around the pointer's ray, collected once so that the many questions
+/// an inference asks need not go through the whole scene again.
+struct Probe<'a> {
+    app: &'a App,
+    ctx: &'a Snapping<'a>,
+    f: Frame,
+    pos: Pos2,
+    ray: Ray,
+    /// World size of the neighbourhood at the ray's origin, and its growth along the ray.
+    reach: (f64, f64),
+    /// Nearest first.
+    edges: Vec<Near>,
+    tris: Vec<(Item, [DVec3; 3])>,
+}
+
+/// How far from the pointer, in screen points, anything can matter.
+const AROUND: f32 = 14.0;
+
+impl<'a> Probe<'a> {
+    fn new(app: &'a App, pos: Pos2, ctx: &'a Snapping<'a>) -> Self {
+        let ray = app.ray(pos);
+        let sides = [vec2(AROUND, 0.0), vec2(0.0, AROUND)].map(|v| app.ray(pos + v));
+        let start: f64 = sides.iter().map(|r| r.o.distance(ray.o)).sum();
+        let grow: f64 = sides.iter().map(|r| r.at(1.0).distance(ray.at(1.0))).sum::<f64>() - start;
+        let mut s = Self {
+            app,
+            ctx,
+            f: app.frame(),
+            pos,
+            ray,
+            reach: (start, grow),
+            edges: vec![],
+            tris: vec![],
+        };
+        s.collect();
+        s
+    }
+    /// World size of the neighbourhood at `t` along the ray.
+    fn reach_at(&self, t: f64) -> f64 {
+        self.reach.0 + self.reach.1 * t.max(0.0)
+    }
+    /// False only for spheres that are certainly out of the neighbourhood.
+    fn touches(&self, c: DVec3, r: f64) -> bool {
+        let v = c - self.ray.o;
+        let t = v.dot(self.ray.d);
+        let lim = r + self.reach_at(t + r);
+        t > -r && v.length_squared() - t * t <= lim * lim
+    }
+    fn collect(&mut self) {
+        let (app, ctx, m) = (self.app, self.ctx, &self.app.doc.model);
+        let mut edges = vec![];
+        let mut add = |id, owner: Option<Item>, a: DVec3, b: DVec3| {
+            if !self.touches((a + b) * 0.5, a.distance(b) * 0.5) {
+                return;
+            }
+            let Some([p, q]) = app.camera.project_seg(a, b, app.rect) else { return };
+            let on = closest(self.pos, p, q);
+            let d = on.distance(self.pos);
+            if d > AROUND {
+                return;
+            }
+            let held = match owner {
+                Some(o) => ctx.skips(app, o),
+                None => m.edge(id).is_none_or(|e| ctx.skips_vert(e.a) || ctx.skips_vert(e.b)),
+            };
+            if !held {
+                let len = a.distance(b);
+                let s = app.ray(on).closest_on_line(a, (b - a) / len).unwrap_or(0.0);
+                edges.push(Near { d, id, owner, a, b, at: a + (b - a) / len * s.clamp(0.0, len) });
+            }
+        };
+        app.scene.own_edges.iter().for_each(|e| add(e.0, None, e.1, e.2));
+        app.rest.edges.iter().for_each(|e| add(0, Some(e.0), e.1, e.2));
+        edges.sort_by(|a, b| a.d.total_cmp(&b.d));
+        let mut tris = vec![];
+        for (i, t) in app.scene.pick.iter().chain(&app.rest.pick) {
+            let c = (t[0] + t[1] + t[2]) / 3.0;
+            let r = t.iter().map(|v| v.distance_squared(c)).fold(0.0, f64::max).sqrt();
+            if self.touches(c, r) && !ctx.skips(app, *i) {
+                tris.push((*i, *t));
+            }
+        }
+        (self.edges, self.tris) = (edges, tris);
     }
 
-    fn snap_free(&self, pos: Pos2, ctx: &Snapping) -> Snap {
-        let (m, f, ray) = (&self.doc.model, self.frame(), self.ray(pos));
-        let skip = |i: Item| ctx.skips(self, i);
-        let near = |world: DVec3, r: f32| {
-            self.camera.project(world, self.rect).map(|q| q.distance(pos)).filter(|d| *d < r)
+    /// Distance on screen from the pointer to a world point, if below `r`.
+    fn near(&self, world: DVec3, r: f32) -> Option<f32> {
+        self.app.camera.project(world, self.app.rect).map(|q| q.distance(self.pos)).filter(|d| *d < r)
+    }
+    fn cast(&self, ray: &Ray) -> Option<Hit> {
+        let (mut own, mut other): (Option<Hit>, Option<Hit>) = (None, None);
+        for (item, [a, b, c]) in &self.tris {
+            let best = if matches!(item, Item::Face(_)) { &mut own } else { &mut other };
+            if let Some(t) = ray.triangle(*a, *b, *c)
+                && best.is_none_or(|h| t < h.t)
+            {
+                *best = Some(Hit { t, item: *item, n: (*b - *a).cross(*c - *a).normalize_or(DVec3::Z) });
+            }
+        }
+        nearer(own, other)
+    }
+    /// Whether something lies in front of a point of the neighbourhood.
+    fn covered(&self, world: DVec3) -> bool {
+        let v = world - self.app.camera.eye;
+        let len = v.length();
+        let hit = self.cast(&Ray { o: self.app.camera.eye, d: v / len });
+        hit.is_some_and(|h| h.t < len * (1.0 - 1e-4) - 1e-4)
+    }
+    /// Endpoints in active coordinates; those of the active model as they are, so that results weld exactly.
+    fn local(&self, e: &Near) -> [DVec3; 2] {
+        let m = &self.app.doc.model;
+        match m.edge(e.id) {
+            Some(own) if e.owner.is_none() => [m.v(own.a), m.v(own.b)],
+            _ => [self.f.local(e.a), self.f.local(e.b)],
+        }
+    }
+    /// Where the line crosses faces near the pointer: distance on screen and world point.
+    fn pierced(&self, o: DVec3, dir: DVec3, r: f32) -> impl Iterator<Item = (f32, DVec3)> + '_ {
+        self.tris.iter().filter_map(move |(_, [a, b, c])| {
+            let n = (*b - *a).cross(*c - *a).normalize_or_zero();
+            let k = n.dot(dir);
+            // Lines within the face do not cross it.
+            if k.abs() < 1e-6 {
+                return None;
+            }
+            let p = o + dir * (n.dot(*a - o) / k);
+            let d = self.near(p, r)?;
+            Ray { o: p - n, d: n }.triangle(*a, *b, *c)?;
+            (!self.covered(p)).then_some((d, p))
+        })
+    }
+
+    // ---- along a line ---------------------------------------------------------------
+
+    /// The place on the line where it meets an edge, a face or the level of a point hovered before.
+    fn on_rail(&self, r: Rail, base: &Base) -> Option<Snap> {
+        let gap = EPS / r.d.length();
+        let edges = self.edges.iter().filter(|e| e.d < 12.0).filter_map(|e| {
+            let [p, q] = self.local(e);
+            let (s, t) = segment_cross(r.o, r.o + r.d, p, q)?;
+            let on = p + (q - p) * t;
+            let hits = (-1e-9..=1.0 + 1e-9).contains(&t) && r.at(s).distance(on) < EPS && s.abs() > gap;
+            hits.then_some((self.near(self.f.world(on), 12.0)?, on))
+        });
+        if let Some((_, p)) = edges.min_by(|x, y| x.0.total_cmp(&y.0)) {
+            return Some(r.snap(p, base.n_at(p)));
+        }
+        let (o, dir) = (self.f.world(r.o), self.f.vector(r.d).normalize());
+        let faces = self.pierced(o, dir, 8.0).filter(|x| x.1.distance(o) > EPS);
+        if let Some((_, p)) = faces.min_by(|x, y| x.0.total_cmp(&y.0)) {
+            let p = r.foot(&self.f, self.f.local(p));
+            return Some(r.snap(p, base.n_at(p)));
+        }
+        let level = self.app.levels(r).filter_map(|(q, axis, p)| {
+            Some((self.near(self.f.world(p), 9.0)?, q, axis, p))
+        });
+        let (_, q, axis, p) = level.min_by(|x, y| x.0.total_cmp(&y.0))?;
+        let mut s = r.snap(p, base.n_at(p));
+        let free = s.via.from.iter_mut().find(|x| x.is_none());
+        free.into_iter().for_each(|x| *x = Some((q, axis)));
+        Some(s)
+    }
+    /// On a locked line, whatever is under the pointer shows how far to go.
+    fn on_locked_rail(&self, mut r: Rail, base: &Base) -> Snap {
+        r.via.locked = true;
+        let onto = |s: &Snap| {
+            let mut on = r.snap(r.foot(&self.f, s.p), None);
+            on.via.foot = Some(s.p).filter(|p| self.f.dist(*p, on.p) > EPS);
+            on
         };
-        // Candidates are (screen distance, local, world).
-        let closest_visible = |mut c: Vec<(f32, DVec3, DVec3)>| {
-            c.sort_by(|a, b| a.0.total_cmp(&b.0));
-            c.into_iter().take(8).find(|x| !self.hidden(x.2, &skip)).map(|x| x.1)
-        };
-        let hit = self.raycast(&ray, skip);
+        if let Some(s) = &base.point {
+            return onto(s);
+        }
+        if let Some(s) = self.on_rail(r, base) {
+            return Snap { n: None, ..s };
+        }
+        let along = self.app.along_line(self.pos, r.o, r.d).map(|s| r.at(s));
+        // Close to the line the pointer means the line itself.
+        if let Some(p) = along
+            && self.near(self.f.world(p), 9.0).is_some()
+        {
+            return r.snap(p, None);
+        }
+        if let Some(s) = &base.edge {
+            return onto(s);
+        }
+        match (base.hit, along) {
+            (Some(h), _) => r.snap(r.foot(&self.f, self.f.local(self.ray.at(h.t))), None),
+            (None, p) => r.snap(p.unwrap_or(r.o), None),
+        }
+    }
+    /// The foot of the anchor's perpendicular on the edge under the pointer.
+    fn square_to_edge(&self) -> Option<Snap> {
+        let a = self.ctx.anchor.filter(|_| self.ctx.axes && self.app.infer.relations())?;
+        let from = self.f.world(a);
+        self.edges.iter().filter(|e| e.d < 8.0).find_map(|e| {
+            let u = e.b - e.a;
+            let t = (from - e.a).dot(u) / u.length_squared();
+            let on = e.a + u * t;
+            let ok = (0.0..=1.0).contains(&t) && on.distance(from) > EPS;
+            if !ok || self.near(on, 8.0).is_none() || self.covered(on) {
+                return None;
+            }
+            let ends = self.local(e);
+            let p = ends[0] + (ends[1] - ends[0]) * t;
+            let via = Via { owner: e.owner, edge: Some(ends), rail: Some((a, p - a)), ..Via::default() };
+            Some(Snap { p, kind: Kind::Along(Rel::Perpendicular), n: None, via })
+        })
+    }
+}
+
+/// What lies under the pointer, before lines through the anchor come into play.
+struct Base {
+    hit: Option<Hit>,
+    n: Option<DVec3>,
+    /// Plane that an operation starting now would be on.
+    surface: Option<Plane>,
+    point: Option<Snap>,
+    edge: Option<Snap>,
+}
+
+impl Base {
+    fn new(q: &Probe) -> Self {
+        let (app, f, m) = (q.app, &q.f, &q.app.doc.model);
+        let hit = q.cast(&q.ray);
         let n = hit.map(|h| match h.item {
             Item::Face(i) => m.face(i).map_or(DVec3::Z, |f| f.n),
             _ => f.local_normal(h.n),
         });
-
-        // Active points are used as they are, so that they weld exactly.
-        let own = m.verts().filter(|(i, _)| !ctx.skips_vert(*i)).map(|(_, p)| (p, 10.0));
-        let marks = [(DVec3::ZERO, 10.0)].into_iter().chain(ctx.anchor.map(|a| (a, 6.0)));
-        let mut ends: Vec<_> = own
-            .chain(marks)
-            .filter_map(|(p, r)| {
-                let w = f.world(p);
-                Some((near(w, r)?, p, w))
-            })
-            .collect();
-        let around = self.rest.verts.iter().filter(|v| !skip(v.0));
-        ends.extend(around.filter_map(|v| Some((near(v.1, 10.0)?, f.local(v.1), v.1))));
-        if let Some(p) = closest_visible(ends) {
-            return Snap { p, kind: Kind::End, n };
+        let start = hit.zip(n).filter(|_| q.ctx.anchor.is_none());
+        let surface = start.map(|(h, n)| Plane::new(f.local(q.ray.at(h.t)), n));
+        Self { hit, n, surface, point: Self::point(q, app, f), edge: Self::edge(q) }
+    }
+    /// The surface's normal, unless something is about to start next to the surface.
+    fn n_at(&self, p: DVec3) -> Option<DVec3> {
+        self.n.filter(|_| self.surface.is_none_or(|s| s.contains(p)))
+    }
+    fn point(q: &Probe, app: &App, f: &Frame) -> Option<Snap> {
+        let snap = |p, kind, owner, edge| Snap { p, kind, n: None, via: Via { owner, edge, ..Via::default() } };
+        // Candidates are (screen distance, world, result).
+        let closest_visible = |mut c: Vec<(f32, DVec3, Snap)>| {
+            c.sort_by(|a, b| a.0.total_cmp(&b.0));
+            c.into_iter().take(8).find(|x| !q.covered(x.1)).map(|x| x.2)
+        };
+        let m = &app.doc.model;
+        let own = app.scene.own_verts.iter().filter(|(v, w)| q.touches(*w, 0.0) && !q.ctx.skips_vert(*v));
+        let own = own.filter_map(|(v, w)| Some((q.near(*w, 10.0)?, *w, snap(m.v(*v), Kind::End, None, None))));
+        let marks = [(DVec3::ZERO, 10.0)].into_iter().chain(q.ctx.anchor.map(|a| (a, 6.0)));
+        let marks = marks.filter_map(|(p, r)| Some((q.near(f.world(p), r)?, f.world(p), snap(p, Kind::End, None, None))));
+        let around = app.rest.verts.iter().filter(|v| q.touches(v.1, 0.0) && !q.ctx.skips(app, v.0));
+        let around = around.filter_map(|v| Some((q.near(v.1, 10.0)?, v.1, snap(f.local(v.1), Kind::End, Some(v.0), None))));
+        if let Some(s) = closest_visible(own.chain(marks).chain(around).collect()) {
+            return Some(s);
         }
-        let (mut mids, mut on) = (vec![], vec![]);
-        for (a, b, curve) in self.snap_edges(ctx) {
-            let Some([p, q]) = self.camera.project_seg(a, b, self.rect) else { continue };
-            let d = seg_dist(pos, p, q);
-            if d > 8.0 {
-                continue;
+        let on: Vec<&Near> = q.edges.iter().filter(|e| e.d < 8.0).take(12).collect();
+        let mut cross = vec![];
+        for (i, e) in on.iter().enumerate() {
+            let owner = e.owner;
+            for g in &on[..i] {
+                let Some((s, t)) = segment_cross(e.a, e.b, g.a, g.b) else { continue };
+                let p = e.a + (e.b - e.a) * s;
+                let both = [s, t].iter().all(|x| (0.0..=1.0).contains(x)) && p.distance(g.a + (g.b - g.a) * t) < EPS;
+                if both && let Some(d) = q.near(p, 9.0) {
+                    cross.push((d, p, snap(f.local(p), Kind::Cross, owner.and(g.owner), None)));
+                }
             }
-            let c = (a + b) * 0.5;
-            if !curve && let Some(d) = near(c, 8.0) {
-                mids.push((d, f.local(c), c));
-            }
-            let len = a.distance(b);
-            if let Some(s) = ray.closest_on_line(a, (b - a) / len) {
-                let p = a + (b - a) / len * s.clamp(0.0, len);
-                on.push((d, f.local(p), p));
-            }
-        }
-        if let Some(p) = closest_visible(mids) {
-            return Snap { p, kind: Kind::Mid, n };
-        }
-        let on = closest_visible(on);
-        // Axis inference; an edge crossing the axis line is still respected.
-        if let Some(a) = ctx.anchor
-            && self.lock.is_none()
-            && ctx.axes
-        {
-            let best = (0..3)
-                .filter_map(|i| {
-                    let p = a + AXES[i] * self.along_line(pos, a, AXES[i])?;
-                    Some((near(f.world(p), 9.0)?, i, p))
-                })
-                .min_by(|x, y| x.0.total_cmp(&y.0));
-            if let Some((_, i, p)) = best {
-                let p = self.axis_meets_edge(pos, a, i, ctx).unwrap_or(p);
-                return Snap { p, kind: Kind::Axis(i), n };
+            if i < 4 {
+                let (len, dir) = (e.a.distance(e.b), (e.b - e.a).normalize_or_zero());
+                let faces = q.pierced(e.a, dir, 9.0).filter(|x| (0.0..=len).contains(&(x.1 - e.a).dot(dir)));
+                cross.extend(faces.map(|(d, p)| (d, p, snap(f.local(p), Kind::Cross, owner, None))));
             }
         }
-        if let Some(p) = on {
-            return Snap { p, kind: Kind::Edge, n };
+        if let Some(s) = closest_visible(cross) {
+            return Some(s);
         }
-        if let Some(h) = hit {
-            return Snap { p: f.local(ray.at(h.t)), kind: Kind::Face, n };
+        let mids = on.iter().filter_map(|e| {
+            let [a, b] = q.local(e);
+            let w = (e.a + e.b) * 0.5;
+            Some((q.near(w, 8.0)?, w, snap((a + b) * 0.5, Kind::Mid, e.owner, Some([a, b]))))
+        });
+        if let Some(s) = closest_visible(mids.collect()) {
+            return Some(s);
         }
-        let p = self.empty_space(&ray, f.world(ctx.anchor.unwrap_or(DVec3::ZERO)));
-        Snap { p: f.local(p), kind: Kind::Free, n: None }
+        let centres = app.infer.centres.iter().filter_map(|c| Some((q.near(*c, 10.0)?, *c)));
+        let (_, c) = centres.min_by(|x, y| x.0.total_cmp(&y.0))?;
+        Some(snap(f.local(c), Kind::Center, None, None))
+    }
+    fn edge(q: &Probe) -> Option<Snap> {
+        let e = q.edges.iter().filter(|e| e.d < 8.0).take(8).find(|e| !q.covered(e.at))?;
+        let via = Via { owner: e.owner, edge: Some(q.local(e)), ..Via::default() };
+        Some(Snap { p: q.f.local(e.at), kind: Kind::Edge, n: None, via })
     }
 }
 
-fn seg_dist(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+/// Point of a segment closest to `p`.
+fn closest(p: Pos2, a: Pos2, b: Pos2) -> Pos2 {
     let d = b - a;
     let t = if d.length_sq() > 0.0 { ((p - a).dot(d) / d.length_sq()).clamp(0.0, 1.0) } else { 0.0 };
-    (a + d * t).distance(p)
+    a + d * t
+}
+
+/// The part of a segment inside a rectangle (Liang–Barsky).
+pub fn clip(r: Rect, a: Pos2, b: Pos2) -> Option<[Pos2; 2]> {
+    let (mut t0, mut t1, d) = (0.0f32, 1.0f32, b - a);
+    for (p, q) in [(-d.x, a.x - r.left()), (d.x, r.right() - a.x), (-d.y, a.y - r.top()), (d.y, r.bottom() - a.y)] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+        } else if p < 0.0 {
+            t0 = t0.max(q / p);
+        } else {
+            t1 = t1.min(q / p);
+        }
+    }
+    (t0 <= t1).then(|| [a + d * t0, a + d * t1])
 }

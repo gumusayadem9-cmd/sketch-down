@@ -5,6 +5,7 @@
 
 use super::App;
 use super::files::Pending;
+use super::tools::lasso;
 use super::ui;
 use eframe::egui::{Context, Key, Modifiers, Ui};
 use std::f64::consts::FRAC_PI_2;
@@ -47,7 +48,10 @@ pub static MENUS: &[Menu] = &[
     Menu {
         tr: "Düzen",
         en: "Edit",
-        entries: &[Cmd(&UNDO), Cmd(&REDO), Line, Cmd(&SELECT_ALL), Cmd(&DELETE), Cmd(&REVERSE)],
+        entries: &[
+            Cmd(&UNDO), Cmd(&REDO), Line, Cmd(&SELECT_ALL), Cmd(&SELECT_NONE), Cmd(&INVERT), Cmd(&LASSO), Line,
+            Cmd(&DELETE), Cmd(&HIDE), Custom(ui::menu::unhide), Cmd(&SOFTEN), Cmd(&UNSOFTEN), Cmd(&REVERSE),
+        ],
     },
     Menu { tr: "Grup", en: "Group", entries: &[Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE)] },
     Menu {
@@ -56,7 +60,7 @@ pub static MENUS: &[Menu] = &[
         entries: &[
             Cmd(&FIT), Line,
             Cmd(&ISO), Cmd(&TOP), Cmd(&FRONT), Cmd(&RIGHT), Cmd(&BACK), Cmd(&LEFT), Line,
-            Custom(ui::menu::grid_switch),
+            Custom(ui::menu::grid_switch), Custom(ui::menu::hidden_switch),
         ],
     },
     Menu { tr: "Ayarlar", en: "Settings", entries: &[Custom(ui::menu::settings)] },
@@ -66,10 +70,15 @@ pub static MENUS: &[Menu] = &[
 pub static CONTEXT: &[Entry] = &[
     Custom(ui::menu::edit_inside),
     Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Line,
-    Cmd(&CONNECTED), Cmd(&REVERSE), Cmd(&DELETE),
+    Cmd(&CONNECTED), Cmd(&REVERSE), Line,
+    Cmd(&HIDE), Custom(ui::menu::unhide), Cmd(&SOFTEN), Cmd(&UNSOFTEN), Line,
+    Cmd(&DELETE),
 ];
 
+pub static UNHIDE: &[Entry] = &[Cmd(&UNHIDE_SELECTED), Cmd(&UNHIDE_LAST), Cmd(&UNHIDE_ALL)];
+
 const NONE: Modifiers = Modifiers::NONE;
+const SHIFT: Modifiers = Modifiers::SHIFT;
 const CTRL: Modifiers = Modifiers::COMMAND;
 const CTRL_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
 
@@ -106,6 +115,15 @@ command!(EXPORT_OBJ, "OBJ olarak aktar…", "Export OBJ…", &[], not_empty, |a,
 command!(UNDO, "Geri al", "Undo", &[(CTRL, Key::Z)], |a| !a.undo.is_empty(), |a, _| a.step(true));
 command!(REDO, "Yinele", "Redo", &[(CTRL, Key::Y), (CTRL_SHIFT, Key::Z)], |a| !a.redo.is_empty(), |a, _| a.step(false));
 command!(SELECT_ALL, "Tümünü seç", "Select all", &[(CTRL, Key::A)], always, |a, _| a.select_all());
+command!(SELECT_NONE, "Seçimi kaldır", "Select none", &[(CTRL, Key::T)], selected, |a, _| a.select_none());
+command!(INVERT, "Seçimi ters çevir", "Invert selection", &[(CTRL_SHIFT, Key::I)], not_empty, |a, _| a.invert_selection());
+command!(LASSO, "Kementle seç", "Lasso select", &[(SHIFT, Key::Space)], always, |a, _| a.set_tool(&lasso::INFO));
+command!(HIDE, "Gizle", "Hide", &[], selected, |a, _| a.hide_selected());
+command!(UNHIDE_SELECTED, "Seçileni", "Selected", &[], |a| a.any_hidden(&a.sel), |a, _| a.unhide_selected());
+command!(UNHIDE_LAST, "Son gizleneni", "Last", &[], |a| a.doc.last_hidden() > 0, |a, _| a.unhide_group(false));
+command!(UNHIDE_ALL, "Hepsini", "All", &[], |a| a.doc.last_hidden() > 0, |a, _| a.unhide_group(true));
+command!(SOFTEN, "Kenarları yumuşat", "Soften edges", &[], |a| a.can_soften(true), |a, _| a.soften_selected(true));
+command!(UNSOFTEN, "Kenarları sertleştir", "Unsoften edges", &[], |a| a.can_soften(false), |a, _| a.soften_selected(false));
 command!(CONNECTED, "Bağlı olanları seç", "Select connected", &[], selected, |a, _| a.select_connected());
 command!(DELETE, "Sil", "Delete", &[(NONE, Key::Delete)], selected, |a, _| a.delete());
 command!(REVERSE, "Yüzeyleri ters çevir", "Reverse faces", &[], selected, |a, _| a.reverse());
@@ -115,7 +133,7 @@ command!(COMPONENT, "Bileşen yap", "Make component", &[(NONE, Key::G)], selecte
 command!(EXPLODE, "Dağıt", "Explode", &[(CTRL_SHIFT, Key::G)], inst_selected, |a, _| a.explode());
 command!(MAKE_UNIQUE, "Bağımsız yap", "Make unique", &[], App::shared_selected, |a, _| a.make_unique());
 
-command!(FIT, "Tümünü göster", "Zoom to fit", &[(NONE, Key::Z)], always, |a, _| a.fit());
+command!(FIT, "Tümünü göster", "Zoom to fit", &[(SHIFT, Key::Z)], always, |a, _| a.fit());
 command!(ISO, "İzometrik", "Isometric", &[], always, |a, _| a.view(1.05, -0.45));
 command!(TOP, "Üst", "Top", &[], always, |a, _| a.view(FRAC_PI_2, -FRAC_PI_2 + 1e-4));
 command!(FRONT, "Ön", "Front", &[], always, |a, _| a.view(FRAC_PI_2, 0.0));

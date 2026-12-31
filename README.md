@@ -31,6 +31,7 @@ cargo run --release -- ev.skd    # dosya aç
 
 - **Kamera:** orta ya da sağ tuşla sürükle: döndür, Shift ile: kaydır, tekerlek: yakınlaş.
 - **Tam ölçü:** işlem sırasında yazıp Enter'a bas: `2,5` · `250cm` · dikdörtgende `3;4` · dairede `36s` (kenar sayısı).
+  İşlem bittikten sonra da yeni bir ölçü yazıp düzeltebilirsin; başka bir işleme ya da araca geçene kadar geçerlidir.
 - **Eksen kilidi:** → X, ← Y, ↑ Z.
 - **Dosyalar:** `.skd` (JSON) kaydeder; STL (mm) ve OBJ olarak dışa aktarır.
 
@@ -44,14 +45,16 @@ Sağdaki listeden bir bileşene tıklayınca yeni kopyası yerleştirilir. "Bağ
 
 ## Kod
 
-| Dosya | Görev |
+| Yer | Görev |
 |---|---|
-| `src/model.rs` | Geometri çekirdeği: köşe/kenar/yüzey, bölme, it/çek, silme, taşıma |
+| `src/model.rs` | Geometri çekirdeği: köşe/kenar/yüzey, bölme, it/çek, silme, dönüştürme |
 | `src/doc.rs` | Gruplar, bileşenler, dosya biçimi |
-| `src/geom.rs` | Düzlem, ışın, üçgenleme |
-| `src/render.rs` | OpenGL çizimi |
-| `src/app.rs` | Araçlar, yakalama, arayüz |
-| `src/camera.rs`, `units.rs`, `export.rs`, `icons.rs` | Kamera, birimler, dışa aktarma, simgeler |
+| `src/frame.rs`, `geom.rs` | Yerel ve dünya koordinatları; düzlem, ışın, üçgenleme |
+| `src/render.rs`, `camera.rs` | OpenGL çizimi, kamera |
+| `src/app/` | Araçlar, yakalama, menüler, paneller |
+| `src/units.rs`, `export.rs`, `icons.rs` | Birimler, dışa aktarma, simge çizimi |
+
+Ayrıntılar, yeni araç ya da panel ekleme: [docs/MIMARI.md](docs/MIMARI.md).
 
 ```sh
 cargo test                                            # testler
@@ -60,4 +63,4 @@ cargo test --release -- --ignored --nocapture speed   # hız ölçümü
 
 ## Henüz yok
 
-Döndürme ve ölçekleme aracı (gruplar şimdilik yalnızca taşınabilir), ofset, yay, doku, `.skp` içe aktarma.
+Döndürme ve ölçekleme aracı (dosya biçimi ve çekirdek hazır, aracı henüz yok), ofset, yay, doku, `.skp` içe aktarma.

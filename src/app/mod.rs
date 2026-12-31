@@ -3,6 +3,8 @@
 //! `tools` holds one file per tool, `commands` everything in menus and shortcuts,
 //! `ui` the panels around the viewport. See docs/MIMARI.md.
 
+mod cage;
+mod clipboard;
 mod commands;
 mod files;
 mod grab;
@@ -18,10 +20,10 @@ mod ui;
 mod viewport;
 
 use crate::camera::Camera;
-use crate::doc::Doc;
+use crate::doc::{Clip, Doc};
 use crate::render::{Item, Renderer, Scene};
 use crate::units::Unit;
-use eframe::egui::{self, Color32, Pos2, Rect, vec2};
+use eframe::egui::{self, Color32, Modifiers, Pos2, Rect, vec2};
 use eframe::glow;
 use files::Pending;
 use glam::DVec3;
@@ -39,6 +41,8 @@ pub struct App {
     /// The newest undo step is a tool's operation whose value may still be retyped.
     retypable: bool,
     sel: HashSet<Item>,
+    /// What was cut or copied last, possibly from another file.
+    clip: Option<Arc<Clip>>,
 
     tools: Vec<(&'static ToolInfo, Box<dyn Tool>)>,
     /// Index of the tool in use.
@@ -49,7 +53,12 @@ pub struct App {
     typed: String,
     /// Where the current press began, if in the viewport.
     press: Option<Pos2>,
-    cmd_down: bool,
+    /// Modifiers that were down in the last frame.
+    mods: Modifiers,
+    /// Ctrl went down while no operation was running, and nothing else happened since.
+    ctrl_tap: bool,
+    /// The same for Alt, at any time.
+    alt_tap: bool,
     /// Paint colour; `None` removes paint.
     color: Option<[u8; 3]>,
 
@@ -100,12 +109,15 @@ impl App {
             redo: vec![],
             retypable: false,
             sel: HashSet::new(),
+            clip: None,
             tools: Self::all_tools(),
             active: 0,
             lock: None,
             typed: String::new(),
             press: None,
-            cmd_down: false,
+            mods: Modifiers::NONE,
+            ctrl_tap: false,
+            alt_tap: false,
             color: Some(ui::panels::palette::DEFAULT),
             camera: Camera::default(),
             pivot: DVec3::ZERO,

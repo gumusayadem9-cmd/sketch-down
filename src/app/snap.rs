@@ -291,7 +291,7 @@ impl App {
     }
 }
 
-fn seg_dist(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+pub fn seg_dist(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     let d = b - a;
     let t = if d.length_sq() > 0.0 { ((p - a).dot(d) / d.length_sq()).clamp(0.0, 1.0) } else { 0.0 };
     (a + d * t).distance(p)

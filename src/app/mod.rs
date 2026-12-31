@@ -4,6 +4,8 @@
 //! `ui` the panels around the viewport. See docs/MIMARI.md.
 
 mod commands;
+#[cfg(test)]
+mod draw_tests;
 mod files;
 mod grab;
 mod groups;
@@ -49,7 +51,8 @@ pub struct App {
     typed: String,
     /// Where the current press began, if in the viewport.
     press: Option<Pos2>,
-    cmd_down: bool,
+    /// Ctrl and Alt, which toggle things in a tool when tapped.
+    held: [input::Held; 2],
     /// Paint colour; `None` removes paint.
     color: Option<[u8; 3]>,
 
@@ -105,7 +108,7 @@ impl App {
             lock: None,
             typed: String::new(),
             press: None,
-            cmd_down: false,
+            held: Default::default(),
             color: Some(ui::panels::palette::DEFAULT),
             camera: Camera::default(),
             pivot: DVec3::ZERO,

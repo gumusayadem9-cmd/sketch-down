@@ -3,8 +3,12 @@
 //! Points and directions a tool sees are in the coordinates of the group being
 //! edited; lengths shown or typed are world lengths (see `Frame`).
 
+mod arc;
+mod arc2;
 mod circle;
 mod erase;
+mod follow_me;
+mod freehand;
 mod line;
 mod measure;
 pub mod move_tool;
@@ -12,8 +16,10 @@ pub mod navigate;
 pub mod paint;
 mod push_pull;
 pub mod rect;
+mod rotated_rect;
 pub mod select;
 mod shape;
+mod still;
 
 use super::snap::{Snap, Snapping};
 use super::App;
@@ -23,8 +29,10 @@ use eframe::egui::{CursorIcon, Key, Modifiers, Painter, Pos2};
 /// The toolbar, top to bottom; the inner lists are its sections.
 pub static TOOLS: &[&[&ToolInfo]] = &[
     &[&select::INFO],
-    &[&line::INFO, &rect::INFO, &circle::INFO],
-    &[&push_pull::INFO, &move_tool::INFO, &erase::INFO],
+    &[&line::INFO, &freehand::INFO],
+    &[&rect::INFO, &rotated_rect::INFO, &circle::INFO, &circle::POLYGON],
+    &[&arc2::INFO, &arc::CENTRE, &arc::THREE, &arc::PIE],
+    &[&push_pull::INFO, &follow_me::INFO, &move_tool::INFO, &erase::INFO],
     &[&paint::INFO, &measure::INFO],
     &[&navigate::ORBIT, &navigate::PAN],
 ];
@@ -79,8 +87,17 @@ pub trait Tool {
     fn retyped(&mut self, _app: &mut App, _text: &str) -> bool {
         false
     }
-    /// Ctrl was tapped.
+    /// The tool was picked, or picked again; what its modifiers toggled goes back to normal.
+    fn chosen(&mut self, _app: &mut App) {}
+    /// Ctrl was tapped. Called a second time, it takes the change back.
     fn ctrl(&mut self, _app: &mut App) {}
+    /// Alt was tapped; otherwise like `ctrl`.
+    fn alt(&mut self, _app: &mut App) {}
+    /// Changes the number of segments curves are drawn with, and returns the new one.
+    /// The finished operation is then given it as if `24s` had been typed.
+    fn segments(&mut self, _by: i32) -> Option<usize> {
+        None
+    }
     /// Abandons the operation in progress, putting a previewed document back.
     /// Must leave the tool ready for a fresh start.
     fn cancel(&mut self, _app: &mut App) {}
@@ -126,12 +143,14 @@ impl App {
     }
     pub fn set_tool(&mut self, info: &'static ToolInfo) {
         if self.tool_is(info) {
+            self.with_tool(|t, app| t.chosen(app));
             return;
         }
         if let Some(i) = self.tools.iter().position(|t| std::ptr::eq(t.0, info)) {
             self.cancel();
             self.active = i;
             self.note.clear();
+            self.with_tool(|t, app| t.chosen(app));
         }
     }
     /// Switches to a tool that is already in the middle of something.

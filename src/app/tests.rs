@@ -60,14 +60,14 @@ impl App {
     }
 }
 
-fn near(a: f64, b: f64) {
+pub fn near(a: f64, b: f64) {
     assert!((a - b).abs() < 1e-5, "{a} != {b}");
 }
 /// Size of the active model.
-fn size(app: &App) -> DVec3 {
+pub fn size(app: &App) -> DVec3 {
     app.doc.model.bounds().map_or(DVec3::ZERO, |(a, b)| b - a)
 }
-fn sized(app: &App, x: f64, y: f64, z: f64) {
+pub fn sized(app: &App, x: f64, y: f64, z: f64) {
     let s = size(app);
     assert!(s.distance(dvec3(x, y, z)) < 1e-6, "{s}");
 }
@@ -84,7 +84,7 @@ fn cube() -> App {
 }
 
 /// The box as a group: turned, unevenly scaled and mirrored.
-fn skewed() -> App {
+pub fn skewed() -> App {
     let mut app = cube();
     app.select_all();
     app.make_group(false);
@@ -301,7 +301,7 @@ fn retype_rectangle_and_circle() {
         // The side towards which it was drawn is kept, wherever the pointer is now.
         assert!(app.doc.model.bounds().unwrap().1.y < 1e-9);
     }
-    app.measure("3;", over);
+    app.measure("3;x", over);
     assert!(!app.note.is_empty());
     sized(&app, 0.5, 1.5, 0.);
     app.measure("1;1", over);

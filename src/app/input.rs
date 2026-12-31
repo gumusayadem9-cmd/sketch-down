@@ -13,8 +13,58 @@ fn types(k: Key, c: char) -> bool {
     k == Key::Space && c == ' ' || k.name().eq_ignore_ascii_case(c.encode_utf8(&mut [0; 4]))
 }
 
+/// What a modifier key has done since it went down.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Held {
+    #[default]
+    Up,
+    /// Toggled something in the tool.
+    Toggled,
+    /// Became part of a shortcut.
+    Chord,
+}
+
 impl App {
+    /// Tapping Ctrl or Alt tells the tool; pressing another key meanwhile takes that back.
+    fn modifiers(&mut self, ctx: &egui::Context) {
+        let (now, chord) = ctx.input(|i| {
+            let other = |e: &egui::Event| match e {
+                egui::Event::Key { key, pressed: true, .. } => !matches!(
+                    key,
+                    Key::ControlLeft | Key::ControlRight | Key::AltLeft | Key::AltRight | Key::ShiftLeft | Key::ShiftRight
+                ),
+                egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => true,
+                _ => false,
+            };
+            ([i.modifiers.command, i.modifiers.alt], i.events.iter().any(other))
+        });
+        let tell: [fn(&mut App); 2] =
+            [|a| a.with_tool(|t, app| t.ctrl(app)), |a| a.with_tool(|t, app| t.alt(app))];
+        for (i, tell) in tell.into_iter().enumerate() {
+            let was = self.held[i];
+            self.held[i] = match (now[i], was) {
+                (false, _) => Held::Up,
+                (true, Held::Up) if !chord => Held::Toggled,
+                (true, Held::Toggled) if !chord => Held::Toggled,
+                (true, _) => Held::Chord,
+            };
+            if (self.held[i] == Held::Toggled) != (was == Held::Toggled) && now[i] {
+                tell(self);
+            }
+        }
+    }
+    /// Ctrl + and Ctrl −: finer or coarser curves, also for the one just drawn.
+    pub fn change_segments(&mut self, by: i32) -> bool {
+        let Some(n) = self.with_tool(|t, _| t.segments(by)) else { return false };
+        if self.retypable {
+            self.retype(&format!("{n}s"));
+        }
+        self.note = format!("{}: {n}", self.t("Kenar sayısı", "Segments"));
+        true
+    }
+
     pub fn keys(&mut self, ctx: &egui::Context, e: &Pointer) {
+        self.modifiers(ctx);
         let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
         // egui ignores extra modifiers, so Ctrl+Shift+Z has to be tried before Ctrl+Z.
         for shift in [true, false] {
@@ -42,11 +92,13 @@ impl App {
         if hit(Modifiers::NONE, Key::Enter) {
             self.enter(e);
         }
-        let down = ctx.input(|i| i.modifiers.command);
-        if down && !std::mem::replace(&mut self.cmd_down, down) {
-            self.with_tool(|t, app| t.ctrl(app));
+        for (k, by) in [(Key::Plus, 1), (Key::Equals, 1), (Key::Minus, -1)] {
+            // Tools without segments leave these to egui, which scales the interface.
+            let pressed = ctx.input(|i| i.modifiers.command && i.key_pressed(k));
+            if pressed && self.change_segments(by) {
+                ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
+            }
         }
-        self.cmd_down = down;
         let text: String = ctx.input(|i| {
             if i.modifiers.command {
                 return String::new();
@@ -59,7 +111,9 @@ impl App {
     pub fn text(&mut self, text: &str, ctx: &egui::Context) {
         for c in text.chars().flat_map(char::to_lowercase) {
             // Dividing only makes sense for something already there, such as a finished copy.
-            let starts = matches!(c, '.' | '-') || c == '/' && self.retypable;
+            // A separator leaves the first of two values as it is.
+            let more = matches!(c, ';' | ',') && (self.retypable || self.tool().busy());
+            let starts = matches!(c, '.' | '-') || more || c == '/' && self.retypable;
             if c.is_ascii_digit() || (self.typed.is_empty() && starts) {
                 self.typed.push(c);
             } else if !self.typed.is_empty() {

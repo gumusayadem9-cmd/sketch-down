@@ -97,12 +97,23 @@ impl Infer {
     pub fn forget(&mut self) {
         *self = Self { lines: self.lines, shift: self.shift, ..Self::default() };
     }
+    pub fn forget_point(&mut self, p: DVec3) {
+        self.points.retain(|q| q.distance(p) > EPS);
+    }
     pub fn release_down(&mut self) {
         self.down = None;
     }
     /// Whether lines relating to edges and faces are wanted.
     pub fn relations(&self) -> bool {
         self.lines != Lines::None
+    }
+    /// Direction, in the world, that something turns about when locked with the down arrow.
+    pub fn down_axis(&self) -> Option<DVec3> {
+        match self.down?.1 {
+            Thing::Edge([a, b]) => (b - a).try_normalize(),
+            Thing::Face { n, .. } => Some(n),
+            Thing::Point(_) => None,
+        }
     }
     pub fn down(&self) -> Option<Rel> {
         self.down.map(|d| d.0)
@@ -368,7 +379,9 @@ impl App {
             }
         }
         if self.infer.lines == Lines::All {
-            for p in self.references() {
+            // Something held without a line to follow is only moved by what it is brought onto.
+            let wanted = ctx.held.is_none() || ctx.axes;
+            for p in self.references().filter(|p| wanted && ctx.anchor.is_none_or(|a| a.distance(*p) > EPS)) {
                 for (i, d) in AXES.into_iter().enumerate() {
                     let r = Rail::new(p, d, Kind::From(i));
                     v.push((Rail { via: Via { from: [Some((p, i)), None], ..r.via }, ..r }, 2.0));

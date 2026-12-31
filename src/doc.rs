@@ -5,6 +5,10 @@
 //! into `model` / `insts`, so tools only ever see one plain `Model`, expressed
 //! in that definition's own coordinates.
 
+mod clip;
+
+pub use clip::Clip;
+
 use crate::frame::usable;
 use crate::geom::EPS;
 use crate::model::Model;
@@ -13,6 +17,18 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Recognises a definition again after copying and pasting. Lasts for the session only.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Id(u64);
+
+impl Default for Id {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "InstFile")]
@@ -80,6 +96,8 @@ pub struct Def {
     pub model: Model,
     #[serde(default)]
     pub insts: Vec<Inst>,
+    #[serde(skip)]
+    id: Id,
 }
 
 /// Definitions are shared, so cloning a document for undo copies only the active model.
@@ -292,6 +310,10 @@ impl Doc {
         let x = self.insts.get(i)?;
         self.def_bounds(x.def, x.xf)
     }
+    /// Extent of an instance along its own axes, before it is placed.
+    pub fn own_bounds(&self, i: usize) -> Option<(DVec3, DVec3)> {
+        self.def_bounds(self.insts.get(i)?.def, DAffine3::IDENTITY)
+    }
     /// Edges of an instance's bounding box, which turns and stretches with it.
     pub fn inst_box(&self, i: usize) -> Vec<(DVec3, DVec3)> {
         let Some(x) = self.insts.get(i) else { return vec![] };
@@ -341,7 +363,8 @@ impl Doc {
     pub fn make_unique(&mut self, i: usize) {
         let def = self.insts[i].def;
         if self.count(def) > 1 {
-            let copy = Def { name: self.next_name(&self.defs[def].name), ..(*self.defs[def]).clone() };
+            let name = self.next_name(&self.defs[def].name);
+            let copy = Def { name, id: Id::default(), ..(*self.defs[def]).clone() };
             self.defs.push(Arc::new(copy));
             self.insts[i].def = self.defs.len() - 1;
         }
@@ -388,7 +411,7 @@ impl Doc {
         let outer = outer.into_iter().map(|(_, x)| *x).collect();
         let name = self.next_name(stem);
         self.insts = outer;
-        self.defs.push(Arc::new(Def { name, component, model, insts: inner }));
+        self.defs.push(Arc::new(Def { name, component, model, insts: inner, id: Id::default() }));
         self.insts.push(Inst::new(self.defs.len() - 1, DAffine3::from_translation(at)));
         Some(self.insts.len() - 1)
     }
@@ -557,13 +580,13 @@ mod tests {
     use super::*;
     use glam::{DQuat, dvec3};
 
-    fn set(i: impl IntoIterator<Item = u32>) -> HashSet<u32> {
+    pub fn set(i: impl IntoIterator<Item = u32>) -> HashSet<u32> {
         i.into_iter().collect()
     }
-    fn shift(x: f64) -> DAffine3 {
+    pub fn shift(x: f64) -> DAffine3 {
         DAffine3::from_translation(dvec3(x, 0., 0.))
     }
-    fn add_box(d: &mut Doc, x: f64) {
+    pub fn add_box(d: &mut Doc, x: f64) {
         let p = [dvec3(x, 0., 0.), dvec3(x + 1., 0., 0.), dvec3(x + 1., 1., 0.), dvec3(x, 1., 0.)];
         let old: HashSet<u32> = d.model.faces().map(|f| f.0).collect();
         d.model.draw(&[(p[0], p[1]), (p[1], p[2]), (p[2], p[3]), (p[3], p[0])], false);
@@ -571,17 +594,17 @@ mod tests {
         d.model.push_pull(f, 1.0);
     }
     /// A box at x = 1 turned into a group or component.
-    fn grouped(component: bool) -> Doc {
+    pub fn grouped(component: bool) -> Doc {
         let mut d = Doc::default();
         add_box(&mut d, 1.0);
         let f = d.model.faces().map(|f| f.0).collect();
         d.make_group(&f, &set([]), &set([]), component, "G").unwrap();
         d
     }
-    fn total(d: &Doc) -> f64 {
+    pub fn total(d: &Doc) -> f64 {
         d.flat().iter().filter_map(|(m, xf)| Some(m.volume()? * xf.matrix3.determinant().abs())).sum()
     }
-    fn raise(d: &mut Doc) {
+    pub fn raise(d: &mut Doc) {
         let f = d.model.faces().find(|(_, f)| f.n.z > 0.5).unwrap().0;
         d.model.push_pull(f, 1.0);
     }
@@ -699,11 +722,11 @@ mod tests {
 
     // ---- full transforms ----
 
-    fn near(a: f64, b: f64) {
+    pub fn near(a: f64, b: f64) {
         assert!((a - b).abs() < 1e-6, "{a} != {b}");
     }
     /// Rotated, unevenly scaled and mirrored.
-    fn skewed() -> DAffine3 {
+    pub fn skewed() -> DAffine3 {
         DAffine3::from_scale_rotation_translation(
             dvec3(-1.5, 2.0, 0.5),
             DQuat::from_axis_angle(dvec3(1., -2., 3.).normalize(), 0.8),
@@ -711,7 +734,7 @@ mod tests {
         )
     }
     /// A 1×1×2 component twice inside a group, everything rotated, scaled and mirrored.
-    fn nested() -> (Doc, f64) {
+    pub fn nested() -> (Doc, f64) {
         let mut d = grouped(true);
         d.enter(0);
         raise(&mut d);
@@ -723,7 +746,7 @@ mod tests {
         (d, (2.0 + 2.0 * 3.0) * 1.5)
     }
     /// All vertices in the world, sorted, so that scenes can be compared.
-    fn world_verts(d: &Doc) -> Vec<[i64; 3]> {
+    pub fn world_verts(d: &Doc) -> Vec<[i64; 3]> {
         let mut v: Vec<_> = d
             .flat()
             .iter()

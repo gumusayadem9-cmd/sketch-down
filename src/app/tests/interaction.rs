@@ -162,7 +162,9 @@ fn a_midpoint_stands_for_its_edge() {
     let u = (b - a).normalize();
     assert_eq!(app.see(from + u * 0.5).kind, Kind::Along(Rel::Parallel));
     // Thinking for a while over the face drawn on does not lose the edge; another face does.
-    assert_eq!(app.rest_on(dvec3(1.7, 1.2, 2.)).kind, Kind::Face);
+    let plain = (0..40).map(|i| dvec3(1.2 + 0.013 * i as f64, 0.5 + 0.031 * i as f64, 2.));
+    let plain = plain.into_iter().find(|p| app.see(*p).kind == Kind::Face).unwrap();
+    app.rest_on(plain);
     app.lock_relation();
     assert_eq!(app.see(from + DVec3::X * 0.5).kind, Kind::Along(Rel::Parallel));
     app.lock_relation();

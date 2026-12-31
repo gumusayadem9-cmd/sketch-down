@@ -56,7 +56,10 @@ impl App {
                 ("Ctrl+G", "Grup yap", "Make group"),
                 ("G", "Bileşen yap", "Make component"),
                 ("Ctrl+Shift+G", "Grubu dağıt", "Explode group"),
-                ("Ctrl", "Taşırken kopyala", "Copy while moving"),
+                ("Ctrl", "Taşırken, döndürürken, aynalarken kopyala", "Copy while moving, rotating, flipping"),
+                ("5x · /5", "Kopyadan sonra: dizi", "After a copy: array"),
+                ("[1;2;3] · <1;2;3>", "Taşırken: şu noktaya · şu kadar", "While moving: to · by"),
+                ("Ctrl+X / C / V", "Kes / kopyala / yapıştır", "Cut / copy / paste"),
                 ("Shift+Z", "Tümünü göster", "Zoom to fit"),
                 ("Esc", "İptal", "Cancel"),
             ] {

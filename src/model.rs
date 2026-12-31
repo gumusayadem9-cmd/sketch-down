@@ -944,7 +944,7 @@ fn on_segment(p: DVec3, a: DVec3, b: DVec3) -> bool {
 }
 
 /// Bounded regions of a planar straight-line graph: outer contour CCW, then holes CW.
-fn trace(segs: &[(u32, u32)], pos: impl Fn(u32) -> DVec2) -> Vec<Vec<Vec<u32>>> {
+pub fn trace(segs: &[(u32, u32)], pos: impl Fn(u32) -> DVec2) -> Vec<Vec<Vec<u32>>> {
     // Compact ids.
     let mut ids: Vec<u32> = segs.iter().flat_map(|s| [s.0, s.1]).collect();
     ids.sort_unstable();

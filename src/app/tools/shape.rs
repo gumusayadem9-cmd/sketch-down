@@ -25,10 +25,7 @@ impl Start {
     /// The pointer's snap brought into the drawing plane.
     pub fn to(&self, app: &App, e: &Pointer) -> DVec3 {
         let pl = Plane::new(self.from, self.normal(app));
-        match app.on_plane(e.pos, &pl) {
-            Some(p) if !e.snap.kind.exact() => p,
-            _ => e.snap.p - pl.n * pl.dist(e.snap.p),
-        }
+        app.onto(e, &pl).unwrap_or_else(|| e.snap.p - pl.n * pl.dist(e.snap.p))
     }
 }
 

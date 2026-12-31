@@ -10,6 +10,7 @@
 use super::App;
 use super::grab::Grab;
 use super::infer::{Bound, Rail};
+use super::tools::Pointer;
 use crate::frame::Frame;
 use crate::geom::{EPS, Plane, Ray, segment_cross};
 use crate::render::{Hit, Item};
@@ -53,9 +54,9 @@ pub enum Rel {
 
 impl Kind {
     /// The snapped point itself is meant, not just the place where the pointer's ray ends.
-    /// Tools that bring the pointer into a plane of their own should project such points.
+    /// Tools that bring the pointer into a plane of their own should use `App::onto`.
     pub fn exact(self) -> bool {
-        !matches!(self, Kind::Face | Kind::Axis(_) | Kind::Free)
+        self.point() || self == Kind::Edge
     }
     /// One particular point of the geometry.
     pub fn point(self) -> bool {
@@ -145,6 +146,17 @@ impl App {
         let t = ray.plane(&Plane::new(f.world(pl.n * pl.d), f.normal(pl.n)))?;
         let p = f.local(ray.at(t));
         (t > 0.0 && t < 1e4).then(|| p - pl.n * pl.dist(p))
+    }
+    /// The pointer's place on a plane. Geometry it has snapped to is projected; a line it is
+    /// guided by counts only where that keeps it near the pointer.
+    pub fn onto(&self, e: &Pointer, pl: &Plane) -> Option<DVec3> {
+        let flat = e.snap.p - pl.n * pl.dist(e.snap.p);
+        let here = || self.project(flat).is_some_and(|q| q.distance(e.pos) < AROUND);
+        let snapped = match e.snap.kind {
+            Kind::From(_) | Kind::Along(_) => here(),
+            k => k.exact(),
+        };
+        if snapped { Some(flat) } else { self.on_plane(e.pos, pl) }
     }
     /// The multiple of `dir` that brings `p` closest to the pointer's ray.
     pub fn along_line(&self, pos: Pos2, p: DVec3, dir: DVec3) -> Option<f64> {

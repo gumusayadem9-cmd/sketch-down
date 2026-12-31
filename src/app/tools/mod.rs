@@ -4,16 +4,23 @@
 //! edited; lengths shown or typed are world lengths (see `Frame`).
 
 mod circle;
+mod entry;
 mod erase;
+mod flip;
 mod line;
 mod measure;
 pub mod move_tool;
 pub mod navigate;
 pub mod paint;
+mod offset;
 mod push_pull;
 pub mod rect;
+mod rotate;
+mod scale;
 pub mod select;
 mod shape;
+#[cfg(test)]
+mod transform_tests;
 pub mod walk;
 
 use super::snap::{Snap, Snapping};
@@ -25,7 +32,7 @@ use eframe::egui::{CursorIcon, Key, Modifiers, Painter, Pos2};
 pub static TOOLS: &[&[&ToolInfo]] = &[
     &[&select::INFO],
     &[&line::INFO, &rect::INFO, &circle::INFO],
-    &[&push_pull::INFO, &move_tool::INFO, &erase::INFO],
+    &[&push_pull::INFO, &move_tool::INFO, &rotate::INFO, &scale::INFO, &flip::INFO, &offset::INFO, &erase::INFO],
     &[&paint::INFO, &measure::INFO],
     &[&navigate::ORBIT, &navigate::PAN, &navigate::ZOOM, &navigate::ZOOM_WINDOW],
     &[&walk::POSITION, &walk::WALK, &navigate::LOOK],
@@ -87,6 +94,14 @@ pub trait Tool {
     }
     /// Ctrl was tapped.
     fn ctrl(&mut self, _app: &mut App) {}
+    /// Alt was tapped.
+    fn alt(&mut self, _app: &mut App) {}
+    /// Shift went down.
+    fn shift(&mut self, _app: &mut App) {}
+    /// An arrow key chose this axis. Returns true to keep it from becoming a lock.
+    fn arrow(&mut self, _app: &mut App, _axis: usize) -> bool {
+        false
+    }
     /// Abandons the operation in progress, putting a previewed document back.
     /// Must leave the tool ready for a fresh start.
     fn cancel(&mut self, _app: &mut App) {}

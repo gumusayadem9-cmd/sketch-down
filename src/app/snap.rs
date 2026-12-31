@@ -27,6 +27,18 @@ pub enum Kind {
     Free,
 }
 
+impl Kind {
+    /// The snapped point itself is meant, not just the place where the pointer's ray ends.
+    /// Tools that bring the pointer into a plane of their own should project such points.
+    pub fn exact(self) -> bool {
+        !matches!(self, Kind::Face | Kind::Axis(_) | Kind::Free)
+    }
+    /// One particular point of the geometry.
+    pub fn point(self) -> bool {
+        matches!(self, Kind::End | Kind::Mid)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Snap {
     pub p: DVec3,
@@ -85,7 +97,7 @@ impl App {
         let (f, ray) = (self.frame(), self.ray(pos));
         let t = ray.plane(&Plane::new(f.world(pl.n * pl.d), f.normal(pl.n)))?;
         let p = f.local(ray.at(t));
-        (t > 0.0 && t < 1e4).then(|| p - pl.n * pl.dist(p))
+        (t > 0.0 && t < self.camera.farthest()).then(|| p - pl.n * pl.dist(p))
     }
     /// The multiple of `dir` that brings `p` closest to the pointer's ray.
     pub fn along_line(&self, pos: Pos2, p: DVec3, dir: DVec3) -> Option<f64> {

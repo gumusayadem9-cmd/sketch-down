@@ -87,6 +87,17 @@ impl Camera {
         (p - self.eye).dot(self.forward())
     }
 
+    /// World length that looks `points` long at the distance of `p`.
+    pub fn span(&self, p: DVec3, rect: Rect, points: f64) -> f64 {
+        points / self.focal(rect) * if self.parallel() { 1.0 } else { self.depth(p).abs() }
+    }
+
+    /// How far along a ray through the pointer a point on some plane may still be meant.
+    pub fn farthest(&self) -> f64 {
+        // A parallel ray starts well before the model.
+        1e4 + if self.parallel() { 10.0 * self.height } else { 0.0 }
+    }
+
     // ---- between world and screen -----------------------------------------------
 
     pub fn project(&self, p: DVec3, rect: Rect) -> Option<Pos2> {
@@ -246,7 +257,11 @@ impl Camera {
     pub fn retreat(&mut self, bounds: Option<(DVec3, DVec3)>) {
         if self.parallel() {
             let nearest = corners(bounds.unwrap_or_default()).map(|p| self.depth(p)).into_iter().fold(f64::MAX, f64::min);
-            self.eye += self.forward() * (nearest - 4.0 * self.height);
+            let by = nearest - 4.0 * self.height;
+            // Rounding alone must not make it another view.
+            if by.abs() > 1e-9 * (self.height + nearest.abs()) {
+                self.eye += self.forward() * by;
+            }
         }
     }
 

@@ -4,6 +4,7 @@
 //! `Entry::Cmd` line in a menu below; its shortcut then works by itself.
 
 use super::App;
+use super::clipboard::{COPY, CUT, PASTE, PASTE_IN_PLACE};
 use super::files::Pending;
 use super::tools::ToolInfo;
 use super::{ui, views};
@@ -51,7 +52,11 @@ pub static MENUS: &[Menu] = &[
     Menu {
         tr: "Düzen",
         en: "Edit",
-        entries: &[Cmd(&UNDO), Cmd(&REDO), Line, Cmd(&SELECT_ALL), Cmd(&DELETE), Cmd(&REVERSE)],
+        entries: &[
+            Cmd(&UNDO), Cmd(&REDO), Line,
+            Cmd(&CUT), Cmd(&COPY), Cmd(&PASTE), Cmd(&PASTE_IN_PLACE), Line,
+            Cmd(&SELECT_ALL), Cmd(&DELETE), Cmd(&REVERSE),
+        ],
     },
     Menu { tr: "Grup", en: "Group", entries: &[Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE)] },
     Menu {

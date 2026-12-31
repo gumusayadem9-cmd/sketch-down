@@ -12,6 +12,11 @@ impl App {
         let mut app = Self::with_renderer(None, Settings::default());
         app.rect = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0));
         app.rebuild();
+        // `PARALLEL=1 cargo test` puts every tool through the other projection.
+        if std::env::var_os("PARALLEL").is_some() {
+            app.set_projection(crate::camera::Projection::Parallel);
+            app.forget_views();
+        }
         app
     }
     /// Shortcut letters, or part of a measurement.
@@ -59,16 +64,16 @@ impl App {
             self.rebuild();
         }
     }
-    fn world_volume(&self) -> f64 {
+    pub fn world_volume(&self) -> f64 {
         self.doc.flat().iter().filter_map(|(m, xf)| Some(m.volume()? * xf.matrix3.determinant().abs())).sum()
     }
 }
 
-fn near(a: f64, b: f64) {
+pub fn near(a: f64, b: f64) {
     assert!((a - b).abs() < 1e-5, "{a} != {b}");
 }
 /// Size of the active model.
-fn size(app: &App) -> DVec3 {
+pub fn size(app: &App) -> DVec3 {
     app.doc.model.bounds().map_or(DVec3::ZERO, |(a, b)| b - a)
 }
 fn sized(app: &App, x: f64, y: f64, z: f64) {
@@ -76,7 +81,7 @@ fn sized(app: &App, x: f64, y: f64, z: f64) {
     assert!(s.distance(dvec3(x, y, z)) < 1e-6, "{s}");
 }
 /// A 2 × 2 × 2 box drawn with the tools.
-fn cube() -> App {
+pub fn cube() -> App {
     let mut app = App::headless();
     app.click(DVec3::ZERO);
     app.measure("2;2", dvec3(1., 1., 0.));
@@ -88,7 +93,7 @@ fn cube() -> App {
 }
 
 /// The box as a group: turned, unevenly scaled and mirrored.
-fn skewed() -> App {
+pub fn skewed() -> App {
     let mut app = cube();
     app.select_all();
     app.make_group(false);

@@ -4,6 +4,13 @@
 //! one plane, trace the regions they enclose, and decide per region whether it
 //! is a face. Drawing, splitting, erasing and push/pull all reduce to that.
 
+mod corner;
+mod push;
+mod sweep;
+
+pub use push::Pull;
+pub use sweep::{Path, SweepError};
+
 use crate::frame::mirrored;
 use crate::geom::*;
 use glam::{DAffine3, DMat3, DVec2, DVec3};
@@ -321,6 +328,11 @@ impl Model {
     /// Recomputes the faces of one plane. A region becomes a face when it lay in
     /// an old face XOR in a patch, or when it is bounded by one of `fresh`.
     fn replan(&mut self, plane: &Plane, fresh: &HashSet<u32>, patches: &[Patch]) {
+        self.replan_over(plane, fresh, patches, &HashSet::new());
+    }
+    /// Like `replan`, but a patch turns the faces in `sheets` into its own surface
+    /// instead of toggling them off.
+    fn replan_over(&mut self, plane: &Plane, fresh: &HashSet<u32>, patches: &[Patch], sheets: &HashSet<u32>) {
         let basis = plane.basis();
         let on: Vec<bool> = self.verts.iter().map(|v| v.is_some_and(|p| plane.contains(p))).collect();
         let segs: Vec<(u32, u32)> =
@@ -366,7 +378,12 @@ impl Model {
             let was = olds.iter().find(|o| inside(p, o.loops.iter().map(|l| &l[..])));
             let patch = patches.iter().zip(&patches2).find(|(_, l)| inside(p, l.iter().map(|l| &l[..])));
             let (mut n, color) = match (was, patch) {
-                (Some(_), Some((p, _))) if !p.union => continue,
+                (Some(o), Some((p, _))) if !p.union => {
+                    if !sheets.contains(&o.id) {
+                        continue;
+                    }
+                    (p.n, p.color.or(self.face(o.id).unwrap().color))
+                }
                 (Some(o), _) => {
                     if !keep.contains(&o.id) && o.key == loop_key(&loops) {
                         keep.insert(o.id);
@@ -606,144 +623,6 @@ impl Model {
             f.n = -f.n;
             f.loops.iter_mut().for_each(|l| l.reverse());
         }
-    }
-
-    /// Number of faces crossed by a ray leaving `p`, ignoring the one it starts on.
-    fn crossings(&self, p: DVec3, d: DVec3) -> usize {
-        self.faces().filter(|(_, f)| self.hit(f, &Ray { o: p, d }).is_some_and(|t| t > EPS)).count()
-    }
-
-    /// Extrudes a face along its normal. Carving, cutting through and extending
-    /// existing walls all follow from toggling the swept walls into their planes.
-    pub fn push_pull(&mut self, id: u32, dist: f64) -> Option<u32> {
-        let f = self.face(id)?.clone();
-        let base = self.plane(&f);
-        let bb = base.basis();
-        let inner = interior_point(&self.loops2(&f, &bb))?;
-        let p = bb.o + bb.u * inner.x + bb.v * inner.y;
-
-        // Which side is solid decides whether the base is a wall or a sheet.
-        let behind = self.crossings(p, -f.n) % 2 == 1;
-        let front = self.crossings(p, f.n) % 2 == 1;
-        let attached = behind || front;
-        let mut out = f.n; // outward normal of the solid
-        let mut loops = self.loops3(&f);
-        let mut d = dist;
-        if front && !behind {
-            out = -out;
-            d = -d;
-            loops.iter_mut().for_each(|l| l.reverse());
-        }
-        // Carving stops at the first parallel wall, which cuts a clean hole.
-        if attached && d < 0.0 {
-            for (i, g) in self.faces() {
-                if i != id
-                    && g.n.dot(out).abs() > 1.0 - 1e-10
-                    && let Some(t) = self.hit(g, &Ray { o: p, d: -out })
-                    && t > EPS
-                {
-                    d = d.max(-t);
-                }
-            }
-        }
-        if d.abs() < EPS {
-            return None;
-        }
-        let shift = out * d;
-        let cap_n = if attached { out } else { out * d.signum() };
-        if attached {
-            self.faces[id as usize] = None;
-        } else {
-            let g = self.faces[id as usize].as_mut().unwrap();
-            if g.n.dot(cap_n) > 0.0 {
-                g.n = -g.n;
-                g.loops.iter_mut().for_each(|l| l.reverse());
-            }
-        }
-
-        // Swept skeleton.
-        let mut touched = vec![];
-        let mut quads = vec![];
-        for (l, ids) in loops.iter().zip(&f.loops) {
-            let n = l.len();
-            let mut ids = ids.clone();
-            if front && !behind {
-                ids.reverse();
-            }
-            let curved: Vec<bool> = (0..n)
-                .map(|i| {
-                    let e = self.lookup.get(&key(ids[i], ids[(i + 1) % n]));
-                    e.and_then(|&e| self.edge(e)).is_some_and(|e| e.curve)
-                })
-                .collect();
-            for i in 0..n {
-                let (a, b) = (l[i], l[(i + 1) % n]);
-                let side = (b - a).cross(out).normalize();
-                let soft = curved[i] && curved[(i + n - 1) % n];
-                touched.push((a, b));
-                quads.push(Patch {
-                    loops: vec![vec![a, b, b + shift, a + shift]],
-                    n: if attached && d < 0.0 { -side } else { side },
-                    color: f.color,
-                    union: false,
-                });
-                self.insert_segment(a, a + shift, soft, false);
-                self.insert_segment(a + shift, b + shift, false, curved[i]);
-                touched.push((a, a + shift));
-                touched.push((a + shift, b + shift));
-            }
-        }
-        let none = HashSet::new();
-        for q in quads {
-            let pl = Plane::new(q.loops[0][0], q.n);
-            self.replan(&pl, &none, &[q]);
-        }
-        let cap = Patch {
-            loops: loops.iter().map(|l| l.iter().map(|&q| q + shift).collect()).collect(),
-            n: cap_n,
-            color: f.color,
-            union: false,
-        };
-        self.replan(&Plane::new(loops[0][0] + shift, cap_n), &none, &[cap]);
-
-        // Tidy: drop edges that no longer separate anything.
-        let ef = self.edge_faces();
-        let mut gone = HashSet::new();
-        let mut ends = HashSet::new();
-        for (i, e) in self.edges() {
-            let m = (self.v(e.a) + self.v(e.b)) * 0.5;
-            if !touched.iter().any(|&(a, b)| on_segment(m, a, b)) {
-                continue;
-            }
-            ends.extend([e.a, e.b]);
-            let redundant = match ef.get(&i).map(|f| &f[..]).unwrap_or(&[]) {
-                [] => true,
-                &[x, y] if x != y => {
-                    let (x, y) = (self.face(x).unwrap(), self.face(y).unwrap());
-                    let p = self.plane(x);
-                    x.color == y.color && y.loops[0].iter().all(|&v| p.contains(self.v(v)))
-                }
-                _ => false,
-            };
-            if redundant {
-                gone.insert(i);
-            }
-        }
-        self.erase_edges(&gone);
-        for v in ends {
-            self.dissolve(v);
-        }
-        self.sweep_orphans();
-        let q = p + shift;
-        self.faces()
-            .find(|(_, g)| {
-                let pl = self.plane(g);
-                let b = pl.basis();
-                pl.contains(q)
-                    && g.n.dot(out).abs() > 1.0 - 1e-9
-                    && inside(b.to2(q), self.loops2(g, &b).iter().map(|l| &l[..]))
-            })
-            .map(|x| x.0)
     }
 
     /// Removes a vertex that merely subdivides a straight edge.
@@ -1004,25 +883,25 @@ fn strip_bridges(adj: &mut [Vec<usize>]) {
 mod tests {
     use super::*;
 
-    fn p(x: f64, y: f64, z: f64) -> DVec3 {
+    pub(super) fn p(x: f64, y: f64, z: f64) -> DVec3 {
         DVec3::new(x, y, z)
     }
-    fn ring(m: &mut Model, pts: &[DVec3], curve: bool) {
+    pub(super) fn ring(m: &mut Model, pts: &[DVec3], curve: bool) {
         let s: Vec<_> = (0..pts.len()).map(|i| (pts[i], pts[(i + 1) % pts.len()])).collect();
         m.draw(&s, curve);
     }
-    fn rect(m: &mut Model, x0: f64, y0: f64, x1: f64, y1: f64, z: f64) {
+    pub(super) fn rect(m: &mut Model, x0: f64, y0: f64, x1: f64, y1: f64, z: f64) {
         ring(m, &[p(x0, y0, z), p(x1, y0, z), p(x1, y1, z), p(x0, y1, z)], false);
     }
     /// Face hit when looking from `from` towards `to`.
-    fn look(m: &Model, from: DVec3, to: DVec3) -> u32 {
+    pub(super) fn look(m: &Model, from: DVec3, to: DVec3) -> u32 {
         m.raycast(&Ray { o: from, d: (to - from).normalize() }).expect("a face").1
     }
-    fn count(m: &Model) -> (usize, usize, usize) {
+    pub(super) fn count(m: &Model) -> (usize, usize, usize) {
         (m.verts().count(), m.edges().count(), m.faces().count())
     }
     /// Closed, and every edge is walked once in each direction (consistent, outward normals).
-    fn solid(m: &Model, vol: f64) {
+    pub(super) fn solid(m: &Model, vol: f64) {
         let v = m.volume().expect("closed solid");
         assert!((v - vol).abs() < 1e-6, "volume {v}, expected {vol}");
         let mut dir = HashSet::new();
@@ -1040,14 +919,14 @@ mod tests {
             .sum();
         assert!(six > 0.0, "normals point inward");
     }
-    fn cube() -> Model {
+    pub(super) fn cube() -> Model {
         let mut m = Model::default();
         rect(&mut m, 0., 0., 2., 2., 0.);
         let f = m.faces().next().unwrap().0;
         m.push_pull(f, 2.0).unwrap();
         m
     }
-    const TOP: DVec3 = DVec3::new(1.03, 0.98, 9.0);
+    pub(super) const TOP: DVec3 = DVec3::new(1.03, 0.98, 9.0);
 
     #[test]
     fn closed_loop_makes_a_face() {

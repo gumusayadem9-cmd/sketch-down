@@ -9,7 +9,7 @@ use tools::{Pointer, TOOLS};
 
 impl App {
     pub fn headless() -> Self {
-        let mut app = Self::with_renderer(None);
+        let mut app = Self::with_renderer(None, Settings::default());
         app.rect = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0));
         app.rebuild();
         app
@@ -29,6 +29,10 @@ impl App {
     /// The pointer over a point of the active model.
     pub fn at(&mut self, p: DVec3) -> Pointer {
         self.settle();
+        if self.project(p).is_none() {
+            // Some camera tools turn away from the model.
+            self.fit();
+        }
         let pos = self.project(p).expect("point in view");
         self.pointer(pos, Modifiers::NONE)
     }
@@ -491,7 +495,7 @@ fn speed() {
     let mut m = Model::default();
     time("load", &mut || m = Model::from_json(&json).unwrap());
     let mut scene = Scene::default();
-    time("build scene", &mut || scene = Scene::build(&m, &DAffine3::IDENTITY, &HashSet::new(), 1));
+    time("build scene", &mut || scene = Scene::build(&m, &DAffine3::IDENTITY, &HashSet::new(), 1, true));
     let ray = Ray { o: DVec3::new(60.5, 60.5, 50.0), d: -DVec3::Z };
     let mut hit = None;
     time("pick", &mut || hit = scene.raycast(&ray, |_| false));

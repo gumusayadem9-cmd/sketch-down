@@ -14,6 +14,7 @@ mod push_pull;
 pub mod rect;
 pub mod select;
 mod shape;
+pub mod walk;
 
 use super::snap::{Snap, Snapping};
 use super::App;
@@ -26,7 +27,8 @@ pub static TOOLS: &[&[&ToolInfo]] = &[
     &[&line::INFO, &rect::INFO, &circle::INFO],
     &[&push_pull::INFO, &move_tool::INFO, &erase::INFO],
     &[&paint::INFO, &measure::INFO],
-    &[&navigate::ORBIT, &navigate::PAN],
+    &[&navigate::ORBIT, &navigate::PAN, &navigate::ZOOM, &navigate::ZOOM_WINDOW],
+    &[&walk::POSITION, &walk::WALK, &navigate::LOOK],
 ];
 
 /// How a tool is presented and created.
@@ -77,6 +79,10 @@ pub trait Tool {
     /// operation: do it again from remembered parameters, commit, and offer anew.
     /// On false the finished operation stays as it was. The text is passed on untouched.
     fn retyped(&mut self, _app: &mut App, _text: &str) -> bool {
+        false
+    }
+    /// Called on every frame, `dt` seconds after the last. True asks for another frame soon.
+    fn tick(&mut self, _app: &mut App, _e: &Pointer, _dt: f64) -> bool {
         false
     }
     /// Ctrl was tapped.

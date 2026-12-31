@@ -53,7 +53,9 @@ impl App {
                 ("G", "Bileşen yap", "Make component"),
                 ("Ctrl+Shift+G", "Grubu dağıt", "Explode group"),
                 ("Ctrl", "Taşırken kopyala", "Copy while moving"),
-                ("Z", "Tümünü göster", "Zoom to fit"),
+                ("Shift+Z", "Tümünü göster", "Zoom extents"),
+                ("K", "Arka kenarlar", "Back edges"),
+                ("Page Up / Down", "Önceki / sonraki sahne", "Previous / next scene"),
                 ("Esc", "İptal", "Cancel"),
             ] {
                 ui.monospace(k);

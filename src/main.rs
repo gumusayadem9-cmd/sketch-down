@@ -6,30 +6,39 @@ mod doc;
 mod export;
 mod frame;
 mod geom;
+mod gl;
 mod icons;
+mod look;
 mod model;
+mod page;
 mod render;
+mod settings;
+mod sun;
 mod units;
 
-fn run(path: Option<std::path::PathBuf>, multisampling: u16) -> eframe::Result {
+use settings::Settings;
+
+fn run(path: Option<std::path::PathBuf>, settings: Settings, multisampling: u16) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_app_id("sketch-down")
-            .with_inner_size([1280.0, 800.0])
+            .with_inner_size(settings.window)
+            .with_maximized(settings.maximized)
             .with_min_inner_size([720.0, 480.0]),
         renderer: eframe::Renderer::Glow,
         multisampling,
         depth_buffer: 24,
         ..Default::default()
     };
-    eframe::run_native("sketch-down", options, Box::new(|cc| Ok(Box::new(app::App::new(cc, path)?))))
+    eframe::run_native("sketch-down", options, Box::new(|cc| Ok(Box::new(app::App::new(cc, path, settings)?))))
 }
 
 fn main() -> eframe::Result {
     let path = std::env::args_os().nth(1).map(std::path::PathBuf::from);
-    match run(path.clone(), 4) {
+    let settings = Settings::load();
+    match run(path.clone(), settings.clone(), 4) {
         // Virtual machines and old drivers may offer no multisampled surface.
-        Err(eframe::Error::NoGlutinConfigs(..)) => run(path, 0),
+        Err(eframe::Error::NoGlutinConfigs(..)) => run(path, settings, 0),
         r => r,
     }
 }

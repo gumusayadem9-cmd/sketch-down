@@ -2,8 +2,8 @@
 
 use super::App;
 use super::commands;
-use super::tools::{Pointer, TOOLS, navigate};
-use eframe::egui::{self, Key, Modifiers, PointerButton, Pos2};
+use super::tools::{Pointer, TOOLS};
+use eframe::egui::{self, Key, Modifiers, Pos2};
 
 /// Letters and the space bar arrive as text, so that they do not interfere with typing a measurement.
 fn is_text(m: Modifiers, k: Key) -> bool {
@@ -51,7 +51,10 @@ impl App {
             if i.modifiers.command {
                 return String::new();
             }
-            i.events.iter().filter_map(|e| if let egui::Event::Text(t) = e { Some(t.as_str()) } else { None }).collect()
+            let typed = i.events.iter().filter_map(|e| if let egui::Event::Text(t) = e { Some(t.as_str()) } else { None });
+            // Shift+Z is not Z, but many layouts need Shift for digits and signs.
+            let shortcut = |c: &char| i.modifiers.shift && self.typed.is_empty() && (c.is_alphabetic() || *c == ' ');
+            typed.flat_map(str::chars).filter(|c| !shortcut(c)).collect()
         });
         self.text(&text, ctx);
     }
@@ -63,7 +66,7 @@ impl App {
             if c.is_ascii_digit() || (self.typed.is_empty() && starts) {
                 self.typed.push(c);
             } else if !self.typed.is_empty() {
-                if ".,;x*mcsr/:'\"[]<>-".contains(c) && self.typed.len() < 32 {
+                if ".,;x*mcsr/:'\"[]<>-deg°".contains(c) && self.typed.len() < 32 {
                     self.typed.push(c);
                 }
             } else if let Some(k) =
@@ -77,6 +80,9 @@ impl App {
     }
     /// Ends the operation in progress, else clears the selection, else leaves the group.
     fn escape(&mut self) {
+        if self.playing() {
+            return self.play(false);
+        }
         if !self.tool().busy() && self.typed.is_empty() {
             if !self.sel.is_empty() {
                 self.sel.clear();
@@ -126,32 +132,6 @@ impl App {
         if let Some(from) = self.press.take() {
             let e = Pointer { clicks, dragged: e.pos.distance(from) > 6.0, ..e };
             self.with_tool(|t, app| t.release(app, &e));
-        }
-    }
-
-    // ---- camera --------------------------------------------------------------------
-
-    pub fn navigate(&mut self, ui: &egui::Ui, r: &egui::Response) {
-        let (delta, mods, scroll, zoom) =
-            ui.input(|i| (i.pointer.delta(), i.modifiers, i.smooth_scroll_delta().y, i.zoom_delta()));
-        let by = |b| r.dragged_by(b);
-        let left = by(PointerButton::Primary);
-        let mid = by(PointerButton::Middle) || by(PointerButton::Secondary);
-        if r.drag_started()
-            && let Some(p) = ui.input(|i| i.pointer.press_origin())
-        {
-            self.pivot = self.focus(p);
-        }
-        if (left && self.tool_is(&navigate::PAN)) || (mid && mods.shift) {
-            self.camera.pan(self.pivot, delta.x as f64, delta.y as f64, self.rect);
-        } else if (left && self.tool_is(&navigate::ORBIT)) || mid {
-            self.camera.orbit(self.pivot, delta.x as f64 * 0.007, delta.y as f64 * 0.007);
-        }
-        if let Some(p) = r.hover_pos() {
-            let f = (-scroll as f64 * 0.004).exp() / zoom as f64;
-            if (f - 1.0).abs() > 1e-6 {
-                self.camera.zoom(self.focus(p), f);
-            }
         }
     }
 }

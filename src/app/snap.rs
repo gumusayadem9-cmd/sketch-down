@@ -8,6 +8,7 @@ use super::App;
 use super::grab::Grab;
 use crate::frame::Frame;
 use crate::geom::{EPS, Plane, Ray, segment_cross};
+use crate::look::FaceStyle;
 use crate::render::{Hit, Item};
 use eframe::egui::{Color32, Pos2};
 use glam::DVec3;
@@ -101,7 +102,7 @@ impl App {
 
     // ---- picking ------------------------------------------------------------------
 
-    fn raycast(&self, ray: &Ray, skip: impl Fn(Item) -> bool) -> Option<Hit> {
+    pub fn raycast(&self, ray: &Ray, skip: impl Fn(Item) -> bool) -> Option<Hit> {
         match (self.scene.raycast(ray, &skip), self.rest.raycast(ray, &skip)) {
             // A face drawn on a group's surface is as far away as the group; it wins.
             (Some(own), Some(other)) if other.t < own.t * (1.0 - 1e-6) - EPS => Some(other),
@@ -109,10 +110,11 @@ impl App {
         }
     }
     fn hidden(&self, world: DVec3, skip: &impl Fn(Item) -> bool) -> bool {
-        let v = world - self.camera.eye;
-        let len = v.length();
-        let hit = self.raycast(&Ray { o: self.camera.eye, d: v / len }, skip);
-        hit.is_some_and(|h| h.t < len * (1.0 - 1e-4) - 1e-4)
+        if self.look.style.sees_through() {
+            return false;
+        }
+        let (ray, len, slack) = self.camera.sight(world);
+        self.raycast(&ray, skip).is_some_and(|h| h.t < len - slack)
     }
     /// The edge under the pointer: one of the active model, or its owner when it lies elsewhere.
     pub fn edge_at(&self, pos: Pos2) -> Option<Item> {
@@ -135,6 +137,9 @@ impl App {
         c.into_iter().take(8).find(|x| !self.hidden(x.2, &|_| false)).map(|x| x.1)
     }
     pub fn surface_at(&self, pos: Pos2) -> Option<Item> {
+        if self.look.style.face == FaceStyle::Wireframe {
+            return None;
+        }
         self.raycast(&self.ray(pos), |_| false).map(|h| h.item)
     }
     /// The active model's face under the pointer, unless something else covers it.
@@ -156,7 +161,7 @@ impl App {
     /// The group's ground plane, or a plane facing the camera when looking at the sky. All in the world.
     fn empty_space(&self, ray: &Ray, near: DVec3) -> DVec3 {
         let f = self.frame();
-        let reach = 50.0 * (1.0 + self.camera.eye.distance(near));
+        let reach = 50.0 * (1.0 + self.camera.depth(near).abs());
         let ground = Plane::new(f.world(DVec3::ZERO), f.normal(DVec3::Z));
         let facing = Plane::new(near, self.camera.forward());
         [ground, facing]
@@ -222,7 +227,7 @@ impl App {
             c.sort_by(|a, b| a.0.total_cmp(&b.0));
             c.into_iter().take(8).find(|x| !self.hidden(x.2, &skip)).map(|x| x.1)
         };
-        let hit = self.raycast(&ray, skip);
+        let hit = self.raycast(&ray, skip).filter(|_| self.look.style.face != FaceStyle::Wireframe);
         let n = hit.map(|h| match h.item {
             Item::Face(i) => m.face(i).map_or(DVec3::Z, |f| f.n),
             _ => f.local_normal(h.n),

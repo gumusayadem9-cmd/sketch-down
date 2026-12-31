@@ -22,12 +22,24 @@ pub fn entries(app: &mut App, ui: &mut Ui, list: &[Entry]) {
     for e in list {
         match e {
             Entry::Cmd(c) => {
-                let b = Button::new(app.t(c.tr, c.en)).shortcut_text(c.shortcut());
+                let on = c.on.is_some_and(|on| on(app));
+                let name = format!("{}{}", if on { "✔ " } else { "" }, app.t(c.tr, c.en));
+                let b = Button::new(name).shortcut_text(c.shortcut());
                 if ui.add_enabled((c.enabled)(app), b).clicked() {
                     ui.close();
                     let ctx = ui.ctx().clone();
                     (c.run)(app, &ctx);
                 }
+            }
+            Entry::Tool(t) => {
+                let key = t.key.map_or("", |k| app.key_name(k));
+                if ui.add(Button::new(app.t(t.tr, t.en)).shortcut_text(key)).clicked() {
+                    ui.close();
+                    app.set_tool(t);
+                }
+            }
+            Entry::Sub(m) => {
+                ui.menu_button(app.t(m.tr, m.en), |ui| entries(app, ui, m.entries));
             }
             Entry::Line => {
                 ui.separator();
@@ -44,11 +56,6 @@ pub fn edit_inside(app: &mut App, ui: &mut Ui) {
         app.open_group(i);
         ui.close();
     }
-}
-
-pub fn grid_switch(app: &mut App, ui: &mut Ui) {
-    let name = app.t("Izgara ve eksenler", "Grid and axes");
-    ui.checkbox(&mut app.grid, name);
 }
 
 pub fn settings(app: &mut App, ui: &mut Ui) {

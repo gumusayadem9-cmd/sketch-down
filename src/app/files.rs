@@ -1,10 +1,13 @@
 //! Opening, saving and exporting.
 
 use super::App;
+use super::pages::Tabs;
 use crate::doc::Doc;
 use crate::export;
+use crate::look::Look;
 use eframe::egui;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// What to do once unsaved changes are dealt with.
 #[derive(Clone, Copy, PartialEq)]
@@ -21,6 +24,10 @@ impl App {
                 self.reset(m);
                 self.path = Some(p);
                 self.fit();
+                if let Some(v) = self.doc.last_view.clone() {
+                    (self.camera, self.look) = (v.camera, v.look);
+                    self.steady();
+                }
             }
             Err(e) => self.note = format!("{}: {e}", self.t("Açılamadı", "Could not open")),
         }
@@ -33,6 +40,9 @@ impl App {
         self.redo.clear();
         self.path = None;
         self.dirty = false;
+        self.forget_views();
+        self.tabs = Tabs::default();
+        self.look = Look { style: self.settings.style, ..Look::default() };
     }
     pub fn save(&mut self, ask: bool) -> bool {
         // Never write a half-finished preview.
@@ -42,6 +52,7 @@ impl App {
             rfd::FileDialog::new().add_filter("sketch-down", &["skd"]).set_file_name("model.skd").save_file()
         });
         let Some(path) = path else { return false };
+        self.doc.last_view = Some(Arc::new(self.present_view(String::new())));
         // Write next to the target first, so a failure cannot destroy the old file.
         let tmp = path.with_extension("skd.tmp");
         let res = self

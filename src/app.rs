@@ -2,7 +2,7 @@
 
 use crate::{
     camera::Camera,
-    doc::{Doc, Inst, Place, box_edges},
+    doc::{Doc, Inst, Place},
     export,
     geom::{Basis, EPS, Plane, Ray, segment_cross},
     icons,
@@ -12,7 +12,7 @@ use crate::{
 };
 use eframe::egui::{self, Color32, Key, Modifiers, PointerButton, Pos2, Rect, Sense, Stroke, vec2};
 use eframe::{egui_glow, glow};
-use glam::DVec3;
+use glam::{DAffine3, DVec3};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -261,9 +261,12 @@ impl App {
         self.commit(before);
         r
     }
+    fn origin(&self) -> DVec3 {
+        self.doc.xf().translation
+    }
     /// Keeps the view still when the coordinate origin changes with the active group.
     fn reframe(&mut self, old: DVec3) {
-        let d = old - self.doc.origin();
+        let d = old - self.origin();
         self.camera.eye += d;
         self.pivot += d;
         self.sel.clear();
@@ -272,9 +275,9 @@ impl App {
     }
     fn step(&mut self, back: bool) {
         self.cancel();
+        let old = self.origin();
         let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
         if let Some(m) = from.pop() {
-            let old = self.doc.origin();
             to.push(std::mem::replace(&mut self.doc, m));
             self.dirty = true;
             self.reframe(old);
@@ -313,7 +316,7 @@ impl App {
     }
     fn reset(&mut self, d: Doc) {
         self.cancel();
-        let old = self.doc.origin();
+        let old = self.origin();
         self.doc = d;
         self.reframe(old);
         self.undo.clear();
@@ -416,14 +419,14 @@ impl App {
     }
     fn open_group(&mut self, i: u32) {
         self.cancel();
-        let old = self.doc.origin();
+        let old = self.origin();
         self.doc.enter(i as usize);
         self.reframe(old);
         self.set_tool(Tool::Select);
     }
     fn exit(&mut self) -> bool {
         self.cancel();
-        let old = self.doc.origin();
+        let old = self.origin();
         let left = self.doc.exit();
         if left {
             self.reframe(old);
@@ -439,7 +442,7 @@ impl App {
     }
     fn def_edges(&self, def: usize) -> Vec<(DVec3, DVec3)> {
         let mut v = vec![];
-        self.doc.visit(def, DVec3::ZERO, &mut |m, at| v.extend(model_edges(m, at)));
+        self.doc.visit(def, DAffine3::IDENTITY, &mut |m, xf| v.extend(model_edges(m, &xf)));
         v
     }
     fn toggle_copy(&mut self) {
@@ -449,12 +452,12 @@ impl App {
         }
         self.copy = !self.copy;
         let p = Parts::of(&grab.items);
-        let mut ghost = model_edges(&base.model.extract(&p.faces, &p.edges), DVec3::ZERO);
+        let mut ghost = model_edges(&base.model.extract(&p.faces, &p.edges), &DAffine3::IDENTITY);
         let held: Vec<Inst> = p.insts.iter().map(|&i| base.insts[i as usize]).collect();
         // Redo the move under the new mode.
         let by = std::mem::replace(d, DVec3::splat(f64::MAX));
         for i in held {
-            ghost.extend(self.def_edges(i.def).into_iter().map(|(a, b)| (a + i.at, b + i.at)));
+            ghost.extend(self.def_edges(i.def).into_iter().map(|(a, b)| (i.xf.transform_point3(a), i.xf.transform_point3(b))));
         }
         self.ghost = if self.copy { ghost } else { vec![] };
         self.set_move(by);
@@ -778,9 +781,7 @@ impl App {
             self.stale_rest = !grab.insts.is_empty() || self.doc.depth() > 0;
             if !self.copy {
                 self.doc.model.translate(&grab.verts, delta);
-                for &i in &grab.insts {
-                    self.doc.insts[i as usize].at += delta;
-                }
+                self.doc.transform_insts(&grab.insts, &DAffine3::from_translation(delta));
             }
         }
     }
@@ -794,8 +795,9 @@ impl App {
             }
             Some(Op::Move { base, grab, d, .. }) if d.length() > 1e-6 && self.copy => {
                 let p = Parts::of(&grab.items);
-                self.doc.model.append(&base.model.extract(&p.faces, &p.edges), d);
-                self.sel = self.doc.copy_insts(&p.insts, d).into_iter().map(Item::Inst).collect();
+                let by = DAffine3::from_translation(d);
+                self.doc.model.append(&base.model.extract(&p.faces, &p.edges), &by);
+                self.sel = self.doc.copy_insts(&p.insts, &by).into_iter().map(Item::Inst).collect();
                 self.commit(base);
             }
             Some(Op::Move { base, d, .. }) if d.length() > 1e-6 => {
@@ -891,7 +893,7 @@ impl App {
                     self.op = None;
                     self.ghost.clear();
                     if self.doc.can_place(def) {
-                        self.edit_doc(|d| d.insts.push(Inst { def, at: s.p }));
+                        self.edit_doc(|d| d.insts.push(Inst { def, xf: DAffine3::from_translation(s.p) }));
                         self.sel = HashSet::from([Item::Inst(self.doc.insts.len() as u32 - 1)]);
                     }
                     return;
@@ -1259,9 +1261,9 @@ impl App {
 
     fn rebuild(&mut self) {
         self.rev += 1;
-        let mut scene = Scene::build(&self.doc.model, &self.sel, self.rev);
+        let mut scene = Scene::build(&self.doc.model, &DAffine3::IDENTITY, &self.sel, self.rev);
         let picked: Vec<usize> = Parts::of(&self.sel).insts.iter().map(|&i| i as usize).collect();
-        picked.iter().filter_map(|&i| self.doc.inst_bounds(i)).for_each(|b| scene.add_box(b));
+        picked.iter().flat_map(|&i| self.doc.inst_box(i)).for_each(|(a, b)| scene.highlight(a, b));
         self.volume = if let ([i], 1) = (&picked[..], self.sel.len()) {
             self.doc.inst_volume(*i)
         } else {
@@ -1271,12 +1273,13 @@ impl App {
         if self.stale_rest {
             let mut rest = Scene::new(self.rev);
             let none = HashSet::new();
-            self.doc.visit_rest(&mut |m, at, place| {
+            let inv = self.doc.xf().inverse();
+            self.doc.visit_rest(&mut |m, xf, place| {
                 let owner = match place {
                     Place::Inst(i) => Item::Inst(i as u32),
                     Place::Outside => Item::Outside,
                 };
-                rest.add(m, at, Some(owner), &none);
+                rest.add(m, &(inv * xf), Some(owner), &none);
             });
             self.rest = Arc::new(rest);
         }
@@ -1411,7 +1414,7 @@ impl App {
                 self.seg(p, self.doc.model.v(e.a), self.doc.model.v(e.b), Stroke::new(3.0, Color32::from_rgb(70, 140, 255)));
             }
             Item::Inst(i) => {
-                for (a, b) in self.doc.inst_bounds(i as usize).into_iter().flat_map(box_edges) {
+                for (a, b) in self.doc.inst_box(i as usize) {
                     self.seg(p, a, b, Stroke::new(1.5, Color32::from_rgb(70, 140, 255)));
                 }
             }
@@ -1907,8 +1910,9 @@ impl eframe::App for App {
     }
 }
 
-fn model_edges(m: &Model, at: DVec3) -> Vec<(DVec3, DVec3)> {
-    m.edges().filter(|(_, e)| !e.soft).map(|(_, e)| (m.v(e.a) + at, m.v(e.b) + at)).collect()
+fn model_edges(m: &Model, xf: &DAffine3) -> Vec<(DVec3, DVec3)> {
+    let at = |v| xf.transform_point3(m.v(v));
+    m.edges().filter(|(_, e)| !e.soft).map(|(_, e)| (at(e.a), at(e.b))).collect()
 }
 fn label(p: &egui::Painter, at: Pos2, text: &str) {
     let g = p.layout_no_wrap(text.into(), egui::FontId::proportional(13.0), Color32::WHITE);
@@ -1978,7 +1982,7 @@ mod tests {
         let mut m = Model::default();
         time("load", &mut || m = Model::from_json(&json).unwrap());
         let mut scene = Scene::default();
-        time("build scene", &mut || scene = Scene::build(&m, &HashSet::new(), 1));
+        time("build scene", &mut || scene = Scene::build(&m, &DAffine3::IDENTITY, &HashSet::new(), 1));
         let ray = Ray { o: DVec3::new(60.5, 60.5, 50.0), d: -DVec3::Z };
         let mut hit = None;
         time("pick", &mut || hit = scene.raycast(&ray, |_| false));

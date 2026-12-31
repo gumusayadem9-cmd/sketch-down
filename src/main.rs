@@ -4,6 +4,7 @@ mod app;
 mod camera;
 mod doc;
 mod export;
+mod frame;
 mod geom;
 mod icons;
 mod model;

@@ -4,8 +4,9 @@
 //! one plane, trace the regions they enclose, and decide per region whether it
 //! is a face. Drawing, splitting, erasing and push/pull all reduce to that.
 
+use crate::frame::mirrored;
 use crate::geom::*;
-use glam::{DVec2, DVec3};
+use glam::{DAffine3, DMat3, DVec2, DVec3};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -459,13 +460,16 @@ impl Model {
         out
     }
 
-    /// Merges another model in, splitting and joining wherever the two touch.
-    pub fn append(&mut self, other: &Model, offset: DVec3) {
-        let Some((lo, hi)) = other.bounds().map(|(a, b)| (a + offset - EPS, b + offset + EPS)) else { return };
+    /// Merges a transformed copy of another model in, splitting and joining wherever the two touch.
+    pub fn append(&mut self, other: &Model, xf: &DAffine3) {
+        let mut other = other.clone();
+        let all: HashSet<u32> = other.verts().map(|v| v.0).collect();
+        other.transform(&all, xf);
+        let Some((lo, hi)) = other.bounds().map(|(a, b)| (a - EPS, b + EPS)) else { return };
         let apart = self.bounds().is_none_or(|(a, b)| a.cmpgt(hi).any() || b.cmplt(lo).any());
         if apart {
             let base = self.verts.len() as u32;
-            self.verts.extend(other.verts.iter().map(|v| v.map(|p| p + offset)));
+            self.verts.extend(&other.verts);
             for (_, e) in other.edges() {
                 self.add_edge(e.a + base, e.b + base, e.soft, e.curve);
             }
@@ -479,7 +483,7 @@ impl Model {
         let used = other.edge_faces();
         let mut loose = vec![];
         for (i, e) in other.edges() {
-            let (a, b) = (other.v(e.a) + offset, other.v(e.b) + offset);
+            let (a, b) = (other.v(e.a), other.v(e.b));
             if used.contains_key(&i) {
                 self.insert_segment(a, b, e.soft, e.curve);
             } else {
@@ -487,8 +491,7 @@ impl Model {
             }
         }
         for (_, f) in other.faces() {
-            let loops: Vec<Vec<DVec3>> =
-                other.loops3(f).into_iter().map(|l| l.into_iter().map(|p| p + offset).collect()).collect();
+            let loops = other.loops3(f);
             let pl = Plane::new(loops[0][0], f.n);
             self.replan(&pl, &HashSet::new(), &[Patch { loops, n: f.n, color: f.color, union: true }]);
         }
@@ -765,11 +768,35 @@ impl Model {
         self.verts[v as usize] = None;
     }
 
-    /// Moves vertices, welding them where they land and folding faces that stop being flat.
+    /// Scaling down can bring moved vertices together; adds those to `remap`.
+    fn weld_shrunk(&self, ids: &HashSet<u32>, remap: &mut HashMap<u32, u32>) {
+        let mut at: Vec<(DVec3, u32)> = self.verts().filter(|v| ids.contains(&v.0)).map(|(i, p)| (p, i)).collect();
+        at.sort_by(|a, b| a.0.x.total_cmp(&b.0.x).then(a.1.cmp(&b.1)));
+        for (k, &(p, i)) in at.iter().enumerate() {
+            if remap.contains_key(&i) {
+                continue;
+            }
+            for &(q, j) in at[k + 1..].iter().take_while(|x| x.0.x - p.x < EPS) {
+                if q.distance_squared(p) < EPS * EPS {
+                    remap.entry(j).or_insert(i);
+                }
+            }
+        }
+    }
     pub fn translate(&mut self, ids: &HashSet<u32>, delta: DVec3) {
+        self.transform(ids, &DAffine3::from_translation(delta));
+    }
+    /// Moves vertices, welding them where they land and folding faces that stop being flat.
+    pub fn transform(&mut self, ids: &HashSet<u32>, xf: &DAffine3) {
         for &i in ids {
             if let Some(Some(p)) = self.verts.get_mut(i as usize) {
-                *p += delta;
+                *p = xf.transform_point3(*p);
+            }
+        }
+        if mirrored(xf) {
+            // Contours run around the outward normal; mirroring turns them the other way.
+            for f in self.faces.iter_mut().flatten().filter(|f| f.loops.iter().flatten().all(|v| ids.contains(v))) {
+                f.loops.iter_mut().for_each(|l| l.reverse());
             }
         }
         // Weld.
@@ -780,6 +807,9 @@ impl Model {
             if let Some((j, _)) = still.iter().find(|(_, q)| q.distance_squared(p) < EPS * EPS) {
                 remap.insert(i, *j);
             }
+        }
+        if !xf.matrix3.abs_diff_eq(DMat3::IDENTITY, 0.0) {
+            self.weld_shrunk(ids, &mut remap);
         }
         if !remap.is_empty() {
             let r = |v: u32| remap.get(&v).copied().unwrap_or(v);
@@ -1199,27 +1229,58 @@ mod tests {
         let lid = m.detach(&HashSet::from([t]), &HashSet::new());
         assert_eq!(count(&lid), (4, 4, 1));
         assert_eq!(count(&m), (8, 12, 5)); // edges shared with the walls stay
-        m.append(&lid, DVec3::ZERO);
+        m.append(&lid, &DAffine3::IDENTITY);
         solid(&m, 8.0);
         // Everything detached leaves nothing behind.
         let all: HashSet<u32> = m.faces().map(|x| x.0).collect();
         let whole = m.detach(&all, &HashSet::new());
         assert!(m.is_empty() && m.bounds().is_none());
         solid(&whole, 8.0);
-        m.append(&whole, p(1., 0., 0.));
-        m.append(&whole, p(9., 0., 0.));
+        m.append(&whole, &DAffine3::from_translation(p(1., 0., 0.)));
+        m.append(&whole, &DAffine3::from_translation(p(9., 0., 0.)));
         solid(&m, 16.0);
     }
 
     #[test]
     fn append_joins_touching_boxes() {
         let mut m = cube();
-        m.append(&cube(), p(2., 0., 0.));
+        m.append(&cube(), &DAffine3::from_translation(p(2., 0., 0.)));
         assert_eq!(count(&m), (12, 20, 11)); // one shared wall
         // Same place twice changes nothing.
         let before = count(&m);
-        m.append(&cube(), DVec3::ZERO);
+        m.append(&cube(), &DAffine3::IDENTITY);
         assert_eq!(count(&m), before);
+    }
+
+    #[test]
+    fn mirroring_keeps_normals_outward() {
+        let mut m = cube();
+        // A hole, so that inner contours are covered too.
+        rect(&mut m, 0.5, 0.5, 1.5, 1.5, 2.);
+        let t = look(&m, TOP, p(1., 1., 0.));
+        m.push_pull(t, -1.0).unwrap();
+        solid(&m, 7.0);
+        let all: HashSet<u32> = m.verts().map(|x| x.0).collect();
+        let xf = DAffine3::from_rotation_x(0.4) * DAffine3::from_scale(p(-1.5, 2., 0.5));
+        m.transform(&all, &xf);
+        solid(&m, 10.5);
+        // Still a working model: pull the pocket's floor back up.
+        let top = xf.transform_vector3(DVec3::Z).normalize();
+        let c = xf.transform_point3(p(1.03, 0.98, 1.));
+        let floor = look(&m, c + top * 9., c);
+        m.push_pull(floor, 0.25).unwrap();
+        solid(&m, 11.25);
+    }
+
+    #[test]
+    fn shrinking_welds_what_collapses() {
+        let mut m = cube();
+        m.draw(&[(p(0.001, 0., 2.), p(0.001, 2., 2.))], false);
+        let all: HashSet<u32> = m.verts().map(|x| x.0).collect();
+        m.transform(&all, &DAffine3::from_scale(DVec3::splat(1e-3)));
+        assert_eq!(count(&m), (8, 12, 6));
+        m.transform(&all, &DAffine3::from_scale(DVec3::splat(1e3)));
+        solid(&m, 8.0);
     }
 
     #[test]

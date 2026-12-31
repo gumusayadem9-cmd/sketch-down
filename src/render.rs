@@ -1,8 +1,9 @@
 //! OpenGL renderer. Buffers are uploaded only when the scene changes.
 
+use crate::frame::{mirrored, normal_matrix};
 use crate::model::Model;
 use eframe::glow::{self, HasContext};
-use glam::{DVec3, Mat4, Vec3};
+use glam::{DAffine3, DVec3, Mat4, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -56,25 +57,29 @@ impl Scene {
     }
 
     /// The model being edited.
-    pub fn build(m: &Model, sel: &HashSet<Item>, rev: u64) -> Self {
+    pub fn build(m: &Model, xf: &DAffine3, sel: &HashSet<Item>, rev: u64) -> Self {
         let mut s = Self::new(rev);
-        s.add(m, DVec3::ZERO, None, sel);
+        s.add(m, xf, None, sel);
         s
     }
 
-    pub fn add_box(&mut self, b: (DVec3, DVec3)) {
-        for (p, q) in crate::doc::box_edges(b) {
-            line(&mut self.lines, p, q, [20, 100, 255, 255], 2.2);
-        }
+    pub fn highlight(&mut self, a: DVec3, b: DVec3) {
+        line(&mut self.lines, a, b, [20, 100, 255, 255], 2.2);
     }
 
-    /// Adds a model; `owner` is `None` for the active one, whose parts are individually pickable.
-    pub fn add(&mut self, m: &Model, at: DVec3, owner: Option<Item>, sel: &HashSet<Item>) {
+    /// Adds a model placed by `xf`; `owner` is `None` for the active one, whose parts are individually pickable.
+    pub fn add(&mut self, m: &Model, xf: &DAffine3, owner: Option<Item>, sel: &HashSet<Item>) {
         let s = self;
         let faded = owner == Some(Item::Outside);
-        if let Some((a, b)) = m.bounds() {
-            let (a, b) = (a + at, b + at);
-            s.bounds = Some(s.bounds.map_or((a, b), |(l, h)| (l.min(a), h.max(b))));
+        let at = |v: u32| xf.transform_point3(m.v(v));
+        let (flip, normals) = (mirrored(xf), normal_matrix(xf));
+        let normal = |n: DVec3| (normals * n).normalize_or(DVec3::Z);
+        for (_, p) in m.verts() {
+            let p = xf.transform_point3(p);
+            s.bounds = Some(s.bounds.map_or((p, p), |(l, h)| (l.min(p), h.max(p))));
+            if let Some(o) = owner {
+                s.verts.push((o, p));
+            }
         }
         // Average normals across soft edges.
         let mut smooth: HashMap<(u32, u32), DVec3> = HashMap::new();
@@ -83,7 +88,7 @@ impl Scene {
                 let e = m.edge(e).unwrap();
                 if let (true, &[f, g]) = (e.soft, &fs[..]) {
                     for (x, y) in [(f, g), (g, f)] {
-                        let (nx, ny) = (m.face(x).unwrap().n, m.face(y).unwrap().n);
+                        let (nx, ny) = (normal(m.face(x).unwrap().n), normal(m.face(y).unwrap().n));
                         for v in [e.a, e.b] {
                             *smooth.entry((x, v)).or_insert(nx) += ny * nx.dot(ny).signum();
                         }
@@ -104,11 +109,15 @@ impl Scene {
                 let mix = |a: u8, t: u16| ((a as u16 + t * 2) / 3) as u8;
                 c = [mix(b[0], 226), mix(b[1], 232), mix(b[2], 238), 255];
             }
-            for t in m.triangles(f) {
-                s.pick.push((owner.unwrap_or(Item::Face(i)), t.map(|v| m.v(v) + at)));
+            let flat = normal(f.n);
+            for mut t in m.triangles(f) {
+                if flip {
+                    t.swap(1, 2);
+                }
+                s.pick.push((owner.unwrap_or(Item::Face(i)), t.map(at)));
                 for v in t {
-                    push3(&mut s.tris, (m.v(v) + at).as_vec3());
-                    push3(&mut s.tris, smooth.get(&(i, v)).map_or(f.n, |n| n.normalize_or(f.n)).as_vec3());
+                    push3(&mut s.tris, at(v).as_vec3());
+                    push3(&mut s.tris, smooth.get(&(i, v)).map_or(flat, |n| n.normalize_or(flat)).as_vec3());
                     s.tris.push(rgba(c));
                 }
             }
@@ -118,7 +127,7 @@ impl Scene {
             if e.soft && !picked {
                 continue;
             }
-            let (a, b) = (m.v(e.a) + at, m.v(e.b) + at);
+            let (a, b) = (at(e.a), at(e.b));
             let (c, w) = match (picked, faded) {
                 (true, _) => ([20, 100, 255, 255], 3.0),
                 (_, true) => ([150, 156, 166, 255], 1.0),
@@ -128,9 +137,6 @@ impl Scene {
             if let Some(o) = owner {
                 s.edges.push((o, a, b, e.curve));
             }
-        }
-        if let Some(o) = owner {
-            s.verts.extend(m.verts().map(|(_, p)| (o, p + at)));
         }
     }
 

@@ -95,7 +95,7 @@ impl Doc {
         let mut xf = DAffine3::IDENTITY;
         for &i in &self.path {
             let inst = self.defs[d].insts[i];
-            xf = xf * inst.xf;
+            xf *= inst.xf;
             d = inst.def;
         }
         xf
@@ -158,6 +158,15 @@ impl Doc {
     pub fn count(&self, def: usize) -> usize {
         self.refs()[def]
     }
+    /// Whether what is being edited appears in more than one place.
+    pub fn edits_elsewhere(&self) -> bool {
+        let refs = if self.path.is_empty() { return false } else { self.refs() };
+        let mut d = 0;
+        self.path.iter().any(|&i| {
+            d = self.defs[d].insts[i].def;
+            refs[d] > 1
+        })
+    }
     /// Components in use, as (definition, number of references).
     pub fn components(&self) -> Vec<(usize, usize)> {
         let r = self.refs();
@@ -195,7 +204,7 @@ impl Doc {
             for (_, x) in def.insts.iter().enumerate().filter(|(i, _)| *i != step) {
                 self.visit(x.def, xf * x.xf, &mut |m, p| f(m, p, Place::Outside));
             }
-            xf = xf * def.insts[step].xf;
+            xf *= def.insts[step].xf;
             d = def.insts[step].def;
         }
         for (i, x) in self.insts.iter().enumerate() {
@@ -707,7 +716,9 @@ mod tests {
         let stl = crate::export::stl(&d.flat());
         let num = |b: &[u8]| f32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64;
         let tris: Vec<[DVec3; 4]> = stl[84..]
-            .chunks_exact(50)
+            .as_chunks::<50>()
+            .0
+            .iter()
             .map(|t| std::array::from_fn(|i| dvec3(num(&t[i * 12..]), num(&t[i * 12 + 4..]), num(&t[i * 12 + 8..]))))
             .collect();
         for [n, a, b, c] in &tris {
@@ -719,7 +730,7 @@ mod tests {
         let (o, _) = crate::export::obj(&d.flat(), "a.mtl");
         let nums = |l: &str| l.split(' ').skip(1).map(|x| x.parse::<f64>().unwrap()).collect::<Vec<_>>();
         let verts: Vec<DVec3> = o.lines().filter(|l| l.starts_with("v ")).map(|l| DVec3::from_slice(&nums(l))).collect();
-        let faces = o.lines().filter(|l| l.starts_with("f ")).map(|l| nums(l));
+        let faces = o.lines().filter(|l| l.starts_with("f ")).map(nums);
         near(signed(faces.map(|f| [0, 1, 2].map(|i| verts[f[i] as usize - 1]))), v);
     }
 

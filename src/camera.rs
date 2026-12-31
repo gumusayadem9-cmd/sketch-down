@@ -1,8 +1,8 @@
-//! Turntable perspective camera, Z up.
+//! Turntable perspective camera, Z up. It lives in the world, also while a group is being edited.
 
 use crate::geom::Ray;
 use eframe::egui::{Pos2, Rect, pos2};
-use glam::{DMat4, DVec3, Mat4};
+use glam::{DMat4, DVec3};
 
 const FOV: f64 = 0.70; // vertical, radians
 
@@ -66,9 +66,8 @@ impl Camera {
         let d = self.forward() + self.right() * ((p.x - c.x) as f64 / k) + self.up() * ((c.y - p.y) as f64 / k);
         Ray { o: self.eye, d: d.normalize() }
     }
-    pub fn matrix(&self, aspect: f64, near: f64, far: f64) -> Mat4 {
-        (DMat4::perspective_rh_gl(FOV, aspect, near, far) * DMat4::look_to_rh(self.eye, self.forward(), self.up()))
-            .as_mat4()
+    pub fn matrix(&self, aspect: f64, near: f64, far: f64) -> DMat4 {
+        DMat4::perspective_rh_gl(FOV, aspect, near, far) * DMat4::look_to_rh(self.eye, self.forward(), self.up())
     }
 
     /// Clip-space depth offset equal to the size of `px` pixels at any distance.

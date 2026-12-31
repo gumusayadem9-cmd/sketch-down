@@ -17,7 +17,7 @@ pub enum Item {
     Outside,
 }
 
-/// One batch of geometry: packed vertex streams plus data for picking and snapping.
+/// One batch of geometry in world coordinates: packed vertex streams plus data for picking and snapping.
 #[derive(Default)]
 pub struct Scene {
     pub rev: u64,
@@ -160,6 +160,8 @@ impl Scene {
 /// Per-frame parameters, detached from the app so the paint callback can own them.
 pub struct View {
     pub mvp: Mat4,
+    /// The same for the grid and axes, which belong to the group being edited.
+    pub guides: Mat4,
     pub light: Vec3,
     pub size: [f32; 2],
     pub grid: bool,
@@ -367,6 +369,7 @@ impl Renderer {
             // Grid and axes sit just behind faces lying on the ground.
             gl.depth_mask(false);
             gl.uniform_1_f32(u("bias").as_ref(), -2.0);
+            gl.uniform_matrix_4_f32_slice(u("mvp").as_ref(), false, &view.guides.to_cols_array());
             gl.bind_vertex_array(Some(self.guides.vao));
             let n = if view.grid { self.guides.count } else { 0 };
             gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 4, n);

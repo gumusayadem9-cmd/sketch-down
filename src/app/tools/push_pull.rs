@@ -10,7 +10,7 @@ use glam::DVec3;
 pub static INFO: ToolInfo = ToolInfo {
     tr: "İt/Çek",
     en: "Push/Pull",
-    key: Key::P,
+    key: Some(Key::P),
     icon: |i| {
         i.fill(&[(3., 16.), (12., 20.5), (21., 16.), (12., 11.5)]);
         i.accent(&[(12., 15.), (12., 3.)]);

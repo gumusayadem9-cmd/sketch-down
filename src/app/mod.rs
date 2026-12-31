@@ -147,7 +147,7 @@ impl eframe::App for App {
         }
         egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
-        egui::Panel::left("tools").resizable(false).exact_size(52.0).show(ui, |ui| self.toolbar(ui));
+        egui::Panel::left("tools").resizable(false).exact_size(84.0).show(ui, |ui| self.toolbar(ui));
         egui::Panel::right("side").resizable(false).exact_size(200.0).show(ui, |ui| self.side(ui));
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.viewport(ui));
         self.dialogs(&ctx);

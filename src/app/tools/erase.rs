@@ -10,7 +10,7 @@ use eframe::egui::{Key, Painter, Pos2};
 pub static INFO: ToolInfo = ToolInfo {
     tr: "Silgi",
     en: "Eraser",
-    key: Key::E,
+    key: Some(Key::E),
     icon: |i| {
         i.fill(&[(4., 14.), (13., 5.), (20., 12.), (11., 21.)]);
         i.line(&[(8.5, 9.5), (15.5, 16.5)]);

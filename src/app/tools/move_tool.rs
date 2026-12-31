@@ -13,7 +13,7 @@ use std::collections::HashSet;
 pub static INFO: ToolInfo = ToolInfo {
     tr: "Taşı",
     en: "Move",
-    key: Key::M,
+    key: Some(Key::M),
     icon: |i| {
         i.line(&[(12., 3.), (12., 21.)]);
         i.line(&[(3., 12.), (21., 12.)]);

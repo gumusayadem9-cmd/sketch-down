@@ -33,8 +33,8 @@ pub static TOOLS: &[&[&ToolInfo]] = &[
 pub struct ToolInfo {
     pub tr: &'static str,
     pub en: &'static str,
-    /// A letter or the space bar.
-    pub key: Key,
+    /// A letter or the space bar; rarer tools have none.
+    pub key: Option<Key>,
     pub icon: fn(&Icon),
     pub make: fn() -> Box<dyn Tool>,
 }
@@ -159,7 +159,7 @@ mod tests {
 
     #[test]
     fn shortcuts_are_unique() {
-        let mut keys: Vec<Key> = TOOLS.iter().copied().flatten().map(|t| t.key).collect();
+        let mut keys: Vec<Key> = TOOLS.iter().copied().flatten().filter_map(|t| t.key).collect();
         keys.extend(crate::app::commands::all().flat_map(|c| c.keys).filter(|k| k.0.is_none()).map(|k| k.1));
         let n = keys.len();
         keys.sort();

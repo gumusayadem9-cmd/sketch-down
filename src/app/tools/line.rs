@@ -9,7 +9,7 @@ use glam::DVec3;
 pub static INFO: ToolInfo = ToolInfo {
     tr: "Çizgi",
     en: "Line",
-    key: Key::L,
+    key: Some(Key::L),
     icon: |i| {
         i.line(&[(5., 19.), (19., 5.)]);
         i.dot(5., 19., 2.2);

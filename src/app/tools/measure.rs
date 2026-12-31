@@ -9,7 +9,7 @@ use glam::DVec3;
 pub static INFO: ToolInfo = ToolInfo {
     tr: "Ölç",
     en: "Measure",
-    key: Key::T,
+    key: Some(Key::T),
     icon: |i| {
         i.fill(&[(3., 9.), (21., 9.), (21., 15.), (3., 15.)]);
         for x in [7., 11., 15.] {

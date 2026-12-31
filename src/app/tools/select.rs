@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 pub static INFO: ToolInfo = ToolInfo {
     tr: "Seç",
     en: "Select",
-    key: Key::Space,
+    key: Some(Key::Space),
     icon: |i| i.fill(&[(7., 3.), (18., 13.), (12.5, 13.8), (9.5, 19.)]),
     make: || Box::new(Select::default()),
 };

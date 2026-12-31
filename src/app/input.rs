@@ -70,7 +70,7 @@ impl App {
                 commands::all().find(|k| k.keys.iter().any(|(m, k)| is_text(*m, *k) && types(*k, c)))
             {
                 (k.run)(self, ctx);
-            } else if let Some(t) = TOOLS.iter().copied().flatten().find(|t| types(t.key, c)) {
+            } else if let Some(t) = TOOLS.iter().copied().flatten().find(|t| t.key.is_some_and(|k| types(k, c))) {
                 self.set_tool(t);
             }
         }

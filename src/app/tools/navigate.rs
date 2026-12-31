@@ -8,7 +8,7 @@ use eframe::egui::{CursorIcon, Key, Painter};
 pub static ORBIT: ToolInfo = ToolInfo {
     tr: "Döndür",
     en: "Orbit",
-    key: Key::O,
+    key: Some(Key::O),
     icon: |i| {
         i.ring(12., 12., 3.);
         let arc: Vec<(f32, f32)> = (0..=20)
@@ -31,7 +31,7 @@ pub static ORBIT: ToolInfo = ToolInfo {
 pub static PAN: ToolInfo = ToolInfo {
     tr: "Kaydır",
     en: "Pan",
-    key: Key::H,
+    key: Some(Key::H),
     icon: |i| {
         i.line(&[(4., 12.), (20., 12.)]);
         i.line(&[(8., 8.), (4., 12.), (8., 16.)]);

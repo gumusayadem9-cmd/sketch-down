@@ -42,7 +42,7 @@ impl App {
         ui.heading(self.t("Kısayollar", "Shortcuts"));
         Grid::new("keys").num_columns(2).spacing([24.0, 5.0]).show(ui, |ui| {
             for t in TOOLS.iter().copied().flatten() {
-                ui.monospace(self.key_name(t.key));
+                ui.monospace(t.key.map_or("", |k| self.key_name(k)));
                 ui.label(self.t(t.tr, t.en));
                 ui.end_row();
             }

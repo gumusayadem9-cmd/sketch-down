@@ -8,7 +8,7 @@ use eframe::egui::{Color32, Key, Painter};
 pub static INFO: ToolInfo = ToolInfo {
     tr: "Boya",
     en: "Paint",
-    key: Key::B,
+    key: Some(Key::B),
     icon: |i| {
         i.fill(&[(5., 10.), (13., 4.), (19., 12.), (11., 18.)]);
         i.dot(19.5, 17.5, 2.6);

@@ -11,7 +11,7 @@ use glam::DVec3;
 pub static INFO: ToolInfo = ToolInfo {
     tr: "Daire",
     en: "Circle",
-    key: Key::C,
+    key: Some(Key::C),
     icon: |i| {
         i.disc(12., 12., 8.);
         i.accent(&[(12., 12.), (20., 12.)]);

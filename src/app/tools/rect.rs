@@ -11,7 +11,7 @@ use glam::DVec3;
 pub static INFO: ToolInfo = ToolInfo {
     tr: "Dikdörtgen",
     en: "Rectangle",
-    key: Key::R,
+    key: Some(Key::R),
     icon: |i| {
         i.fill(&[(4., 7.), (20., 7.), (20., 17.), (4., 17.)]);
         i.dot(4., 17., 2.2);

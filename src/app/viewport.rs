@@ -7,7 +7,7 @@ use super::{App, PREVIEW, ui};
 use crate::doc::Place;
 use crate::gl::{Casting, Sunlight, View};
 use crate::render::{Item, Scene};
-use eframe::egui::{self, Color32, Painter, Pos2, Rect, Sense, Stroke, vec2};
+use eframe::egui::{self, Color32, Event, Painter, Pos2, Rect, Sense, Stroke, vec2};
 use eframe::egui_glow;
 use glam::{DMat4, DVec3, Vec4};
 use std::collections::HashSet;
@@ -71,7 +71,9 @@ impl App {
         let (pos, mods) = ui.input(|i| (i.pointer.latest_pos().unwrap_or(rect.center()), i.modifiers));
         // Inference costs time on large models and means nothing while the view turns.
         let moving = self.nav.dragging || self.flying();
-        let mut e = match self.nav.held.filter(|_| moving) {
+        // What is pressed or typed on the way acts on what is seen right then, though.
+        let acting = ui.input(|i| i.events.iter().any(|e| !matches!(e, Event::PointerMoved(_) | Event::MouseMoved(_))));
+        let mut e = match self.nav.held.filter(|_| moving && !acting) {
             Some(snap) => Pointer { pos, snap, mods, clicks: 1, dragged: false },
             None => self.pointer(pos, mods),
         };
@@ -146,7 +148,7 @@ impl App {
     }
 
     /// Everything the renderer needs to know about the camera and the look.
-    fn gl_view(&self, scale: f32) -> View {
+    pub fn gl_view(&self, scale: f32) -> View {
         let (c, rect, guides, bounds) = (&self.camera, self.rect, self.frame().guides(), self.bounds());
         let (near, far) = c.depth_range(bounds);
         let aspect = (rect.width() / rect.height().max(1.0)) as f64;

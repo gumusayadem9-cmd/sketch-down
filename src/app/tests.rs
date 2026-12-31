@@ -496,6 +496,8 @@ fn speed() {
     time("load", &mut || m = Model::from_json(&json).unwrap());
     let mut scene = Scene::default();
     time("build scene", &mut || scene = Scene::build(&m, &DAffine3::IDENTITY, &HashSet::new(), 1, true));
+    time("build without profiles", &mut || drop(Scene::build(&m, &DAffine3::IDENTITY, &HashSet::new(), 1, false)));
+    time("sort for x-ray", &mut || drop(crate::gl::far_to_near(&scene.tris, glam::Vec4::new(-20., -20., 30., 1.))));
     let ray = Ray { o: DVec3::new(60.5, 60.5, 50.0), d: -DVec3::Z };
     let mut hit = None;
     time("pick", &mut || hit = scene.raycast(&ray, |_| false));
@@ -503,6 +505,18 @@ fn speed() {
     app.restore(Doc::from_model(m.clone()));
     app.fit();
     time("pointer inference", &mut || _ = std::hint::black_box(app.pointer(app.rect.center(), Modifiers::NONE)));
+    app.rebuild();
+    let frame = |app: &mut App| {
+        app.camera.orbit(DVec3::ZERO, 0.01, 0.0);
+        app.steady();
+        std::hint::black_box(app.gl_view(1.0));
+    };
+    time("1000 orbit frames", &mut || (0..1000).for_each(|_| frame(&mut app)));
+    app.look.shadows.on = true;
+    time("1000 with shadows on", &mut || (0..1000).for_each(|_| frame(&mut app)));
+    app.look = Default::default();
+    app.set_projection(crate::camera::Projection::Parallel);
+    time("parallel inference", &mut || _ = std::hint::black_box(app.pointer(app.rect.center(), Modifiers::NONE)));
     time("undo snapshot", &mut || drop(std::hint::black_box(m.clone())));
     time("push/pull", &mut || { m.push_pull(match hit.unwrap().item { Item::Face(f) => f, _ => unreachable!() }, 1.0); });
     assert!((m.volume().unwrap() - 3601.0).abs() < 1e-6);

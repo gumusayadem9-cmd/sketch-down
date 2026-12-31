@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::app::commands::{Entry, MENUS};
 use crate::units::Unit;
-use eframe::egui::{Button, MenuBar, Ui};
+use eframe::egui::{Button, MenuBar, Shape, Stroke, Ui, vec2};
 
 impl App {
     pub fn menu(&mut self, ui: &mut Ui) {
@@ -22,10 +22,15 @@ pub fn entries(app: &mut App, ui: &mut Ui, list: &[Entry]) {
     for e in list {
         match e {
             Entry::Cmd(c) => {
-                let on = c.on.is_some_and(|on| on(app));
-                let name = format!("{}{}", if on { "✔ " } else { "" }, app.t(c.tr, c.en));
-                let b = Button::new(name).shortcut_text(c.shortcut());
-                if ui.add_enabled((c.enabled)(app), b).clicked() {
+                // The fonts have no check mark; one is painted into the space left for it.
+                let name = format!("{}{}", if c.on.is_some() { "      " } else { "" }, app.t(c.tr, c.en));
+                let r = ui.add_enabled((c.enabled)(app), Button::new(name).shortcut_text(c.shortcut()));
+                if c.on.is_some_and(|on| on(app)) {
+                    let at = r.rect.left_center();
+                    let tick = [(5.0, 0.0), (8.0, 3.5), (13.5, -4.0)].map(|(x, y)| at + vec2(x, y)).to_vec();
+                    ui.painter().add(Shape::line(tick, Stroke::new(1.6, ui.visuals().text_color())));
+                }
+                if r.clicked() {
                     ui.close();
                     let ctx = ui.ctx().clone();
                     (c.run)(app, &ctx);

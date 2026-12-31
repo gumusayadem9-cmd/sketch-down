@@ -268,8 +268,11 @@ impl Camera {
                 self.projection = p;
             }
             Projection::TwoPoint => {
-                // Steeper views would put the horizon absurdly far off the picture.
-                self.shift = DVec2::new(0.0, self.pitch.clamp(-1.0, 1.0).tan());
+                // Steep views would put the horizon absurdly far off the picture; they are tilted first.
+                if self.pitch.abs() > 0.9 {
+                    self.orbit(focus, 0.0, self.pitch - self.pitch.signum() * 0.6);
+                }
+                self.shift = DVec2::new(0.0, self.pitch.tan());
                 self.pitch = 0.0;
                 self.projection = p;
             }
@@ -423,6 +426,13 @@ mod tests {
         assert!((a.x - b.x).abs() < 1e-3 && a.y > b.y);
         c.set_projection(Projection::Parallel, focus);
         same(&c, focus, centre);
+        // Even straight from above, two-point perspective keeps what was looked at in the middle.
+        c.set_projection(Projection::Perspective, focus);
+        c.orbit(focus, 0.0, 9.0);
+        assert!(c.pitch < -1.5);
+        c.set_projection(Projection::TwoPoint, focus);
+        same(&c, focus, centre);
+        assert!(c.shift.length() < 1.0);
     }
 
     #[test]

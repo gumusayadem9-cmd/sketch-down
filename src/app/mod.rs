@@ -17,6 +17,8 @@ mod snap;
 mod tests;
 mod tools;
 mod ui;
+#[cfg(test)]
+mod view_tests;
 mod viewport;
 mod views;
 

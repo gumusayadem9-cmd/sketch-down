@@ -126,9 +126,8 @@ pub const PRESETS: [(&str, &str, Style); 6] = [
         "Rough Draft",
         Style {
             extensions: true,
-            endpoints: true,
             depth_cue: true,
-            extension: 7.0,
+            extension: 5.0,
             front: [255, 254, 248],
             background: [244, 240, 228],
             sky_on: false,

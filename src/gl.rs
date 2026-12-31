@@ -217,7 +217,7 @@ void main(){
   vp = vec3((gl_VertexID & 1) == 0 ? area.x : area.z, gl_VertexID < 2 ? area.y : area.w, 0.0);
   gl_Position = mvp*vec4(vp, 1.0);
   // Behind faces lying on the ground, which are shaded themselves.
-  gl_Position.z += 2.0*(pull + 5e-7*gl_Position.w);
+  gl_Position.z = min(gl_Position.z + 2.0*(pull + 5e-7*gl_Position.w), gl_Position.w*0.99999);
 }";
 const GROUND_FS: &str = "
 in vec3 vp; uniform float strength; uniform vec4 depth; uniform vec2 fog; out vec4 o;
@@ -237,7 +237,7 @@ layout(location=4) in vec4 m; layout(location=5) in vec4 n;
 uniform mat4 mvp; uniform vec2 size; uniform float scale; uniform float bias; uniform float pull;
 uniform vec4 eye; uniform vec4 depth; uniform vec3 ink; uniform vec3 paper;
 uniform float thin; uniform float outline; uniform float run_on; uniform float tips; uniform vec2 cue;
-out vec4 vc; out float off; out vec2 along; out float far; flat out float half_w; flat out float len; flat out int vf;
+out vec4 vc; out float off; out float along; out float far; flat out float half_w; flat out float len; flat out int vf;
 void main(){
   vf = int(n.w + 0.5);
   bool styled = w == 0.0;
@@ -256,7 +256,7 @@ void main(){
   float dp = p.z+p.w, dq = q.z+q.w;
   if (width <= 0.0 || (dp < 0.0 && dq < 0.0)) {
     gl_Position = vec4(2.0,2.0,2.0,1.0);
-    vc = vec4(0.0); off = 0.0; along = vec2(0.0,1.0); far = 0.0; half_w = 0.0; len = 0.0;
+    vc = vec4(0.0); off = 0.0; along = 0.0; far = 0.0; half_w = 0.0; len = 0.0;
     return;
   }
   if (dp < 0.0 && dq > 0.0) p = mix(p, q, dp/(dp-dq)+1e-5);
@@ -268,13 +268,14 @@ void main(){
   bool end = gl_VertexID >= 2;
   vec4 r = end ? q : p;
   half_w = 0.5*width*scale;
-  bool plain = styled && (vf & 2) == 0;
+  bool plain = styled && (vf & 3) == 0;
   float cap = half_w*0.5 + (plain ? run_on*scale : 0.0);
   // One extra pixel on each side leaves room for the antialiased falloff.
   float reach = half_w + 1.0 + (plain ? tips*scale : 0.0);
   off = reach*s;
-  along = vec2(end ? len + cap : -cap, 1.0)*r.w;
-  far = eye.w > 0.5 ? r.w : dot(depth, vec4(end ? b : a, 1.0));
+  along = end ? len + cap : -cap;
+  // Across the screen the inverse of the depth changes evenly in perspective.
+  far = eye.w > 0.5 ? 1.0/r.w : dot(depth, vec4(end ? b : a, 1.0));
   r.xy += (vec2(-d.y,d.x)*reach*s + (end ? d : -d)*cap) * 2.0/size * r.w;
   // A face falling away steeply from its far edge rises above the inner half of the line,
   // which has to be pulled in front of it by as much.
@@ -285,28 +286,34 @@ void main(){
       vec3 side = i == 0 ? m.xyz : n.xyz;
       if (dot(side, side) > 0.0) {
         float k = abs(dot(normalize(side), v));
-        steep = max(steep, min((half_w + 0.7)*sqrt(1.0 - min(k*k, 1.0))/max(k, 0.05)*0.5, 3.5));
+        steep = max(steep, min((half_w + 0.7)*sqrt(1.0 - min(k*k, 1.0))/max(k, 0.05)*0.5, 4.0*max(half_w/scale, 1.0)));
       }
     }
   }
   r.z -= bias*(pull*steep + 5e-7*r.w);
+  // Pushed back, the far end of an axis must not drop behind the far plane.
+  if (bias < 0.0) r.z = min(r.z, r.w*0.99999);
+  // Dividing here makes everything interpolate evenly across the screen, and precisely on long thin lines.
+  r = vec4(r.xyz/r.w, 1.0);
+  // What sticks out beyond the end keeps to the line's own slope.
+  if (len > 1.0) r.z += (end ? cap : -cap)*(q.z/q.w - p.z/p.w)/len;
   gl_Position = r;
   vc = c.a > 0.0 ? c : vec4((vf & 4) != 0 ? mix(ink, paper, 0.6) : ink, 1.0);
   if (!plain) vf |= 16;
 }";
 const WIRE_FS: &str = "
-in vec4 vc; in float off; in vec2 along; in float far; flat in float half_w; flat in float len; flat in int vf; out vec4 o;
-uniform float scale; uniform float tips; uniform vec2 fog; uniform vec3 haze; uniform vec2 dash; uniform float fade;
+in vec4 vc; in float off; in float along; in float far; flat in float half_w; flat in float len; flat in int vf; out vec4 o;
+uniform float scale; uniform vec4 eye; uniform float tips; uniform vec2 fog; uniform vec3 haze; uniform vec2 dash; uniform float fade;
 void main(){
-  float at = along.x/along.y;
   float h = half_w;
-  if ((vf & 16) == 0 && min(at, len - at) < 7.0*scale) h += tips*scale;
-  if ((vf & 8) != 0 && mod(at, 6.0*scale) > 2.0*scale) discard;
-  if (dash.x > 0.0 && mod(at, dash.x*scale) > dash.y*scale) discard;
+  float inside = min(along, len - along);
+  if ((vf & 16) == 0 && inside >= 0.0 && inside < 7.0*scale) h += tips*scale;
+  if ((vf & 8) != 0 && mod(along, 6.0*scale) > 2.0*scale) discard;
+  if (dash.x > 0.0 && mod(along, dash.x*scale) > dash.y*scale) discard;
   // Thinner than a pixel is drawn as a paler pixel, which keeps thin lines even.
   float a = vc.a * fade * clamp(h + 0.5 - abs(off), 0.0, min(2.0*h, 1.0));
   if (a < 0.004) discard;
-  vec3 col = mix(vc.rgb, haze, clamp((far - fog.x)/(fog.y - fog.x), 0.0, 1.0));
+  vec3 col = mix(vc.rgb, haze, clamp(((eye.w > 0.5 ? 1.0/far : far) - fog.x)/(fog.y - fog.x), 0.0, 1.0));
   o = vec4(col*a, a);
 }";
 
@@ -538,9 +545,12 @@ impl Renderer {
 
     unsafe fn backdrop(&mut self, gl: &glow::Context, view: &View) {
         let (s, p) = (&view.style, &mut self.sky);
-        let low = rgb(if s.ground_on { s.ground } else { s.background });
+        let mut low = rgb(if s.ground_on { s.ground } else { s.background });
         let (mut horizon, mut high) = (rgb(s.background), rgb(s.background));
-        if s.sky_on {
+        // Parallel lines of sight have no horizon to put a sky above.
+        if view.eye.w == 0.0 {
+            low = high;
+        } else if s.sky_on {
             high = rgb(s.sky);
             // Hazy where it meets the ground, the more so the lighter the style.
             horizon = high.lerp(Vec3::ONE, 0.55 * rgb(s.background).element_sum() / 3.0);
@@ -860,7 +870,7 @@ impl Sorted {
 }
 
 /// Vertex indices of the triangles in `tris`, farthest first.
-fn far_to_near(tris: &[u32], eye: Vec4) -> Vec<u32> {
+pub fn far_to_near(tris: &[u32], eye: Vec4) -> Vec<u32> {
     let tri = TRI_WORDS * 3;
     let mut keys: Vec<(u32, u32)> = tris
         .chunks_exact(tri)

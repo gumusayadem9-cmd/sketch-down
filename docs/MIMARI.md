@@ -6,6 +6,9 @@
 |---|---|
 | `src/model.rs` | Çekirdek. Tek bir `Model`: birleşik köşeler, kenarlar, delikli düzlemsel yüzeyler. Arayüzü bilmez. |
 | `src/doc.rs` | `Doc`: tanımlar (`Def`), örnekleri (`Inst { def, xf }`) ve düzenlenmekte olan tanım. Dosya biçimi. |
+| `src/doc/clip.rs` | `Clip`: kopyalanan parça. `Doc::copy` / `Doc::paste`; bileşenler dosyalar arasında `Def::id` ile tanınır. |
+| `src/offset.rs` | 2B öteleme: `region` (delikli bölge) ve `chain` (açık zincir). Modeli bilmez. |
+| `src/fold.rs` | Taşınan köşelerin, komşu yüzeyleri katlamadan gidebileceği yönler. |
 | `src/frame.rs` | `Frame`: düzenlenen grubun koordinatları ile dünya arasındaki dönüşüm. |
 | `src/render.rs` | `Scene` (dünya koordinatlarında üçgen ve çizgiler, seçim ışını) ve OpenGL çizimi. |
 | `src/app/mod.rs` | `App`: bütün durum. |
@@ -14,6 +17,9 @@
 | `src/app/ui/` | Menü çubuğu, araç çubuğu, yan panel (`panels/`), durum çubuğu, iletişim kutuları. |
 | `src/app/snap.rs` | Yakalama ve seçme: işaretçi neyi gösteriyor. |
 | `src/app/grab.rs` | Taşı, döndür, ölçekle gibi araçların tuttuğu geometri; canlı önizleme ve kopyalama. |
+| `src/app/cage.rs` | `Cage`: seçimin kutusu; ölçekleme, aynalama ve taşımanın tutamaçları. |
+| `src/app/clipboard.rs` | Kes, kopyala, yapıştır, yerine yapıştır komutları. |
+| `src/app/tools/entry.rs` | Yazılan diziler (`5x`, `/5`), koordinatlar, açılar ve oranlar. |
 | `src/app/history.rs` | Belge değişikliği, geri alma, son değeri yeniden yazma. |
 | `src/app/input.rs`, `viewport.rs` | Klavye ve fare akışı; 3B görünüm ve çizim yardımcıları. |
 | `src/app/tests.rs` | Araçları penceresiz süren testler (`App::headless()`). |
@@ -44,6 +50,9 @@ Araç çubuğu, kısayol, yardım penceresi ve ipucu satırı kendiliğinden gel
 - Canlı önizleme: başta `app.doc.clone()` sakla, her harekette ondan yeniden üret, `app.touch_model()` çağır;
   bitince `app.commit(base)`, vazgeçince `app.restore(base)`. Seçimi dönüştüren araçlar bunun yerine
   `Grab` kullanır: `Grab::under`, `set(app, DAffine3)`, `finish`, `abandon`, `toggle_copy`.
+  Diziler için `place(app, &[DAffine3])` her dönüşüme bir kopya koyar; `again` aynısını yeniden yazılan değerle yapar.
+- `shift` basılınca, `alt` başka tuş ya da tıkla birleşmeden bırakılınca çağrılır; `ctrl` işlem sürerken
+  basılınca, işlem yokken Alt gibi bırakılınca. `arrow(app, eksen)` ok tuşunu araca verir; `false` dönerse eksen kilitlenir.
 - `snapping()` yakalamanın başlangıç noktasını, eksen önerisini ve yok sayılacak geometriyi bildirir.
 
 ### Bitmiş işlemin değerini yeniden yazmak
@@ -56,7 +65,7 @@ Araç çubuğu, kısayol, yardım penceresi ve ipucu satırı kendiliğinden gel
 3. Araç işlemi yeni değerle baştan yapar, yine `commit` ve `offer_retype` ile bitirir, `true` döndürür.
    `false` dönerse bitmiş işlem olduğu gibi kalır.
 
-Metin yorumlanmadan gelir; `3x`, `/3` gibi dizi girişleri de buradan geçecek. Başka her değişiklik, yeni tık,
+Metin yorumlanmadan gelir; `3x`, `/3` gibi dizi girişleri de buradan geçer (`Array::parse`). Başka her değişiklik, yeni tık,
 geri alma, araç değişimi, Esc ve dosya işlemi teklifi düşürür. Çizgi zinciri sürerken işaretçi son noktadan
 ayrılmadıysa yazılan uzunluk da son parçaya uygulanır.
 

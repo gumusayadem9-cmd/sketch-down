@@ -189,7 +189,7 @@ impl Turn {
         world_seg(app, p, d.centre, d.centre + self.zero * reach, Stroke::new(1.2, c));
         world_seg(app, p, d.centre, d.centre + d.turned(self.zero, self.angle) * reach, Stroke::new(2.0, c));
         let plus = if self.grab.copying() { "+ " } else { "" };
-        app.tip(p, e, &format!("{plus}{:.1}°", self.angle.to_degrees()));
+        app.tip(p, e, &format!("{plus}{:.1}°", self.angle.abs().to_degrees()));
     }
 }
 

@@ -2,17 +2,18 @@
 
 use crate::{
     camera::Camera,
+    doc::{Doc, Inst, Place, box_edges},
     export,
     geom::{Basis, EPS, Plane, Ray, segment_cross},
     icons,
     model::Model,
-    render::{Item, Renderer, Scene, View},
+    render::{Hit, Item, Renderer, Scene, View},
     units::Unit,
 };
 use eframe::egui::{self, Color32, Key, Modifiers, PointerButton, Pos2, Rect, Sense, Stroke, vec2};
 use eframe::{egui_glow, glow};
 use glam::DVec3;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -72,18 +73,51 @@ enum Kind {
 struct Snap {
     p: DVec3,
     kind: Kind,
-    face: Option<u32>,
+    /// Normal of the surface under the pointer.
+    n: Option<DVec3>,
 }
 
 /// An operation in progress between its first and last click.
 enum Op {
     /// Line, rectangle, circle, tape.
     Draw { from: DVec3, n: DVec3 },
-    Push { base: Model, face: u32, from: DVec3, n: DVec3, d: f64 },
-    Move { base: Model, ids: HashSet<u32>, from: DVec3, d: DVec3 },
+    Push { base: Doc, face: u32, from: DVec3, n: DVec3, d: f64 },
+    Move { base: Doc, grab: Grab, from: DVec3, d: DVec3 },
+    /// A component instance waiting to be put down.
+    Place { def: usize },
     /// Selection rectangle.
     Band { from: Pos2 },
-    Erase { base: Model },
+    Erase { base: Doc },
+}
+
+/// What the move tool holds.
+struct Grab {
+    verts: HashSet<u32>,
+    items: HashSet<Item>,
+    insts: HashSet<u32>,
+}
+
+/// Selected items by kind.
+#[derive(Default)]
+struct Parts {
+    faces: HashSet<u32>,
+    edges: HashSet<u32>,
+    insts: HashSet<u32>,
+}
+
+impl Parts {
+    fn of<'a>(items: impl IntoIterator<Item = &'a Item>) -> Self {
+        let mut p = Self::default();
+        for i in items {
+            match *i {
+                Item::Face(f) => p.faces.insert(f),
+                Item::Edge(e) => p.edges.insert(e),
+                Item::Inst(i) => p.insts.insert(i),
+                Item::Outside => false,
+            };
+        }
+        p
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -94,15 +128,17 @@ enum Pending {
 }
 
 pub struct App {
-    model: Model,
-    undo: Vec<Model>,
-    redo: Vec<Model>,
+    doc: Doc,
+    undo: Vec<Doc>,
+    redo: Vec<Doc>,
     sel: HashSet<Item>,
     tool: Tool,
     op: Option<Op>,
     lock: Option<usize>,
     typed: String,
     press: Pos2,
+    /// The current press began in the viewport.
+    held: bool,
     pivot: DVec3,
     last_push: f64,
     sides: usize,
@@ -111,9 +147,18 @@ pub struct App {
 
     camera: Camera,
     rect: Rect,
+    /// The active model, and everything around it.
     scene: Arc<Scene>,
+    rest: Arc<Scene>,
     rev: u64,
     stale: bool,
+    stale_rest: bool,
+    volume: Option<f64>,
+    /// Move leaves the original behind.
+    copy: bool,
+    /// Edges of what is being copied or placed, relative to its start.
+    ghost: Vec<(DVec3, DVec3)>,
+    cmd_down: bool,
     renderer: Arc<Mutex<Renderer>>,
 
     path: Option<PathBuf>,
@@ -133,7 +178,7 @@ impl App {
         let gl = cc.gl.as_ref().ok_or("OpenGL is not available")?;
         cc.egui_ctx.set_theme(egui::Theme::Light);
         let mut app = Self {
-            model: Model::default(),
+            doc: Doc::default(),
             undo: vec![],
             redo: vec![],
             sel: HashSet::new(),
@@ -142,6 +187,7 @@ impl App {
             lock: None,
             typed: String::new(),
             press: Pos2::ZERO,
+            held: false,
             pivot: DVec3::ZERO,
             last_push: 0.0,
             sides: 24,
@@ -150,8 +196,14 @@ impl App {
             camera: Camera::default(),
             rect: Rect::from_min_size(Pos2::ZERO, vec2(1.0, 1.0)),
             scene: Arc::default(),
+            rest: Arc::default(),
             rev: 0,
             stale: true,
+            stale_rest: true,
+            volume: None,
+            copy: false,
+            ghost: vec![],
+            cmd_down: false,
             renderer: Arc::new(Mutex::new(Renderer::new(gl)?)),
             path: None,
             dirty: false,
@@ -176,7 +228,7 @@ impl App {
 
     // ---- history ----------------------------------------------------------
 
-    fn commit(&mut self, before: Model) {
+    fn commit(&mut self, before: Doc) {
         self.undo.push(before);
         self.redo.clear();
         let mut total = 0;
@@ -190,33 +242,51 @@ impl App {
         self.touch();
     }
     fn touch(&mut self) {
-        let m = &self.model;
+        let (m, n) = (&self.doc.model, self.doc.insts.len());
         self.sel.retain(|i| match i {
+            Item::Inst(i) => (*i as usize) < n,
+            Item::Outside => false,
             Item::Edge(e) => m.edge(*e).is_some(),
             Item::Face(f) => m.face(*f).is_some(),
         });
         self.stale = true;
+        self.stale_rest = true;
     }
     fn edit(&mut self, f: impl FnOnce(&mut Model)) {
-        let before = self.model.clone();
-        f(&mut self.model);
+        self.edit_doc(|d| f(&mut d.model));
+    }
+    fn edit_doc<T>(&mut self, f: impl FnOnce(&mut Doc) -> T) -> T {
+        let before = self.doc.clone();
+        let r = f(&mut self.doc);
         self.commit(before);
+        r
+    }
+    /// Keeps the view still when the coordinate origin changes with the active group.
+    fn reframe(&mut self, old: DVec3) {
+        let d = old - self.doc.origin();
+        self.camera.eye += d;
+        self.pivot += d;
+        self.sel.clear();
+        self.touch();
+        self.rebuild();
     }
     fn step(&mut self, back: bool) {
         self.cancel();
         let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
         if let Some(m) = from.pop() {
-            to.push(std::mem::replace(&mut self.model, m));
-            self.sel.clear();
+            let old = self.doc.origin();
+            to.push(std::mem::replace(&mut self.doc, m));
             self.dirty = true;
-            self.touch();
+            self.reframe(old);
         }
     }
     fn cancel(&mut self) {
         if let Some(Op::Push { base, .. } | Op::Move { base, .. } | Op::Erase { base }) = self.op.take() {
-            self.model = base;
+            self.doc = base;
             self.touch();
         }
+        self.copy = false;
+        self.ghost.clear();
         self.typed.clear();
         self.lock = None;
         self.measured = None;
@@ -232,7 +302,7 @@ impl App {
     // ---- files --------------------------------------------------------------
 
     fn load(&mut self, p: PathBuf) {
-        match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|s| Model::from_json(&s)) {
+        match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|s| Doc::from_json(&s)) {
             Ok(m) => {
                 self.reset(m);
                 self.path = Some(p);
@@ -241,9 +311,11 @@ impl App {
             Err(e) => self.note = format!("{}: {e}", self.t("Açılamadı", "Could not open")),
         }
     }
-    fn reset(&mut self, m: Model) {
+    fn reset(&mut self, d: Doc) {
         self.cancel();
-        self.model = m;
+        let old = self.doc.origin();
+        self.doc = d;
+        self.reframe(old);
         self.undo.clear();
         self.redo.clear();
         self.sel.clear();
@@ -261,7 +333,8 @@ impl App {
         let Some(path) = path else { return false };
         // Write next to the target first, so a failure cannot destroy the old file.
         let tmp = path.with_extension("skd.tmp");
-        let res = serde_json::to_string(&self.model)
+        let res = self.doc
+            .to_json()
             .map_err(std::io::Error::other)
             .and_then(|s| std::fs::write(&tmp, s))
             .and_then(|()| std::fs::rename(&tmp, &path));
@@ -283,11 +356,11 @@ impl App {
         let name = format!("model.{ext}");
         let Some(p) = rfd::FileDialog::new().add_filter(ext, &[ext]).set_file_name(name).save_file() else { return };
         let res = if ext == "stl" {
-            std::fs::write(&p, export::stl(&self.model))
+            std::fs::write(&p, export::stl(&self.doc.flat()))
         } else {
             let mtl = p.with_extension("mtl");
             let name = mtl.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let (o, m) = export::obj(&self.model, &name);
+            let (o, m) = export::obj(&self.doc.flat(), &name);
             std::fs::write(&p, o).and_then(|()| std::fs::write(mtl, m))
         };
         self.note = match res {
@@ -301,7 +374,7 @@ impl App {
     fn perform(&mut self, p: Pending, ctx: &egui::Context) {
         self.pending = None;
         match p {
-            Pending::New => self.reset(Model::default()),
+            Pending::New => self.reset(Doc::default()),
             Pending::Open => {
                 if let Some(p) = rfd::FileDialog::new().add_filter("sketch-down", &["skd"]).pick_file() {
                     self.load(p);
@@ -314,10 +387,97 @@ impl App {
         }
     }
 
+    // ---- groups and components ---------------------------------------------------
+
+    fn make_group(&mut self, component: bool) {
+        self.cancel();
+        let p = Parts::of(&self.sel);
+        if self.sel.is_empty() {
+            self.note = self.t("Önce bir şey seç", "Select something first").into();
+            return;
+        }
+        let stem = if component { self.t("Bileşen", "Component") } else { self.t("Grup", "Group") };
+        let new = self.edit_doc(|d| d.make_group(&p.faces, &p.edges, &p.insts, component, stem));
+        self.sel = new.map(|i| Item::Inst(i as u32)).into_iter().collect();
+        self.set_tool(Tool::Select);
+    }
+    fn explode(&mut self) {
+        self.cancel();
+        let p = Parts::of(&self.sel);
+        if !p.insts.is_empty() {
+            self.edit_doc(|d| d.explode(&p.insts));
+            self.sel.clear();
+        }
+    }
+    fn make_unique(&mut self) {
+        self.cancel();
+        let p = Parts::of(&self.sel);
+        self.edit_doc(|d| p.insts.iter().for_each(|&i| d.make_unique(i as usize)));
+    }
+    fn open_group(&mut self, i: u32) {
+        self.cancel();
+        let old = self.doc.origin();
+        self.doc.enter(i as usize);
+        self.reframe(old);
+        self.set_tool(Tool::Select);
+    }
+    fn exit(&mut self) -> bool {
+        self.cancel();
+        let old = self.doc.origin();
+        let left = self.doc.exit();
+        if left {
+            self.reframe(old);
+        }
+        left
+    }
+    /// Starts putting down another instance of a component.
+    fn place(&mut self, def: usize) {
+        self.set_tool(Tool::Move);
+        self.cancel();
+        self.ghost = self.def_edges(def);
+        self.op = Some(Op::Place { def });
+    }
+    fn def_edges(&self, def: usize) -> Vec<(DVec3, DVec3)> {
+        let mut v = vec![];
+        self.doc.visit(def, DVec3::ZERO, &mut |m, at| v.extend(model_edges(m, at)));
+        v
+    }
+    fn toggle_copy(&mut self) {
+        let Some(Op::Move { base, grab, d, .. }) = &mut self.op else { return };
+        if grab.items.is_empty() {
+            return;
+        }
+        self.copy = !self.copy;
+        let p = Parts::of(&grab.items);
+        let mut ghost = model_edges(&base.model.extract(&p.faces, &p.edges), DVec3::ZERO);
+        let held: Vec<Inst> = p.insts.iter().map(|&i| base.insts[i as usize]).collect();
+        // Redo the move under the new mode.
+        let by = std::mem::replace(d, DVec3::splat(f64::MAX));
+        for i in held {
+            ghost.extend(self.def_edges(i.def).into_iter().map(|(a, b)| (a + i.at, b + i.at)));
+        }
+        self.ghost = if self.copy { ghost } else { vec![] };
+        self.set_move(by);
+    }
+
     // ---- picking and inference ------------------------------------------------
 
+    /// Extent of everything visible.
+    fn bounds(&self) -> Option<(DVec3, DVec3)> {
+        [self.scene.bounds, self.rest.bounds].into_iter().flatten().reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+    fn raycast(&self, ray: &Ray, skip: impl Fn(Item) -> bool) -> Option<Hit> {
+        match (self.scene.raycast(ray, &skip), self.rest.raycast(ray, &skip)) {
+            // A face drawn on a group's surface is as far away as the group; it wins.
+            (Some(own), Some(other)) if other.t < own.t * (1.0 - 1e-6) - EPS => Some(other),
+            (own, other) => own.or(other),
+        }
+    }
     fn fit(&mut self) {
-        match self.model.bounds() {
+        if self.stale || self.stale_rest {
+            self.rebuild();
+        }
+        match self.bounds() {
             Some((a, b)) => self.camera.fit(a, b),
             None => self.camera = Camera::default(),
         }
@@ -325,30 +485,35 @@ impl App {
     fn view(&mut self, yaw: f64, pitch: f64) {
         (self.camera.yaw, self.camera.pitch) = (yaw, pitch);
         self.fit();
-        if self.model.is_empty() {
+        if self.bounds().is_none() {
             (self.camera.yaw, self.camera.pitch) = (yaw, pitch);
             self.camera.fit(DVec3::splat(-2.0), DVec3::splat(3.0));
         }
     }
-    fn hidden(&self, p: DVec3, skip: &impl Fn(u32) -> bool) -> bool {
+    fn hidden(&self, p: DVec3, skip: &impl Fn(Item) -> bool) -> bool {
         let v = p - self.camera.eye;
         let len = v.length();
-        let hit = self.scene.raycast(&Ray { o: self.camera.eye, d: v / len }, skip);
-        hit.is_some_and(|(t, _)| t < len * (1.0 - 1e-4) - 1e-4)
+        let hit = self.raycast(&Ray { o: self.camera.eye, d: v / len }, skip);
+        hit.is_some_and(|h| h.t < len * (1.0 - 1e-4) - 1e-4)
     }
 
     fn snap(&self, pos: Pos2) -> Snap {
         let none = HashSet::new();
-        let (anchor, moving) = match &self.op {
-            Some(Op::Draw { from, .. }) => (Some(*from), &none),
-            Some(Op::Move { from, ids, .. }) => (Some(*from), ids),
-            _ => (None, &none),
+        let (anchor, moving, insts) = match &self.op {
+            Some(Op::Draw { from, .. }) => (Some(*from), &none, &none),
+            Some(Op::Move { from, .. }) if self.copy => (Some(*from), &none, &none),
+            Some(Op::Move { from, grab, .. }) => (Some(*from), &grab.verts, &grab.insts),
+            _ => (None, &none, &none),
         };
         // Geometry being dragged must not attract the pointer.
-        let m = &self.model;
-        let skip = |f: u32| {
-            !moving.is_empty()
-                && m.face(f).is_none_or(|f| f.loops.iter().flatten().any(|v| moving.contains(v)))
+        let m = &self.doc.model;
+        let skip = |i: Item| match i {
+            Item::Face(f) => {
+                !moving.is_empty()
+                    && m.face(f).is_none_or(|f| f.loops.iter().flatten().any(|v| moving.contains(v)))
+            }
+            Item::Inst(i) => insts.contains(&i),
+            _ => false,
         };
         let free = self.snap_free(pos, anchor, moving, &skip);
         let (Some(a), Some(i)) = (anchor, self.lock) else { return free };
@@ -356,8 +521,8 @@ impl App {
         if shape {
             return free;
         }
-        if let Some(p) = self.axis_meets_edge(pos, a, i, moving) {
-            return Snap { p, kind: Kind::Axis(i), face: None };
+        if let Some(p) = self.axis_meets_edge(pos, a, i, moving, &skip) {
+            return Snap { p, kind: Kind::Axis(i), n: None };
         }
         let s = match free.kind {
             Kind::Free | Kind::Axis(_) => {
@@ -365,16 +530,34 @@ impl App {
             }
             _ => (free.p - a).dot(AXES[i]),
         };
-        Snap { p: a + AXES[i] * s, kind: Kind::Axis(i), face: None }
+        Snap { p: a + AXES[i] * s, kind: Kind::Axis(i), n: None }
+    }
+
+    /// Hard edges tools can refer to: the active model's and those of its surroundings.
+    fn snap_edges<'a>(
+        &'a self,
+        moving: &'a HashSet<u32>,
+        skip: &'a impl Fn(Item) -> bool,
+    ) -> impl Iterator<Item = (DVec3, DVec3, bool)> + 'a {
+        let m = &self.doc.model;
+        let own = m
+            .edges()
+            .filter(|(_, e)| !e.soft && !moving.contains(&e.a) && !moving.contains(&e.b))
+            .map(|(_, e)| (m.v(e.a), m.v(e.b), e.curve));
+        own.chain(self.rest.edges.iter().filter(|e| !skip(e.0)).map(|e| (e.1, e.2, e.3)))
     }
 
     /// Where the axis through `a` crosses an edge near the pointer, so lines end exactly on it.
-    fn axis_meets_edge(&self, pos: Pos2, a: DVec3, axis: usize, moving: &HashSet<u32>) -> Option<DVec3> {
-        let m = &self.model;
-        m.edges()
-            .filter(|(_, e)| !e.soft && !moving.contains(&e.a) && !moving.contains(&e.b))
-            .filter_map(|(_, e)| {
-                let (p, q) = (m.v(e.a), m.v(e.b));
+    fn axis_meets_edge(
+        &self,
+        pos: Pos2,
+        a: DVec3,
+        axis: usize,
+        moving: &HashSet<u32>,
+        skip: &impl Fn(Item) -> bool,
+    ) -> Option<DVec3> {
+        self.snap_edges(moving, skip)
+            .filter_map(|(p, q, _)| {
                 let [x, y] = self.camera.project_seg(p, q, self.rect)?;
                 if seg_dist(pos, x, y) > 12.0 {
                     return None;
@@ -389,37 +572,34 @@ impl App {
             .map(|x| x.1)
     }
 
-    fn snap_free(&self, pos: Pos2, anchor: Option<DVec3>, moving: &HashSet<u32>, skip: &impl Fn(u32) -> bool) -> Snap {
-        let (cam, rect, m) = (&self.camera, self.rect, &self.model);
+    fn snap_free(&self, pos: Pos2, anchor: Option<DVec3>, moving: &HashSet<u32>, skip: &impl Fn(Item) -> bool) -> Snap {
+        let (cam, rect, m) = (&self.camera, self.rect, &self.doc.model);
         let ray = cam.ray(pos, rect);
         let near = |p: DVec3, r: f32| cam.project(p, rect).map(|q| q.distance(pos)).filter(|d| *d < r);
         let closest_visible = |mut c: Vec<(f32, DVec3)>| {
             c.sort_by(|a, b| a.0.total_cmp(&b.0));
             c.into_iter().take(8).find(|(_, p)| !self.hidden(*p, skip)).map(|x| x.1)
         };
-        let hit = self.scene.raycast(&ray, skip);
-        let face = hit.map(|h| h.1);
+        let hit = self.raycast(&ray, skip);
+        let n = hit.map(|h| h.n);
 
         let mut ends: Vec<(f32, DVec3)> =
             m.verts().filter(|(i, _)| !moving.contains(i)).filter_map(|(_, p)| Some((near(p, 10.0)?, p))).collect();
+        ends.extend(self.rest.verts.iter().filter(|v| !skip(v.0)).filter_map(|v| Some((near(v.1, 10.0)?, v.1))));
         ends.extend(near(DVec3::ZERO, 10.0).map(|d| (d, DVec3::ZERO)));
         ends.extend(anchor.and_then(|a| Some((near(a, 6.0)?, a))));
         if let Some(p) = closest_visible(ends) {
-            return Snap { p, kind: Kind::End, face };
+            return Snap { p, kind: Kind::End, n };
         }
         let (mut mids, mut on) = (vec![], vec![]);
-        for (_, e) in m.edges() {
-            if e.soft || moving.contains(&e.a) || moving.contains(&e.b) {
-                continue;
-            }
-            let (a, b) = (m.v(e.a), m.v(e.b));
+        for (a, b, curve) in self.snap_edges(moving, skip) {
             let Some([p, q]) = cam.project_seg(a, b, rect) else { continue };
             let d = seg_dist(pos, p, q);
             if d > 8.0 {
                 continue;
             }
             let c = (a + b) * 0.5;
-            if !e.curve && let Some(d) = near(c, 8.0) {
+            if !curve && let Some(d) = near(c, 8.0) {
                 mids.push((d, c));
             }
             let len = a.distance(b);
@@ -428,7 +608,7 @@ impl App {
             }
         }
         if let Some(p) = closest_visible(mids) {
-            return Snap { p, kind: Kind::Mid, face };
+            return Snap { p, kind: Kind::Mid, n };
         }
         let on = closest_visible(on);
         // Axis inference; an edge crossing the axis line is still respected.
@@ -443,18 +623,18 @@ impl App {
                 })
                 .min_by(|x, y| x.0.total_cmp(&y.0));
             if let Some((_, i, p)) = best {
-                let p = self.axis_meets_edge(pos, a, i, moving).unwrap_or(p);
-                return Snap { p, kind: Kind::Axis(i), face };
+                let p = self.axis_meets_edge(pos, a, i, moving, skip).unwrap_or(p);
+                return Snap { p, kind: Kind::Axis(i), n };
             }
         }
         if let Some(p) = on {
-            return Snap { p, kind: Kind::Edge, face };
+            return Snap { p, kind: Kind::Edge, n };
         }
-        if let Some((t, f)) = hit {
-            return Snap { p: ray.at(t), kind: Kind::Face, face: Some(f) };
+        if let Some(h) = hit {
+            return Snap { p: ray.at(h.t), kind: Kind::Face, n };
         }
         let p = self.empty_space(&ray, anchor.unwrap_or(DVec3::ZERO));
-        Snap { p, kind: Kind::Free, face: None }
+        Snap { p, kind: Kind::Free, n: None }
     }
 
     /// The ground plane, or a plane facing the camera when looking at the sky.
@@ -468,14 +648,14 @@ impl App {
             .map_or(near, |t| ray.at(t))
     }
 
-    fn edge_at(&self, pos: Pos2) -> Option<u32> {
+    /// The edge under the pointer: one of the active model, or its owner when it lies elsewhere.
+    fn edge_at(&self, pos: Pos2) -> Option<Item> {
         let ray = self.camera.ray(pos, self.rect);
-        let mut c: Vec<(f32, u32, DVec3)> = self
-            .model
-            .edges()
-            .filter(|(_, e)| !e.soft)
-            .filter_map(|(i, e)| {
-                let (a, b) = (self.model.v(e.a), self.model.v(e.b));
+        let m = &self.doc.model;
+        let own = m.edges().filter(|(_, e)| !e.soft).map(|(i, e)| (Item::Edge(i), m.v(e.a), m.v(e.b)));
+        let mut c: Vec<(f32, Item, DVec3)> = own
+            .chain(self.rest.edges.iter().map(|e| (e.0, e.1, e.2)))
+            .filter_map(|(i, a, b)| {
                 let [p, q] = self.camera.project_seg(a, b, self.rect)?;
                 let d = seg_dist(pos, p, q);
                 let len = a.distance(b);
@@ -486,19 +666,23 @@ impl App {
         c.sort_by(|a, b| a.0.total_cmp(&b.0));
         c.into_iter().take(8).find(|x| !self.hidden(x.2, &|_| false)).map(|x| x.1)
     }
+    fn surface_at(&self, pos: Pos2) -> Option<Item> {
+        self.raycast(&self.camera.ray(pos, self.rect), |_| false).map(|h| h.item)
+    }
+    /// The active model's face under the pointer, unless something else covers it.
     fn face_at(&self, pos: Pos2) -> Option<u32> {
-        self.scene.raycast(&self.camera.ray(pos, self.rect), |_| false).map(|x| x.1)
+        if let Some(Item::Face(f)) = self.surface_at(pos) { Some(f) } else { None }
     }
     fn item_at(&self, pos: Pos2) -> Option<Item> {
-        self.edge_at(pos).map(Item::Edge).or_else(|| self.face_at(pos).map(Item::Face))
+        self.edge_at(pos).or_else(|| self.surface_at(pos)).filter(|i| *i != Item::Outside)
     }
     /// Point the camera moves around.
     fn focus(&self, pos: Pos2) -> DVec3 {
         let ray = self.camera.ray(pos, self.rect);
-        if let Some((t, _)) = self.scene.raycast(&ray, |_| false) {
-            return ray.at(t);
+        if let Some(h) = self.raycast(&ray, |_| false) {
+            return ray.at(h.t);
         }
-        let c = self.model.bounds().map_or(DVec3::ZERO, |(a, b)| (a + b) * 0.5);
+        let c = self.bounds().map_or(DVec3::ZERO, |(a, b)| (a + b) * 0.5);
         self.empty_space(&ray, c)
     }
 
@@ -506,8 +690,9 @@ impl App {
         let mut v = HashSet::new();
         for i in items {
             match *i {
-                Item::Edge(e) => v.extend(self.model.edge(e).map(|e| [e.a, e.b]).into_iter().flatten()),
-                Item::Face(f) => v.extend(self.model.face(f).into_iter().flat_map(|f| f.loops.iter().flatten())),
+                Item::Edge(e) => v.extend(self.doc.model.edge(e).map(|e| [e.a, e.b]).into_iter().flatten()),
+                Item::Face(f) => v.extend(self.doc.model.face(f).into_iter().flat_map(|f| f.loops.iter().flatten())),
+                Item::Inst(_) | Item::Outside => {}
             }
         }
         v
@@ -563,11 +748,11 @@ impl App {
         if a.distance(b) < 1e-4 {
             return;
         }
-        let before = self.model.faces().count();
+        let before = self.doc.model.faces().count();
         self.edit(|m| m.draw(&[(a, b)], false));
         self.lock = None;
         // Closing a face ends the chain, as in SketchUp.
-        let closed = self.model.faces().count() != before;
+        let closed = self.doc.model.faces().count() != before;
         self.op = (!closed).then_some(Op::Draw { from: b, n: DVec3::Z });
     }
 
@@ -576,19 +761,27 @@ impl App {
             && (dist - *d).abs() > 1e-9
         {
             *d = dist;
-            self.model = base.clone();
-            self.model.push_pull(*face, dist);
+            self.doc.model = base.model.clone();
+            self.doc.model.push_pull(*face, dist);
             self.stale = true;
+            // Other copies of the component follow live.
+            self.stale_rest |= self.doc.depth() > 0 && self.doc.count(self.doc.active()) > 1;
         }
     }
     fn set_move(&mut self, delta: DVec3) {
-        if let Some(Op::Move { base, ids, d, .. }) = &mut self.op
+        if let Some(Op::Move { base, grab, d, .. }) = &mut self.op
             && delta.distance(*d) > 1e-9
         {
             *d = delta;
-            self.model = base.clone();
-            self.model.translate(ids, delta);
+            self.doc = base.clone();
             self.stale = true;
+            self.stale_rest = !grab.insts.is_empty() || self.doc.depth() > 0;
+            if !self.copy {
+                self.doc.model.translate(&grab.verts, delta);
+                for &i in &grab.insts {
+                    self.doc.insts[i as usize].at += delta;
+                }
+            }
         }
     }
     /// Accepts the live preview of push/pull or move.
@@ -599,19 +792,27 @@ impl App {
                 self.sel.clear();
                 self.commit(base);
             }
+            Some(Op::Move { base, grab, d, .. }) if d.length() > 1e-6 && self.copy => {
+                let p = Parts::of(&grab.items);
+                self.doc.model.append(&base.model.extract(&p.faces, &p.edges), d);
+                self.sel = self.doc.copy_insts(&p.insts, d).into_iter().map(Item::Inst).collect();
+                self.commit(base);
+            }
             Some(Op::Move { base, d, .. }) if d.length() > 1e-6 => {
-                if base.edges().count() != self.model.edges().count() {
+                if base.model.edges().count() != self.doc.model.edges().count() {
                     self.sel.clear();
                 }
                 self.commit(base);
             }
             Some(Op::Push { base, .. } | Op::Move { base, .. }) => {
-                self.model = base;
+                self.doc = base;
                 self.touch();
             }
             _ => {}
         }
         self.lock = None;
+        self.copy = false;
+        self.ghost.clear();
     }
 
     /// Updates the live operation for the current pointer position.
@@ -621,9 +822,12 @@ impl App {
                 let (from, n) = (*from, *n);
                 // Heights of other corners are available as references, except the face's own.
                 let level = base
+                    .model
                     .verts()
-                    .filter(|(_, p)| (*p - from).dot(n).abs() > 1e-6)
-                    .filter_map(|(_, p)| {
+                    .map(|(_, p)| p)
+                    .chain(self.rest.verts.iter().map(|v| v.1))
+                    .filter(|p| (*p - from).dot(n).abs() > 1e-6)
+                    .filter_map(|p| {
                         let d = self.camera.project(p, self.rect)?.distance(pos);
                         (d < 9.0).then_some((d, (p - from).dot(n)))
                     })
@@ -663,7 +867,7 @@ impl App {
                     self.finish_shape(pts, self.tool == Tool::Circle);
                 }
                 _ => {
-                    let n = s.face.and_then(|f| self.model.face(f)).map_or(DVec3::Z, |f| f.n);
+                    let n = s.n.unwrap_or(DVec3::Z);
                     self.op = Some(Op::Draw { from: s.p, n });
                 }
             },
@@ -671,32 +875,49 @@ impl App {
                 if self.op.is_some() {
                     self.finish_live();
                 } else if let Some(face) = self.face_at(pos) {
-                    let f = self.model.face(face).unwrap();
+                    let f = self.doc.model.face(face).unwrap();
                     let from = self
                         .camera
                         .ray(pos, self.rect)
-                        .plane(&self.model.plane(f))
+                        .plane(&self.doc.model.plane(f))
                         .map_or(s.p, |t| self.camera.ray(pos, self.rect).at(t));
-                    self.op = Some(Op::Push { base: self.model.clone(), face, from, n: f.n, d: 0.0 });
+                    self.op = Some(Op::Push { base: self.doc.clone(), face, from, n: f.n, d: 0.0 });
+                } else {
+                    self.hint_locked(pos);
                 }
             }
             Tool::Move => {
+                if let Some(Op::Place { def }) = self.op {
+                    self.op = None;
+                    self.ghost.clear();
+                    if self.doc.can_place(def) {
+                        self.edit_doc(|d| d.insts.push(Inst { def, at: s.p }));
+                        self.sel = HashSet::from([Item::Inst(self.doc.insts.len() as u32 - 1)]);
+                    }
+                    return;
+                }
                 if self.op.is_some() {
                     self.finish_live();
                     return;
                 }
-                let mut ids = self.item_verts(&self.sel);
-                if ids.is_empty() {
+                let mut items = self.sel.clone();
+                let mut ids = self.item_verts(&items);
+                if items.is_empty() {
                     let corner = (s.kind == Kind::End)
-                        .then(|| self.model.verts().find(|(_, p)| p.distance(s.p) < 1e-6).map(|x| x.0))
+                        .then(|| self.doc.model.verts().find(|(_, p)| p.distance(s.p) < 1e-6).map(|x| x.0))
                         .flatten();
                     ids = match corner {
                         Some(v) => HashSet::from([v]),
-                        None => self.item_verts(&self.item_at(pos).into_iter().collect()),
+                        None => {
+                            items = self.item_at(pos).into_iter().collect();
+                            self.item_verts(&items)
+                        }
                     };
                 }
-                if !ids.is_empty() {
-                    self.op = Some(Op::Move { base: self.model.clone(), ids, from: s.p, d: DVec3::ZERO });
+                let insts = Parts::of(&items).insts;
+                if !ids.is_empty() || !insts.is_empty() {
+                    let grab = Grab { verts: ids, items, insts };
+                    self.op = Some(Op::Move { base: self.doc.clone(), grab, from: s.p, d: DVec3::ZERO });
                 }
             }
             Tool::Paint => {
@@ -708,19 +929,31 @@ impl App {
                         vec![f]
                     };
                     self.edit(|m| targets.iter().for_each(|&f| m.paint(f, c)));
+                } else {
+                    self.hint_locked(pos);
                 }
             }
             Tool::Erase => {
-                self.op = Some(Op::Erase { base: self.model.clone() });
+                self.op = Some(Op::Erase { base: self.doc.clone() });
                 self.rub(pos);
             }
             Tool::Select => self.op = Some(Op::Band { from: pos }),
             Tool::Orbit | Tool::Pan => {}
         }
     }
+    /// Explains why a tool did nothing on a closed group.
+    fn hint_locked(&mut self, pos: Pos2) {
+        if matches!(self.surface_at(pos), Some(Item::Inst(_))) {
+            self.note = self.t("Bu bir grup: içini düzenlemek için Seç aracıyla çift tıkla", "This is a group: double-click it with Select to edit inside").into();
+        }
+    }
     fn rub(&mut self, pos: Pos2) {
-        if let Some(e) = self.edge_at(pos) {
-            self.model.erase_edges(&HashSet::from([e]));
+        let hit = self.edge_at(pos).filter(|i| *i != Item::Outside);
+        if let Some(i) = hit {
+            let p = Parts::of([&i]);
+            self.doc.model.erase_edges(&p.edges);
+            self.doc.remove_insts(&p.insts);
+            self.sel.clear();
             self.touch();
             // Picking must see the change immediately.
             self.rebuild();
@@ -736,7 +969,8 @@ impl App {
             }
             Some(Op::Erase { .. }) => {
                 if let Some(Op::Erase { base }) = self.op.take()
-                    && base.edges().count() != self.model.edges().count()
+                    && (base.insts.len(), base.model.edges().count())
+                        != (self.doc.insts.len(), self.doc.model.edges().count())
                 {
                     self.commit(base);
                 }
@@ -759,15 +993,23 @@ impl App {
     fn click_select(&mut self, pos: Pos2, mods: Modifiers, clicks: u32) {
         let extend = mods.shift || mods.command;
         let hit = self.item_at(pos);
+        if clicks == 1 && !extend && hit.is_none() && self.doc.depth() > 0 {
+            // Clicking outside closes the group.
+            self.exit();
+            return;
+        }
         if clicks >= 2 {
-            if let Some(i) = hit {
+            if let (2, Some(Item::Inst(i))) = (clicks, hit) {
+                self.open_group(i);
+            } else if let Some(i) = hit {
                 self.sel.insert(i);
                 if clicks == 2 {
                     match i {
-                        Item::Face(f) => self.sel.extend(self.model.edges_of_face(f).into_iter().map(Item::Edge)),
+                        Item::Face(f) => self.sel.extend(self.doc.model.edges_of_face(f).into_iter().map(Item::Edge)),
                         Item::Edge(e) => {
-                            self.sel.extend(self.model.edge_faces().remove(&e).unwrap_or_default().into_iter().map(Item::Face))
+                            self.sel.extend(self.doc.model.edge_faces().remove(&e).unwrap_or_default().into_iter().map(Item::Face))
                         }
+                        Item::Inst(_) | Item::Outside => {}
                     }
                 } else {
                     self.select_connected();
@@ -786,13 +1028,14 @@ impl App {
         self.stale = true;
     }
     fn select_connected(&mut self) {
-        let v = self.model.connected(&self.item_verts(&self.sel));
-        self.sel.extend(self.model.edges().filter(|(_, e)| v.contains(&e.a)).map(|(i, _)| Item::Edge(i)));
-        self.sel.extend(self.model.faces().filter(|(_, f)| v.contains(&f.loops[0][0])).map(|(i, _)| Item::Face(i)));
+        let v = self.doc.model.connected(&self.item_verts(&self.sel));
+        self.sel.extend(self.doc.model.edges().filter(|(_, e)| v.contains(&e.a)).map(|(i, _)| Item::Edge(i)));
+        self.sel.extend(self.doc.model.faces().filter(|(_, f)| v.contains(&f.loops[0][0])).map(|(i, _)| Item::Face(i)));
         self.stale = true;
     }
     fn select_all(&mut self) {
-        self.sel = self.model.edges().map(|x| Item::Edge(x.0)).chain(self.model.faces().map(|x| Item::Face(x.0))).collect();
+        self.sel = self.doc.model.edges().map(|x| Item::Edge(x.0)).chain(self.doc.model.faces().map(|x| Item::Face(x.0))).collect();
+        self.sel.extend((0..self.doc.insts.len() as u32).map(Item::Inst));
         self.stale = true;
     }
     /// Left to right selects what is enclosed, right to left what is touched.
@@ -802,36 +1045,46 @@ impl App {
         if !(mods.shift || mods.command) {
             self.sel.clear();
         }
-        let hit = |i: u32| {
-            let e = self.model.edge(i).unwrap();
-            let s = self.camera.project_seg(self.model.v(e.a), self.model.v(e.b), self.rect);
+        let hit = |a: DVec3, b: DVec3| {
+            let s = self.camera.project_seg(a, b, self.rect);
             s.is_some_and(|[p, q]| if window { r.contains(p) && r.contains(q) } else { touches(r, p, q) })
         };
-        let edges: HashSet<u32> = self.model.edges().map(|x| x.0).filter(|&i| hit(i)).collect();
+        let m = &self.doc.model;
+        let edges: HashSet<u32> = m.edges().filter(|(_, e)| hit(m.v(e.a), m.v(e.b))).map(|x| x.0).collect();
+        // An instance counts like a face: all of its edges, or any.
+        let mut insts: HashMap<u32, bool> = HashMap::new();
+        for (item, a, b, _) in &self.rest.edges {
+            if let Item::Inst(i) = item {
+                let h = hit(*a, *b);
+                insts.entry(*i).and_modify(|x| *x = if window { *x && h } else { *x || h }).or_insert(h);
+            }
+        }
         let faces: Vec<u32> = self
+            .doc
             .model
             .faces()
             .map(|x| x.0)
             .filter(|&f| {
-                let mut es = self.model.edges_of_face(f).into_iter();
+                let mut es = self.doc.model.edges_of_face(f).into_iter();
                 if window { es.all(|e| edges.contains(&e)) } else { es.any(|e| edges.contains(&e)) }
             })
             .collect();
         self.sel.extend(edges.into_iter().map(Item::Edge));
+        self.sel.extend(insts.into_iter().filter(|x| x.1).map(|x| Item::Inst(x.0)));
         self.sel.extend(faces.into_iter().map(Item::Face));
         self.stale = true;
     }
     fn delete(&mut self) {
         self.cancel();
-        let sel = std::mem::take(&mut self.sel);
-        if sel.is_empty() {
+        let p = Parts::of(&std::mem::take(&mut self.sel));
+        if p.faces.is_empty() && p.edges.is_empty() && p.insts.is_empty() {
             return;
         }
-        self.edit(|m| {
-            m.erase_faces(sel.iter().filter_map(|i| if let Item::Face(f) = i { Some(*f) } else { None }));
-            m.erase_edges(&sel.iter().filter_map(|i| if let Item::Edge(e) = i { Some(*e) } else { None }).collect());
+        self.edit_doc(|d| {
+            d.model.erase_faces(p.faces);
+            d.model.erase_edges(&p.edges);
+            d.remove_insts(&p.insts);
         });
-        self.sel.clear();
     }
     fn reverse(&mut self) {
         let fs: Vec<u32> = self.sel.iter().filter_map(|i| if let Item::Face(f) = i { Some(*f) } else { None }).collect();
@@ -903,6 +1156,11 @@ impl App {
         } else if hit(cmd, Key::S) {
             self.save(false);
         }
+        if hit(cmd | Modifiers::SHIFT, Key::G) {
+            self.explode();
+        } else if hit(cmd, Key::G) {
+            self.make_group(false);
+        }
         if hit(cmd, Key::N) {
             self.request(Pending::New, ctx);
         }
@@ -914,9 +1172,13 @@ impl App {
             self.select_all();
         }
         if hit(Modifiers::NONE, Key::Escape) {
-            if self.op.is_none() && !self.sel.is_empty() {
-                self.sel.clear();
-                self.stale = true;
+            if self.op.is_none() && self.typed.is_empty() {
+                if !self.sel.is_empty() {
+                    self.sel.clear();
+                    self.stale = true;
+                } else {
+                    self.exit();
+                }
             }
             self.cancel();
         }
@@ -937,6 +1199,12 @@ impl App {
         if hit(Modifiers::NONE, Key::Enter) && !self.typed.is_empty() {
             self.enter(pos, s);
         }
+        // Ctrl on its own switches between moving and copying.
+        let down = ctx.input(|i| i.modifiers.command);
+        if down && !std::mem::replace(&mut self.cmd_down, down) && self.tool == Tool::Move {
+            self.toggle_copy();
+        }
+        self.cmd_down = down;
         // Digits start a measurement; until then letters are shortcuts.
         let text: String = ctx.input(|i| {
             if i.modifiers.command {
@@ -953,6 +1221,8 @@ impl App {
                 }
             } else if c == 'z' {
                 self.fit();
+            } else if c == 'g' {
+                self.make_group(true);
             } else if let Some(t) =
                 TOOLS.iter().find(|t| t.3 == Key::Space && c == ' ' || t.3.name().eq_ignore_ascii_case(&c.to_string()))
             {
@@ -989,8 +1259,29 @@ impl App {
 
     fn rebuild(&mut self) {
         self.rev += 1;
-        self.scene = Arc::new(Scene::build(&self.model, &self.sel, self.rev));
+        let mut scene = Scene::build(&self.doc.model, &self.sel, self.rev);
+        let picked: Vec<usize> = Parts::of(&self.sel).insts.iter().map(|&i| i as usize).collect();
+        picked.iter().filter_map(|&i| self.doc.inst_bounds(i)).for_each(|b| scene.add_box(b));
+        self.volume = if let ([i], 1) = (&picked[..], self.sel.len()) {
+            self.doc.inst_volume(*i)
+        } else {
+            self.doc.model.volume()
+        };
+        self.scene = Arc::new(scene);
+        if self.stale_rest {
+            let mut rest = Scene::new(self.rev);
+            let none = HashSet::new();
+            self.doc.visit_rest(&mut |m, at, place| {
+                let owner = match place {
+                    Place::Inst(i) => Item::Inst(i as u32),
+                    Place::Outside => Item::Outside,
+                };
+                rest.add(m, at, Some(owner), &none);
+            });
+            self.rest = Arc::new(rest);
+        }
         self.stale = false;
+        self.stale_rest = false;
     }
 
     fn viewport(&mut self, ui: &mut egui::Ui) {
@@ -1023,9 +1314,9 @@ impl App {
             self.hover(pos, &snap);
         }
         if pressed && inside {
-            self.press = pos;
+            (self.press, self.held) = (pos, true);
             self.click(pos, snap);
-        } else if released {
+        } else if released && std::mem::take(&mut self.held) {
             let clicks = if r.triple_clicked() { 3 } else if r.double_clicked() { 2 } else { 1 };
             self.release(pos, snap, mods, clicks);
         } else if matches!(self.op, Some(Op::Erase { .. })) && moved {
@@ -1049,7 +1340,7 @@ impl App {
 
         // Model.
         let (mut near, mut far) = (0.05, 200.0f64);
-        if let Some((a, b)) = self.model.bounds() {
+        if let Some((a, b)) = self.bounds() {
             let (c, rad) = ((a + b) * 0.5, a.distance(b) * 0.5);
             let d = self.camera.eye.distance(c);
             near = ((d - rad) * 0.5).clamp(0.005, 1.0).min(self.camera.eye.z.abs().max(0.1) * 0.5);
@@ -1063,17 +1354,22 @@ impl App {
             grid: self.grid,
             pull: Camera::depth_pull(near, far, (rect.height() * ctx.pixels_per_point()) as f64, 2.0),
         };
-        let (scene, renderer) = (self.scene.clone(), self.renderer.clone());
+        let (scene, rest, renderer) = (self.scene.clone(), self.rest.clone(), self.renderer.clone());
         p.add(egui::PaintCallback {
             rect,
             callback: Arc::new(egui_glow::CallbackFn::new(move |info, painter| {
                 if let Ok(mut r) = renderer.lock() {
-                    r.paint(painter.gl(), &scene, &view, info.pixels_per_point);
+                    r.paint(painter.gl(), [&scene, &rest], &view, info.pixels_per_point);
                 }
             })),
         });
         if inside || self.op.is_some() {
             self.overlay(&p, pos, &snap);
+        }
+        if self.doc.depth() > 0 {
+            let trail = [&[self.t("Model", "Model")][..], &self.doc.trail()].concat().join("  ›  ");
+            let text = format!("{trail}   —   {}", self.t("çıkmak için Esc ya da boşluğa tıkla", "Esc or click outside to leave"));
+            label(&p, rect.left_top() + vec2(14.0, 10.0), &text);
         }
         if let Some((a, b)) = self.measured {
             self.seg(&p, a, b, Stroke::new(1.5, Color32::from_rgb(180, 40, 140)));
@@ -1097,7 +1393,7 @@ impl App {
     }
     fn tint_face(&self, p: &egui::Painter, id: u32, c: Color32) {
         let mut mesh = egui::Mesh::default();
-        for (_, t) in self.scene.pick.iter().filter(|t| t.0 == id) {
+        for (_, t) in self.scene.pick.iter().filter(|t| t.0 == Item::Face(id)) {
             let q = t.map(|v| self.camera.project(v, self.rect));
             if let [Some(a), Some(b), Some(d)] = q {
                 let i = mesh.vertices.len() as u32;
@@ -1111,9 +1407,21 @@ impl App {
         match i {
             Item::Face(f) => self.tint_face(p, f, Color32::from_rgba_unmultiplied(40, 120, 255, 45)),
             Item::Edge(e) => {
-                let e = self.model.edge(e).unwrap();
-                self.seg(p, self.model.v(e.a), self.model.v(e.b), Stroke::new(3.0, Color32::from_rgb(70, 140, 255)));
+                let e = self.doc.model.edge(e).unwrap();
+                self.seg(p, self.doc.model.v(e.a), self.doc.model.v(e.b), Stroke::new(3.0, Color32::from_rgb(70, 140, 255)));
             }
+            Item::Inst(i) => {
+                for (a, b) in self.doc.inst_bounds(i as usize).into_iter().flat_map(box_edges) {
+                    self.seg(p, a, b, Stroke::new(1.5, Color32::from_rgb(70, 140, 255)));
+                }
+            }
+            Item::Outside => {}
+        }
+    }
+
+    fn draw_ghost(&self, p: &egui::Painter, at: DVec3) {
+        for (a, b) in &self.ghost {
+            self.seg(p, *a + at, *b + at, Stroke::new(1.2, Color32::from_rgb(40, 110, 230)));
         }
     }
 
@@ -1151,12 +1459,18 @@ impl App {
             Some(Op::Move { from, d, .. }) => {
                 let c = if let Kind::Axis(i) = s.kind { AXIS_COLORS[i] } else { PREVIEW };
                 self.seg(p, *from, *from + *d, Stroke::new(1.5, c));
-                tip(&u.fmt(d.length()));
+                self.draw_ghost(p, *d);
+                let plus = if self.copy { "+ " } else { "" };
+                tip(&format!("{plus}{}", u.fmt(d.length())));
             }
             Some(Op::Band { from }) => {
                 let r = Rect::from_two_pos(*from, pos);
                 let c = if pos.x > from.x { Color32::from_rgb(40, 110, 230) } else { Color32::from_rgb(40, 150, 80) };
                 p.rect(r, 0.0, c.gamma_multiply(0.10), Stroke::new(1.0, c), egui::StrokeKind::Middle);
+            }
+            Some(Op::Place { def }) => {
+                self.draw_ghost(p, s.p);
+                tip(self.doc.name(*def));
             }
             Some(Op::Erase { .. }) => {}
             None => match self.tool {
@@ -1165,7 +1479,7 @@ impl App {
                     self.item_at(pos).into_iter().for_each(|i| self.tint_item(p, i));
                     mark = false;
                 }
-                Tool::Erase => self.edge_at(pos).into_iter().for_each(|i| self.tint_item(p, Item::Edge(i))),
+                Tool::Erase => self.edge_at(pos).into_iter().for_each(|i| self.tint_item(p, i)),
                 Tool::PushPull => {
                     self.face_at(pos).into_iter().for_each(|f| self.tint_item(p, Item::Face(f)));
                 }
@@ -1201,6 +1515,15 @@ impl App {
         if !has {
             ui.weak(self.t("Önce bir şey seç", "Select something first"));
         }
+        let insts: Vec<u32> = Parts::of(&self.sel).insts.into_iter().collect();
+        if let ([i], 1) = (&insts[..], self.sel.len())
+            && ui.button(self.t("İçini düzenle", "Edit inside")).clicked()
+        {
+            self.open_group(*i);
+            ui.close();
+        }
+        self.group_items(ui);
+        ui.separator();
         if ui.add_enabled(has, egui::Button::new(self.t("Bağlı olanları seç", "Select connected"))).clicked() {
             self.select_connected();
             ui.close();
@@ -1212,6 +1535,28 @@ impl App {
         if ui.add_enabled(has, egui::Button::new(self.t("Sil", "Delete"))).clicked() {
             self.delete();
             ui.close();
+        }
+    }
+
+    fn group_items(&mut self, ui: &mut egui::Ui) {
+        let p = Parts::of(&self.sel);
+        let shared = p.insts.iter().any(|&i| self.doc.count(self.doc.insts[i as usize].def) > 1);
+        let (has, inst) = (!self.sel.is_empty(), !p.insts.is_empty());
+        for (on, tr, en, key, act) in [
+            (has, "Grup yap", "Make group", "Ctrl+G", 0),
+            (has, "Bileşen yap", "Make component", "G", 1),
+            (inst, "Dağıt", "Explode", "Ctrl+Shift+G", 2),
+            (inst && shared, "Bağımsız yap", "Make unique", "", 3),
+        ] {
+            if ui.add_enabled(on, egui::Button::new(self.t(tr, en)).shortcut_text(key)).clicked() {
+                ui.close();
+                match act {
+                    0 => self.make_group(false),
+                    1 => self.make_group(true),
+                    2 => self.explode(),
+                    _ => self.make_unique(),
+                }
+            }
         }
     }
 
@@ -1240,7 +1585,7 @@ impl App {
                     self.save(true);
                 }
                 ui.separator();
-                let full = self.model.faces().next().is_some();
+                let full = !self.doc.is_empty();
                 if item(ui, full, self.t("STL olarak aktar…", "Export STL…"), "") {
                     self.export("stl");
                 }
@@ -1267,6 +1612,7 @@ impl App {
                     self.reverse();
                 }
             });
+            ui.menu_button(self.t("Grup", "Group"), |ui| self.group_items(ui));
             ui.menu_button(self.t("Görünüm", "View"), |ui| {
                 if item(ui, true, self.t("Tümünü göster", "Zoom to fit"), "Z") {
                     self.fit();
@@ -1364,16 +1710,18 @@ impl App {
         for i in &self.sel {
             match *i {
                 Item::Face(f) => {
-                    area += self.model.face(f).map_or(0.0, |f| self.model.area(f));
+                    area += self.doc.model.face(f).map_or(0.0, |f| self.doc.model.area(f));
                     nf += 1;
                 }
                 Item::Edge(e) => {
-                    len += self.model.edge(e).map_or(0.0, |e| self.model.v(e.a).distance(self.model.v(e.b)));
+                    len += self.doc.model.edge(e).map_or(0.0, |e| self.doc.model.v(e.a).distance(self.doc.model.v(e.b)));
                     ne += 1;
                 }
+                Item::Inst(_) | Item::Outside => {}
             }
         }
-        if nf + ne == 0 {
+        self.instance_info(ui);
+        if self.sel.is_empty() {
             ui.weak(self.t("Seçim yok", "Nothing selected"));
         }
         if nf > 0 {
@@ -1382,14 +1730,61 @@ impl App {
         if ne > 0 {
             ui.label(format!("{ne} {}: {}", self.t("kenar", "edges"), u.fmt(len)));
         }
-        if let Some((a, b)) = self.model.bounds() {
+        if let Some((a, b)) = self.bounds() {
             let d = b - a;
             ui.add_space(6.0);
             ui.label(self.t("Model boyutu", "Model size"));
             ui.label(format!("X {}\nY {}\nZ {}", u.fmt(d.x), u.fmt(d.y), u.fmt(d.z)));
-            if let Some(v) = self.scene.volume {
+            if let Some(v) = self.volume {
                 ui.label(format!("{}: {v:.3} m³", self.t("Hacim", "Volume")));
             }
+        }
+        self.component_list(ui);
+    }
+
+    fn instance_info(&mut self, ui: &mut egui::Ui) {
+        let insts: Vec<u32> = Parts::of(&self.sel).insts.into_iter().collect();
+        match insts[..] {
+            [] => {}
+            [i] => {
+                let def = self.doc.insts[i as usize].def;
+                let mut name = self.doc.name(def).to_owned();
+                let kind = if self.doc.is_component(def) { self.t("Bileşen", "Component") } else { self.t("Grup", "Group") };
+                ui.label(kind);
+                if ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY)).changed() {
+                    self.doc.rename(def, name);
+                    self.dirty = true;
+                }
+                let n = self.doc.count(def);
+                if n > 1 {
+                    ui.label(format!("{n} {}", self.t("kopya", "copies")));
+                }
+            }
+            _ => {
+                ui.label(format!("{} {}", insts.len(), self.t("grup/bileşen", "groups/components")));
+            }
+        }
+    }
+
+    fn component_list(&mut self, ui: &mut egui::Ui) {
+        let list = self.doc.components();
+        if list.is_empty() {
+            return;
+        }
+        ui.separator();
+        ui.strong(self.t("Bileşenler", "Components"));
+        let mut pick = None;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for (def, n) in list {
+                let text = format!("{}  ×{n}", self.doc.name(def));
+                let b = ui.add_enabled(self.doc.can_place(def), egui::Button::new(text).truncate());
+                if b.on_hover_text(self.t("Yeni kopya yerleştir", "Place another copy")).clicked() {
+                    pick = Some(def);
+                }
+            }
+        });
+        if let Some(d) = pick {
+            self.place(d);
         }
     }
 
@@ -1406,7 +1801,8 @@ impl App {
             (Tool::PushPull, None) => self.t("Bir yüzeyi tıkla · Çift tıkla: son mesafeyi tekrarla", "Click a face · Double-click: repeat last distance").into(),
             (Tool::PushPull, _) => self.t("Mesafeyi göster ya da yaz + Enter", "Set the distance or type it + Enter").into(),
             (Tool::Move, None) => self.t("Seçimi, köşeyi, kenarı ya da yüzeyi tutup taşı", "Grab the selection, a corner, an edge or a face").into(),
-            (Tool::Move, _) => self.t("Hedefi tıkla ya da mesafe yaz + Enter · Ok tuşları: eksene kilitle", "Click the target or type a distance + Enter · Arrows: lock axis").into(),
+            (Tool::Move, Some(Op::Place { .. })) => self.t("Yerleştirilecek noktayı tıkla · Esc: vazgeç", "Click where to put it · Esc: cancel").into(),
+            (Tool::Move, _) => self.t("Hedefi tıkla ya da mesafe yaz + Enter · Ctrl: kopyala · Ok tuşları: eksene kilitle", "Click the target or type a distance + Enter · Ctrl: copy · Arrows: lock axis").into(),
             (Tool::Erase, _) => self.t("Silinecek kenarların üzerinden geç", "Drag over edges to erase them").into(),
             (Tool::Paint, _) => self.t("Boyanacak yüzeyi tıkla", "Click a face to paint").into(),
             (Tool::Measure, _) => self.t("İki noktayı tıkla", "Click two points").into(),
@@ -1459,6 +1855,10 @@ impl App {
                     for (k, tr, en) in [
                         ("→ ← ↑", "X / Y / Z eksenine kilitle", "Lock to X / Y / Z"),
                         ("0-9 Enter", "Tam ölçü gir (2,5 · 250cm · 3;4)", "Exact size (2.5 · 250cm · 3;4)"),
+                        ("Ctrl+G", "Grup yap", "Make group"),
+                        ("G", "Bileşen yap", "Make component"),
+                        ("Ctrl+Shift+G", "Grubu dağıt", "Explode group"),
+                        ("Ctrl", "Taşırken kopyala", "Copy while moving"),
                         ("Z", "Tümünü göster", "Zoom to fit"),
                         ("Esc", "İptal", "Cancel"),
                     ] {
@@ -1507,6 +1907,9 @@ impl eframe::App for App {
     }
 }
 
+fn model_edges(m: &Model, at: DVec3) -> Vec<(DVec3, DVec3)> {
+    m.edges().filter(|(_, e)| !e.soft).map(|(_, e)| (m.v(e.a) + at, m.v(e.b) + at)).collect()
+}
 fn label(p: &egui::Painter, at: Pos2, text: &str) {
     let g = p.layout_no_wrap(text.into(), egui::FontId::proportional(13.0), Color32::WHITE);
     let r = Rect::from_min_size(at, g.size()).expand2(vec2(6.0, 3.0));
@@ -1580,7 +1983,7 @@ mod tests {
         let mut hit = None;
         time("pick", &mut || hit = scene.raycast(&ray, |_| false));
         time("undo snapshot", &mut || drop(std::hint::black_box(m.clone())));
-        time("push/pull", &mut || { m.push_pull(hit.unwrap().1, 1.0); });
+        time("push/pull", &mut || { m.push_pull(match hit.unwrap().item { Item::Face(f) => f, _ => unreachable!() }, 1.0); });
         assert!((m.volume().unwrap() - 3601.0).abs() < 1e-6);
         time("draw a line", &mut || m.draw(&[(DVec3::new(60.0, 60.0, 2.0), DVec3::new(61.0, 61.0, 2.0))], false));
     }

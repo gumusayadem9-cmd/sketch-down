@@ -44,6 +44,8 @@ struct Patch {
     loops: Vec<Vec<DVec3>>,
     n: DVec3,
     color: Option<[u8; 3]>,
+    /// Union with existing faces instead of toggling them.
+    union: bool,
 }
 
 fn key(a: u32, b: u32) -> (u32, u32) {
@@ -176,7 +178,11 @@ impl Model {
     // ---- validation / persistence ----------------------------------------
 
     pub fn from_json(s: &str) -> Result<Self, String> {
-        let mut m: Model = serde_json::from_str(s).map_err(|e| e.to_string())?;
+        serde_json::from_str::<Model>(s).map_err(|e| e.to_string())?.validated()
+    }
+    /// Checks a deserialised model and restores its index.
+    pub fn validated(self) -> Result<Self, String> {
+        let mut m = self;
         let ok = |v: &u32| matches!(m.verts.get(*v as usize), Some(Some(p)) if p.is_finite());
         for e in m.edges.iter().flatten() {
             if !ok(&e.a) || !ok(&e.b) || e.a == e.b {
@@ -359,8 +365,8 @@ impl Model {
             let was = olds.iter().find(|o| inside(p, o.loops.iter().map(|l| &l[..])));
             let patch = patches.iter().zip(&patches2).find(|(_, l)| inside(p, l.iter().map(|l| &l[..])));
             let (mut n, color) = match (was, patch) {
-                (Some(_), Some(_)) => continue,
-                (Some(o), None) => {
+                (Some(_), Some((p, _))) if !p.union => continue,
+                (Some(o), _) => {
                     if !keep.contains(&o.id) && o.key == loop_key(&loops) {
                         keep.insert(o.id);
                         continue;
@@ -416,6 +422,78 @@ impl Model {
         }
         while matches!(self.faces.last(), Some(None)) {
             self.faces.pop();
+        }
+    }
+
+    // ---- moving geometry between models -----------------------------------
+
+    /// Copies faces (with their edges) and loose edges into a new model.
+    pub fn extract(&self, faces: &HashSet<u32>, edges: &HashSet<u32>) -> Model {
+        let mut out = Model::default();
+        let mut ids: HashMap<u32, u32> = HashMap::new();
+        let mut all = edges.clone();
+        all.extend(faces.iter().flat_map(|&f| self.edges_of_face(f)));
+        // Keep the original order so the result does not depend on hashing.
+        for (_, e) in self.edges().filter(|(i, _)| all.contains(i)) {
+            let [a, b] = [e.a, e.b].map(|v| *ids.entry(v).or_insert_with(|| out.push_vertex(self.v(v))));
+            out.add_edge(a, b, e.soft, e.curve);
+        }
+        for (_, f) in self.faces().filter(|(i, _)| faces.contains(i)) {
+            let loops = f.loops.iter().map(|l| l.iter().map(|v| ids[v]).collect()).collect();
+            out.faces.push(Some(Face { loops, ..f.clone() }));
+        }
+        out
+    }
+
+    /// Like `extract`, but removes the originals. Edges still bounding other faces stay.
+    pub fn detach(&mut self, faces: &HashSet<u32>, edges: &HashSet<u32>) -> Model {
+        let out = self.extract(faces, edges);
+        let mut all = edges.clone();
+        all.extend(faces.iter().flat_map(|&f| self.edges_of_face(f)));
+        for &f in faces {
+            self.faces[f as usize] = None;
+        }
+        let used = self.edge_faces();
+        all.retain(|e| !used.contains_key(e));
+        self.erase_edges(&all);
+        out
+    }
+
+    /// Merges another model in, splitting and joining wherever the two touch.
+    pub fn append(&mut self, other: &Model, offset: DVec3) {
+        let Some((lo, hi)) = other.bounds().map(|(a, b)| (a + offset - EPS, b + offset + EPS)) else { return };
+        let apart = self.bounds().is_none_or(|(a, b)| a.cmpgt(hi).any() || b.cmplt(lo).any());
+        if apart {
+            let base = self.verts.len() as u32;
+            self.verts.extend(other.verts.iter().map(|v| v.map(|p| p + offset)));
+            for (_, e) in other.edges() {
+                self.add_edge(e.a + base, e.b + base, e.soft, e.curve);
+            }
+            for (_, f) in other.faces() {
+                let loops = f.loops.iter().map(|l| l.iter().map(|v| v + base).collect()).collect();
+                self.faces.push(Some(Face { loops, ..f.clone() }));
+            }
+            self.sweep_orphans();
+            return;
+        }
+        let used = other.edge_faces();
+        let mut loose = vec![];
+        for (i, e) in other.edges() {
+            let (a, b) = (other.v(e.a) + offset, other.v(e.b) + offset);
+            if used.contains_key(&i) {
+                self.insert_segment(a, b, e.soft, e.curve);
+            } else {
+                loose.push((a, b, e.curve));
+            }
+        }
+        for (_, f) in other.faces() {
+            let loops: Vec<Vec<DVec3>> =
+                other.loops3(f).into_iter().map(|l| l.into_iter().map(|p| p + offset).collect()).collect();
+            let pl = Plane::new(loops[0][0], f.n);
+            self.replan(&pl, &HashSet::new(), &[Patch { loops, n: f.n, color: f.color, union: true }]);
+        }
+        for (a, b, curve) in loose {
+            self.draw(&[(a, b)], curve);
         }
     }
 
@@ -604,6 +682,7 @@ impl Model {
                     loops: vec![vec![a, b, b + shift, a + shift]],
                     n: if attached && d < 0.0 { -side } else { side },
                     color: f.color,
+                    union: false,
                 });
                 self.insert_segment(a, a + shift, soft, false);
                 self.insert_segment(a + shift, b + shift, false, curved[i]);
@@ -620,6 +699,7 @@ impl Model {
             loops: loops.iter().map(|l| l.iter().map(|&q| q + shift).collect()).collect(),
             n: cap_n,
             color: f.color,
+            union: false,
         };
         self.replan(&Plane::new(loops[0][0] + shift, cap_n), &none, &[cap]);
 
@@ -1110,6 +1190,36 @@ mod tests {
         m.translate(&HashSet::from([id]), p(0., 0., -2.));
         assert_eq!(m.verts().count(), 7);
         assert!(m.volume().is_some());
+    }
+
+    #[test]
+    fn detach_and_append_round_trip() {
+        let mut m = cube();
+        let t = look(&m, TOP, p(1., 1., 0.));
+        let lid = m.detach(&HashSet::from([t]), &HashSet::new());
+        assert_eq!(count(&lid), (4, 4, 1));
+        assert_eq!(count(&m), (8, 12, 5)); // edges shared with the walls stay
+        m.append(&lid, DVec3::ZERO);
+        solid(&m, 8.0);
+        // Everything detached leaves nothing behind.
+        let all: HashSet<u32> = m.faces().map(|x| x.0).collect();
+        let whole = m.detach(&all, &HashSet::new());
+        assert!(m.is_empty() && m.bounds().is_none());
+        solid(&whole, 8.0);
+        m.append(&whole, p(1., 0., 0.));
+        m.append(&whole, p(9., 0., 0.));
+        solid(&m, 16.0);
+    }
+
+    #[test]
+    fn append_joins_touching_boxes() {
+        let mut m = cube();
+        m.append(&cube(), p(2., 0., 0.));
+        assert_eq!(count(&m), (12, 20, 11)); // one shared wall
+        // Same place twice changes nothing.
+        let before = count(&m);
+        m.append(&cube(), DVec3::ZERO);
+        assert_eq!(count(&m), before);
     }
 
     #[test]

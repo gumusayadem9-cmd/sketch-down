@@ -2,6 +2,7 @@
 
 mod app;
 mod camera;
+mod doc;
 mod export;
 mod geom;
 mod icons;

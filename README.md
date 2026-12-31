@@ -24,8 +24,9 @@ cargo run --release -- ev.skd    # dosya aç
 | L | Çizgi | Kapanan düzlemsel döngüler yüzey olur, yüzey üstündeki çizgi onu böler |
 | R / C | Dikdörtgen / Daire | Yüzeylerin üzerine de çizilir |
 | P | İt/Çek | Hacim, cep, delik; çift tık son mesafeyi tekrarlar |
-| M | Taşı | Seçim, köşe, kenar ya da yüzey |
+| M | Taşı | Seçim, köşe, kenar ya da yüzey; taşırken Ctrl: kopyala |
 | E / B / T | Silgi / Boya / Ölç | |
+| G / Ctrl+G | Bileşen / Grup yap | Çift tık: içini düzenle, Esc: çık, Ctrl+Shift+G: dağıt |
 | O / H / Z | Döndür / Kaydır / Tümünü göster | |
 
 - **Kamera:** orta ya da sağ tuşla sürükle: döndür, Shift ile: kaydır, tekerlek: yakınlaş.
@@ -33,11 +34,20 @@ cargo run --release -- ev.skd    # dosya aç
 - **Eksen kilidi:** → X, ← Y, ↑ Z.
 - **Dosyalar:** `.skd` (JSON) kaydeder; STL (mm) ve OBJ olarak dışa aktarır.
 
+## Grup ve bileşen
+
+![Bileşen düzenleme](docs/bilesen.png)
+
+Gruplanan geometri çevresindekilere yapışmaz. Bir **grubun** kopyaları birbirinden bağımsızdır;
+bir **bileşenin** kopyalarından birini değiştirince hepsi değişir. İkisi de iç içe konabilir.
+Sağdaki listeden bir bileşene tıklayınca yeni kopyası yerleştirilir. "Bağımsız yap" bir kopyayı diğerlerinden ayırır.
+
 ## Kod
 
 | Dosya | Görev |
 |---|---|
 | `src/model.rs` | Geometri çekirdeği: köşe/kenar/yüzey, bölme, it/çek, silme, taşıma |
+| `src/doc.rs` | Gruplar, bileşenler, dosya biçimi |
 | `src/geom.rs` | Düzlem, ışın, üçgenleme |
 | `src/render.rs` | OpenGL çizimi |
 | `src/app.rs` | Araçlar, yakalama, arayüz |
@@ -50,4 +60,4 @@ cargo test --release -- --ignored --nocapture speed   # hız ölçümü
 
 ## Henüz yok
 
-Grup/bileşen, döndürme ve ölçekleme aracı, ofset, yay, kopyalama, doku, `.skp` içe aktarma.
+Döndürme ve ölçekleme aracı (gruplar şimdilik yalnızca taşınabilir), ofset, yay, doku, `.skp` içe aktarma.

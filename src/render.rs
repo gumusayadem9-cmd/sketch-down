@@ -10,9 +10,13 @@ use std::sync::Arc;
 pub enum Item {
     Edge(u32),
     Face(u32),
+    /// A group or component instance.
+    Inst(u32),
+    /// Geometry outside the group being edited; visible but not selectable.
+    Outside,
 }
 
-/// CPU-side scene: packed vertex streams plus triangles for picking.
+/// One batch of geometry: packed vertex streams plus data for picking and snapping.
 #[derive(Default)]
 pub struct Scene {
     pub rev: u64,
@@ -20,9 +24,18 @@ pub struct Scene {
     tris: Vec<u32>,
     /// start, end, rgba, width
     lines: Vec<u32>,
-    /// Known only for closed solids.
-    pub volume: Option<f64>,
-    pub pick: Vec<(u32, [DVec3; 3])>,
+    pub pick: Vec<(Item, [DVec3; 3])>,
+    /// Snap targets that do not belong to the active model.
+    pub verts: Vec<(Item, DVec3)>,
+    pub edges: Vec<(Item, DVec3, DVec3, bool)>,
+    pub bounds: Option<(DVec3, DVec3)>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Hit {
+    pub t: f64,
+    pub item: Item,
+    pub n: DVec3,
 }
 
 fn rgba(c: [u8; 4]) -> u32 {
@@ -38,8 +51,31 @@ fn line(out: &mut Vec<u32>, a: DVec3, b: DVec3, c: [u8; 4], w: f32) {
 }
 
 impl Scene {
+    pub fn new(rev: u64) -> Self {
+        Self { rev, ..Default::default() }
+    }
+
+    /// The model being edited.
     pub fn build(m: &Model, sel: &HashSet<Item>, rev: u64) -> Self {
-        let mut s = Scene { rev, volume: m.volume(), ..Default::default() };
+        let mut s = Self::new(rev);
+        s.add(m, DVec3::ZERO, None, sel);
+        s
+    }
+
+    pub fn add_box(&mut self, b: (DVec3, DVec3)) {
+        for (p, q) in crate::doc::box_edges(b) {
+            line(&mut self.lines, p, q, [20, 100, 255, 255], 2.2);
+        }
+    }
+
+    /// Adds a model; `owner` is `None` for the active one, whose parts are individually pickable.
+    pub fn add(&mut self, m: &Model, at: DVec3, owner: Option<Item>, sel: &HashSet<Item>) {
+        let s = self;
+        let faded = owner == Some(Item::Outside);
+        if let Some((a, b)) = m.bounds() {
+            let (a, b) = (a + at, b + at);
+            s.bounds = Some(s.bounds.map_or((a, b), |(l, h)| (l.min(a), h.max(b))));
+        }
         // Average normals across soft edges.
         let mut smooth: HashMap<(u32, u32), DVec3> = HashMap::new();
         if m.edges().any(|(_, e)| e.soft) {
@@ -56,44 +92,62 @@ impl Scene {
             }
         }
         for (i, f) in m.faces() {
-            let picked = sel.contains(&Item::Face(i));
+            let picked = owner.is_none() && sel.contains(&Item::Face(i));
             let mut c = f.color.map_or([0, 0, 0, 0], |c| [c[0], c[1], c[2], 255]);
             if picked {
                 let b = f.color.unwrap_or([235, 236, 238]);
                 let mix = |a: u8, t: u16| ((a as u16 * 2 + t * 3) / 5) as u8;
                 c = [mix(b[0], 70), mix(b[1], 140), mix(b[2], 255), 255];
             }
+            if faded {
+                let b = f.color.unwrap_or([235, 236, 238]);
+                let mix = |a: u8, t: u16| ((a as u16 + t * 2) / 3) as u8;
+                c = [mix(b[0], 226), mix(b[1], 232), mix(b[2], 238), 255];
+            }
             for t in m.triangles(f) {
-                s.pick.push((i, t.map(|v| m.v(v))));
+                s.pick.push((owner.unwrap_or(Item::Face(i)), t.map(|v| m.v(v) + at)));
                 for v in t {
-                    push3(&mut s.tris, m.v(v).as_vec3());
+                    push3(&mut s.tris, (m.v(v) + at).as_vec3());
                     push3(&mut s.tris, smooth.get(&(i, v)).map_or(f.n, |n| n.normalize_or(f.n)).as_vec3());
                     s.tris.push(rgba(c));
                 }
             }
         }
         for (i, e) in m.edges() {
-            let picked = sel.contains(&Item::Edge(i));
+            let picked = owner.is_none() && sel.contains(&Item::Edge(i));
             if e.soft && !picked {
                 continue;
             }
-            let (c, w) = if picked { ([20, 100, 255, 255], 3.0) } else { ([28, 30, 34, 255], 1.4) };
-            line(&mut s.lines, m.v(e.a), m.v(e.b), c, w);
-        }
-        s
-    }
-
-    pub fn raycast(&self, ray: &crate::geom::Ray, skip: impl Fn(u32) -> bool) -> Option<(f64, u32)> {
-        let mut best: Option<(f64, u32)> = None;
-        for (f, [a, b, c]) in &self.pick {
-            if let Some(t) = ray.triangle(*a, *b, *c)
-                && best.is_none_or(|x| t < x.0)
-                && !skip(*f)
-            {
-                best = Some((t, *f));
+            let (a, b) = (m.v(e.a) + at, m.v(e.b) + at);
+            let (c, w) = match (picked, faded) {
+                (true, _) => ([20, 100, 255, 255], 3.0),
+                (_, true) => ([150, 156, 166, 255], 1.0),
+                _ => ([28, 30, 34, 255], 1.4),
+            };
+            line(&mut s.lines, a, b, c, w);
+            if let Some(o) = owner {
+                s.edges.push((o, a, b, e.curve));
             }
         }
-        best
+        if let Some(o) = owner {
+            s.verts.extend(m.verts().map(|(_, p)| (o, p + at)));
+        }
+    }
+
+    pub fn raycast(&self, ray: &crate::geom::Ray, skip: impl Fn(Item) -> bool) -> Option<Hit> {
+        let mut best: Option<(f64, usize)> = None;
+        for (i, (item, [a, b, c])) in self.pick.iter().enumerate() {
+            if let Some(t) = ray.triangle(*a, *b, *c)
+                && best.is_none_or(|x| t < x.0)
+                && !skip(*item)
+            {
+                best = Some((t, i));
+            }
+        }
+        best.map(|(t, i)| {
+            let (item, [a, b, c]) = self.pick[i];
+            Hit { t, item, n: (b - a).cross(c - a).normalize_or(DVec3::Z) }
+        })
     }
 }
 
@@ -113,13 +167,18 @@ struct Stream {
     count: i32,
 }
 
+struct Layer {
+    tris: Stream,
+    lines: Stream,
+    rev: u64,
+}
+
 pub struct Renderer {
     mesh: glow::Program,
     wire: glow::Program,
-    tris: Stream,
-    lines: Stream,
+    /// Active model, then everything else.
+    layers: [Layer; 2],
     guides: Stream,
-    rev: u64,
 }
 
 const MESH_VS: &str = "
@@ -220,6 +279,10 @@ unsafe fn upload(gl: &glow::Context, s: &mut Stream, data: &[u32], words: usize)
     }
 }
 
+unsafe fn layer(gl: &glow::Context) -> Result<Layer, String> {
+    unsafe { Ok(Layer { tris: stream(gl, false)?, lines: stream(gl, true)?, rev: u64::MAX }) }
+}
+
 impl Renderer {
     pub fn new(gl: &Arc<glow::Context>) -> Result<Self, String> {
         let mut g = vec![];
@@ -239,23 +302,23 @@ impl Renderer {
             let mut r = Self {
                 mesh: program(gl, MESH_VS, MESH_FS)?,
                 wire: program(gl, WIRE_VS, WIRE_FS)?,
-                tris: stream(gl, false)?,
-                lines: stream(gl, true)?,
+                layers: [layer(gl)?, layer(gl)?],
                 guides: stream(gl, true)?,
-                rev: u64::MAX,
             };
             upload(gl, &mut r.guides, &g, 8);
             Ok(r)
         }
     }
 
-    pub fn paint(&mut self, gl: &glow::Context, scene: &Scene, view: &View, scale: f32) {
+    pub fn paint(&mut self, gl: &glow::Context, scenes: [&Scene; 2], view: &View, scale: f32) {
         // SAFETY: called from egui's paint callback, with the context current.
         unsafe {
-            if self.rev != scene.rev {
-                upload(gl, &mut self.tris, &scene.tris, 7);
-                upload(gl, &mut self.lines, &scene.lines, 8);
-                self.rev = scene.rev;
+            for (l, scene) in self.layers.iter_mut().zip(scenes) {
+                if l.rev != scene.rev {
+                    upload(gl, &mut l.tris, &scene.tris, 7);
+                    upload(gl, &mut l.lines, &scene.lines, 8);
+                    l.rev = scene.rev;
+                }
             }
             let mvp = view.mvp.to_cols_array();
             gl.enable(glow::DEPTH_TEST);
@@ -270,8 +333,17 @@ impl Renderer {
             gl.uniform_matrix_4_f32_slice(gl.get_uniform_location(self.mesh, "mvp").as_ref(), false, &mvp);
             let l = view.light;
             gl.uniform_3_f32(gl.get_uniform_location(self.mesh, "light").as_ref(), l.x, l.y, l.z);
-            gl.bind_vertex_array(Some(self.tris.vao));
-            gl.draw_arrays(glow::TRIANGLES, 0, self.tris.count);
+            // Surroundings yield to coplanar faces of the active model.
+            gl.polygon_offset(0.0, 8.0);
+            for (t, back) in [(&self.layers[1].tris, true), (&self.layers[0].tris, false)] {
+                if back {
+                    gl.enable(glow::POLYGON_OFFSET_FILL);
+                } else {
+                    gl.disable(glow::POLYGON_OFFSET_FILL);
+                }
+                gl.bind_vertex_array(Some(t.vao));
+                gl.draw_arrays(glow::TRIANGLES, 0, t.count);
+            }
 
             gl.enable(glow::BLEND);
             gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
@@ -282,8 +354,10 @@ impl Renderer {
             gl.uniform_1_f32(u("scale").as_ref(), scale);
             gl.uniform_1_f32(u("bias").as_ref(), 1.0);
             gl.uniform_1_f32(u("pull").as_ref(), view.pull);
-            gl.bind_vertex_array(Some(self.lines.vao));
-            gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 4, self.lines.count);
+            for t in self.layers.iter().rev().map(|l| &l.lines) {
+                gl.bind_vertex_array(Some(t.vao));
+                gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 4, t.count);
+            }
             // Grid and axes sit just behind faces lying on the ground.
             gl.depth_mask(false);
             gl.uniform_1_f32(u("bias").as_ref(), -2.0);
@@ -301,7 +375,7 @@ impl Renderer {
         unsafe {
             gl.delete_program(self.mesh);
             gl.delete_program(self.wire);
-            for s in [&self.tris, &self.lines, &self.guides] {
+            for s in self.layers.iter().flat_map(|l| [&l.tris, &l.lines]).chain([&self.guides]) {
                 gl.delete_vertex_array(s.vao);
                 gl.delete_buffer(s.vbo);
             }

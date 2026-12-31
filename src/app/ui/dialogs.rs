@@ -48,7 +48,7 @@ impl App {
             }
             for (k, tr, en) in [
                 ("→ ← ↑", "X / Y / Z eksenine kilitle", "Lock to X / Y / Z"),
-                ("↓", "Son gösterilen kenara paralel / dik", "Parallel / square to the last edge"),
+                ("Aşağı ok", "Son gösterilen kenara paralel / dik", "Parallel / square to the last edge"),
                 ("Shift", "Çizerken yönü tut", "Hold the direction while drawing"),
                 ("Shift+Boşluk", "Kementle seç", "Lasso select"),
                 ("Ctrl+T", "Seçimi kaldır", "Select none"),

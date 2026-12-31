@@ -116,7 +116,7 @@ impl App {
         let f = self.frame();
         match s.kind {
             k if k.point() => Some(Thing::Point(f.world(s.p))),
-            Kind::Edge => s.via.edge.map(|e| Thing::Edge(e.map(|p| f.world(p)))),
+            _ if s.via.under.is_some() => s.via.under.map(|e| Thing::Edge(e.map(|p| f.world(p)))),
             Kind::Face if !s.via.locked => s.n.map(|n| Thing::Face { n: f.normal(n), id: s.via.face }),
             _ => None,
         }
@@ -138,7 +138,14 @@ impl App {
                     return Some(left);
                 }
                 *noted = true;
-                self.refer_to(thing);
+                // Pausing on the face being drawn on says nothing new; an edge shown before does.
+                let edge = self.infer.last.filter(|l| matches!(l, Thing::Edge(_)));
+                let start = self.tool().snapping().anchor;
+                let level = start.zip(e.snap.n).is_some_and(|(a, n)| (e.snap.p - a).dot(n).abs() < EPS);
+                self.learn(&e.snap);
+                if level && matches!(self.infer.last, Some(Thing::Face { .. })) {
+                    self.infer.last = edge.or(self.infer.last);
+                }
                 None
             }
             over => {
@@ -149,10 +156,22 @@ impl App {
     }
     /// A click makes references at once: the next point is likely to relate to it.
     pub fn notice_click(&mut self, e: &Pointer) {
-        if let Some(thing) = self.thing(&e.snap) {
-            self.refer_to(thing);
+        let edge = self.infer.last.filter(|l| matches!(l, Thing::Edge(_)));
+        self.learn(&e.snap);
+        if matches!(self.infer.last, Some(Thing::Face { .. })) {
+            self.infer.last = edge.or(self.infer.last);
         }
         self.refer_to(Thing::Point(self.frame().world(e.snap.p)));
+    }
+    fn learn(&mut self, s: &Snap) {
+        // A midpoint stands for its edge as well.
+        if let (Kind::Mid, Some(e)) = (s.kind, s.via.edge.or(s.via.under)) {
+            let f = self.frame();
+            self.refer_to(Thing::Edge(e.map(|p| f.world(p))));
+        }
+        if let Some(thing) = self.thing(s) {
+            self.refer_to(thing);
+        }
     }
     #[cfg(test)]
     pub fn refer(&mut self, t: Thing) {
@@ -164,16 +183,25 @@ impl App {
                 self.infer.points.retain(|q| q.distance(p) > EPS);
                 self.infer.points.insert(0, p);
                 self.infer.points.truncate(4);
+                // The rim of a circle has a corner every few pixels.
+                let own = self.scene.own_edges.iter().filter(|(id, ..)| self.doc.model.edge(*id).is_some_and(|e| e.curve));
+                let own = own.map(|e| [e.1, e.2]);
+                let rest = self.rest.edges.iter().filter(|e| e.3).map(|e| [e.1, e.2]);
+                let at = own.chain(rest).find(|e| e.iter().any(|q| q.distance(p) < EPS));
+                at.into_iter().for_each(|e| self.show_centre(e));
             }
             Thing::Edge(e) => {
                 (self.infer.edge, self.infer.last) = (Some(e), Some(t));
-                if let Some(c) = self.curve_through(e).and_then(|v| centre(&v)) {
-                    self.infer.centres.retain(|q| q.distance(c) > EPS);
-                    self.infer.centres.insert(0, c);
-                    self.infer.centres.truncate(2);
-                }
+                self.show_centre(e);
             }
             Thing::Face { n, id } => (self.infer.face, self.infer.last) = (Some((n, id)), Some(t)),
+        }
+    }
+    fn show_centre(&mut self, e: [DVec3; 2]) {
+        if let Some(c) = self.curve_through(e).and_then(|v| centre(&v)) {
+            self.infer.centres.retain(|q| q.distance(c) > EPS);
+            self.infer.centres.insert(0, c);
+            self.infer.centres.truncate(2);
         }
     }
     /// Corners, in the world, of the curve that a segment belongs to.

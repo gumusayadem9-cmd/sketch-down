@@ -57,8 +57,8 @@ impl Tool for Line {
             ("Başlangıç noktasını tıkla · Ok tuşları: eksene kilitle", "Click the start point · Arrows: lock axis")
         } else {
             (
-                "Bitişi tıkla ya da yaz: uzunluk, [x;y;z], <x;y;z> · Oklar: eksen · ↓: paralel/dik · Shift: yönü tut · Alt: çıkarım · Esc: bitir",
-                "Click the end or type a length, [x,y,z], <x,y,z> · Arrows: axis · ↓: parallel/square · Shift: hold direction · Alt: inference · Esc: finish",
+                "Bitişi tıkla ya da yaz: uzunluk, [x;y;z], <x;y;z> · Oklar: eksen, aşağı ok: paralel/dik · Shift: yönü tut · Alt: çıkarım · Esc: bitir",
+                "Click the end or type a length, [x,y,z], <x,y,z> · Arrows: axis, down arrow: parallel/square · Shift: hold direction · Alt: inference · Esc: finish",
             )
         }
     }

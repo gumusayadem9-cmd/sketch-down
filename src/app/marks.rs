@@ -18,6 +18,7 @@ impl Snap {
         match self.kind {
             Kind::Axis(i) => AXIS_COLORS[i],
             Kind::Along(_) => MAGENTA,
+            Kind::Face if self.via.locked => MAGENTA,
             _ => PREVIEW,
         }
     }
@@ -59,9 +60,9 @@ impl App {
                     self.dotted(p, near, s.p, MAGENTA);
                 }
             }
-            if let Some(f) = via.face {
-                self.tint_face(p, f, MAGENTA.gamma_multiply(0.25));
-            }
+        }
+        if let Some(f) = via.face.filter(|_| via.locked || matches!(s.kind, Kind::Along(_))) {
+            self.tint_face(p, f, MAGENTA.gamma_multiply(0.25));
         }
         for (q, axis) in via.from.into_iter().flatten() {
             self.dotted(p, q, s.p, AXIS_COLORS[axis]);

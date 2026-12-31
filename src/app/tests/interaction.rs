@@ -150,6 +150,30 @@ fn directions_relate_to_a_hovered_edge() {
 }
 
 #[test]
+fn a_midpoint_stands_for_its_edge() {
+    let mut app = cube();
+    app.fit();
+    let (a, b) = (dvec3(0.4, 0.9, 2.), dvec3(1.3, 1.5, 2.));
+    app.line(&[a, b]);
+    app.keys_typed("l");
+    app.click(dvec3(0.9, 0.4, 2.));
+    let from = app.tool().snapping().anchor.unwrap();
+    assert_eq!(app.rest_on((a + b) * 0.5).kind, Kind::Mid);
+    let u = (b - a).normalize();
+    assert_eq!(app.see(from + u * 0.5).kind, Kind::Along(Rel::Parallel));
+    // Thinking for a while over the face drawn on does not lose the edge; another face does.
+    assert_eq!(app.rest_on(dvec3(1.7, 1.2, 2.)).kind, Kind::Face);
+    app.lock_relation();
+    assert_eq!(app.see(from + DVec3::X * 0.5).kind, Kind::Along(Rel::Parallel));
+    app.lock_relation();
+    app.lock_relation();
+    assert_eq!(app.rest_on(dvec3(1.2, 0., 0.7)).kind, Kind::Face);
+    app.lock_relation();
+    let s = app.see(from + DVec3::X * 0.5);
+    assert!(s.kind != Kind::Along(Rel::Parallel) && (s.p.y - from.y).abs() < 1e-9);
+}
+
+#[test]
 fn lines_continue_and_leave_edges_square() {
     let mut app = App::headless();
     let (a, b) = (ground(0.5, 0.3), ground(1.5, 0.9));
@@ -208,6 +232,11 @@ fn centres_show_after_hovering_the_rim() {
     assert_eq!(app.rest_on(on).kind, Kind::Edge);
     let s = app.see(ground(1.002, 1.));
     assert_eq!(s.kind, Kind::Center);
+    // A corner of the rim does it, too.
+    let corner = app.doc.model.v(app.doc.model.edges().next().unwrap().1.a);
+    app.infer.forget();
+    app.rest_on(corner);
+    assert_eq!(app.see(ground(1.002, 1.)).kind, Kind::Center);
     close(s.p, middle);
 
     // The same from outside a group that is turned and stretched evenly.

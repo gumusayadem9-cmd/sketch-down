@@ -80,6 +80,8 @@ pub struct Via {
     pub owner: Option<Item>,
     /// The edge it is on or refers to.
     pub edge: Option<[DVec3; 2]>,
+    /// An edge under the pointer, whether or not it has any part in this.
+    pub under: Option<[DVec3; 2]>,
     /// The active face it is on or refers to.
     pub face: Option<u32>,
     /// Points hovered before that it is in line with, and the axis along which.
@@ -206,8 +208,13 @@ impl App {
         let probe = Probe::new(self, pos, ctx);
         let mut base = Base::new(&probe);
         base.n = self.held_normal(ctx).or(base.n);
+        let mut s = self.decide(pos, ctx, &probe, &base);
+        s.via.under = base.edge.and_then(|e| e.via.edge);
+        s
+    }
+    fn decide(&self, pos: Pos2, ctx: &Snapping, probe: &Probe, base: &Base) -> Snap {
         match self.bound(ctx, base.n) {
-            Some(Bound::Rail(r)) => return probe.on_locked_rail(r, &base),
+            Some(Bound::Rail(r)) => return probe.on_locked_rail(r, base),
             Some(Bound::Plane(pl, mut via)) => {
                 let found = base.point.or(base.edge);
                 (via.locked, via.foot) = (true, found.map(|s| s.p));
@@ -226,7 +233,7 @@ impl App {
                 Some((probe.near(self.frame().world(p), 9.0)? + bias, r, p))
             });
             let (_, r, p) = near.min_by(|x, y| x.0.total_cmp(&y.0))?;
-            Some(probe.on_rail(r, &base).unwrap_or(r.snap(p, base.n_at(p))))
+            Some(probe.on_rail(r, base).unwrap_or(r.snap(p, base.n_at(p))))
         };
         // An edge crossing the line is still respected.
         if let Some(s) = guided(self.axis_rails(ctx)) {

@@ -15,7 +15,7 @@ const PAUSE: f64 = 1.0;
 pub struct Tabs {
     pub current: Option<usize>,
     /// The scene being renamed, and the text so far.
-    pub rename: Option<(usize, String)>,
+    pub rename: Option<(usize, bool, String)>,
     play: Option<Play>,
 }
 

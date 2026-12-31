@@ -266,6 +266,8 @@ fn shift_letters_are_not_shortcuts() {
             Event::ModifiersChanged(mods),
             Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: mods },
             Event::Text(text.into()),
+            // Let go within the same frame.
+            Event::ModifiersChanged(Modifiers::NONE),
         ],
         ..Default::default()
     };

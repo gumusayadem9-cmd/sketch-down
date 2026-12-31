@@ -3,7 +3,7 @@
 use super::App;
 use super::commands;
 use super::tools::{Pointer, TOOLS};
-use eframe::egui::{self, Key, Modifiers, Pos2};
+use eframe::egui::{self, Event, Key, Modifiers, Pos2};
 
 /// Letters and the space bar arrive as text, so that they do not interfere with typing a measurement.
 fn is_text(m: Modifiers, k: Key) -> bool {
@@ -15,6 +15,23 @@ fn types(k: Key, c: char) -> bool {
 
 impl App {
     pub fn keys(&mut self, ctx: &egui::Context, e: &Pointer) {
+        // Taken with the modifiers of its own key press: those of the frame may be over by now,
+        // and shortcuts remove their events.
+        let text = ctx.input(|i| {
+            let (mut text, mut mods) = (String::new(), i.modifiers);
+            for e in &i.events {
+                match e {
+                    Event::Key { pressed: true, modifiers, .. } => mods = *modifiers,
+                    Event::Text(t) if !mods.command => {
+                        // Shift+Z is not Z, but many layouts need Shift for digits and signs.
+                        let other = |c: char| mods.shift && self.typed.is_empty() && (c.is_alphabetic() || c == ' ');
+                        text.extend(t.chars().filter(|c| !other(*c)));
+                    }
+                    _ => {}
+                }
+            }
+            text
+        });
         let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
         // egui ignores extra modifiers, so Ctrl+Shift+Z has to be tried before Ctrl+Z.
         for shift in [true, false] {
@@ -47,15 +64,6 @@ impl App {
             self.with_tool(|t, app| t.ctrl(app));
         }
         self.cmd_down = down;
-        let text: String = ctx.input(|i| {
-            if i.modifiers.command {
-                return String::new();
-            }
-            let typed = i.events.iter().filter_map(|e| if let egui::Event::Text(t) = e { Some(t.as_str()) } else { None });
-            // Shift+Z is not Z, but many layouts need Shift for digits and signs.
-            let shortcut = |c: &char| i.modifiers.shift && self.typed.is_empty() && (c.is_alphabetic() || *c == ' ');
-            typed.flat_map(str::chars).filter(|c| !shortcut(c)).collect()
-        });
         self.text(&text, ctx);
     }
     /// Digits start a measurement; until then letters are shortcuts.

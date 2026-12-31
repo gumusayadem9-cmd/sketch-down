@@ -66,16 +66,16 @@ fn show(app: &mut App, ui: &mut Ui) {
         ui.weak(app.t("Bir görünümü saklamak için + düğmesine bas", "Press + to keep a view"));
     }
     for i in 0..n {
-        if i >= app.doc.pages.len() || app.rename_field(ui, i, f32::INFINITY) {
+        if i >= app.doc.pages.len() || app.rename_field(ui, i, true) {
             continue;
         }
         let name = app.doc.pages[i].name.clone();
         let r = ui.selectable_label(app.tabs.current == Some(i), name);
         if r.double_clicked() {
-            app.tabs.rename = Some((i, app.doc.pages[i].name.clone()));
+            app.rename_begin(i, true);
         } else if r.clicked() {
             app.go_page(i);
         }
-        r.context_menu(|ui| app.page_menu(ui, i));
+        r.context_menu(|ui| app.page_menu(ui, i, true));
     }
 }

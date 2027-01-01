@@ -6,8 +6,10 @@
 //! in that definition's own coordinates.
 
 mod clip;
+mod intersect;
 
 pub use clip::Clip;
+pub use intersect::With;
 
 use crate::frame::usable;
 use crate::geom::EPS;

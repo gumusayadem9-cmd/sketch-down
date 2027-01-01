@@ -183,6 +183,7 @@ impl App {
         if text.is_empty() {
             return;
         }
+        self.note.clear();
         let busy = self.tool().busy();
         // A line chain is busy with its next segment, but until that has a direction
         // a length can only mean the segment just drawn.
@@ -191,7 +192,7 @@ impl App {
             || (busy && self.retype(&text));
         if done {
             self.reading.replace(text);
-        } else {
+        } else if self.note.is_empty() {
             self.note = format!("{}: {text}", self.t("Geçersiz ölçü", "Invalid measurement"));
         }
     }

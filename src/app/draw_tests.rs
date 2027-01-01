@@ -568,6 +568,18 @@ fn a_sweep_of_typed_length() {
     assert_eq!(app.undo.len(), n + 1);
     app.step(true);
     assert_eq!(app.doc.model.faces().count(), 7);
+    // Ended with a click half way along the second edge, it can still go further.
+    app.click(profile);
+    app.hover(dvec3(2., 1.0, 2.));
+    app.click(dvec3(2., 1.0, 2.));
+    let v = app.doc.model.volume().unwrap();
+    assert!((v - 8. - 0.09 * 3.3).abs() < 0.01, "{v}");
+    app.measure("3.5", dvec3(2., 1.0, 2.));
+    near(app.doc.model.volume().unwrap(), 8. + 0.09 * (3.5 + 0.3));
+    app.measure("4.5", dvec3(2., 1.0, 2.));
+    assert!(app.note.contains(&app.unit.fmt(4.0)), "{}", app.note);
+    app.step(true);
+    assert_eq!(app.doc.model.faces().count(), 7);
     // All the way round a selected face, and then only so far.
     app.keys_typed(" ");
     app.click(dvec3(0.9, 1.2, 2.));

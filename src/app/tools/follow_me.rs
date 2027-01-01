@@ -126,6 +126,11 @@ impl Drag {
         // Before its far end the last edge only counts up to the pointer.
         self.path = self.walked(|end| (!near(app, end, e, NEAR + 1.0)).then_some(p));
     }
+    /// What was gone over, to its end also when the last edge only was in part. Typed lengths
+    /// count along it.
+    fn whole(&self) -> Option<Path> {
+        self.walked(|_| None).or_else(|| self.path.clone())
+    }
     /// The trail as a path. `stop` is given its far end, and may say where it ends instead.
     fn walked(&self, stop: impl Fn(DVec3) -> Option<DVec3>) -> Option<Path> {
         let m = &self.still.doc.model;
@@ -270,8 +275,9 @@ impl Tool for FollowMe {
         if let Some(d) = self.drag.take() {
             match d.result {
                 Ok(()) => {
+                    let whole = d.whole();
                     app.commit(d.still.doc);
-                    self.offer(app, d.profile, d.path);
+                    self.offer(app, d.profile, whole);
                 }
                 Err(err) => {
                     app.note = explain(app, err).into();
@@ -316,13 +322,11 @@ impl Tool for FollowMe {
     }
     fn typed(&mut self, app: &mut App, text: &str, _: &Pointer) -> bool {
         let Some(d) = self.drag.take() else { return false };
-        let Some(path) = d.path.clone() else {
+        let Some(whole) = d.whole() else {
             self.drag = Some(d);
             return false;
         };
         app.restore(d.still.doc.clone());
-        // The length counts along what was gone over, also when the last edge only was in part.
-        let whole = d.walked(|_| None).unwrap_or(path);
         let done = self.go(app, d.profile, &whole, text);
         if !done {
             self.drag = Some(d);

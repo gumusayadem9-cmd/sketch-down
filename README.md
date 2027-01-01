@@ -2,7 +2,11 @@
 
 SketchDown is a free, open-source 3D modeler for Windows and macOS, written in Rust. Draw a closed outline to create a face, then push or pull it into a solid. Open a SketchUp model, take a section through it, and export a scaled drawing.
 
-**[Download v0.1.1](#download)** · [Draw your first model](#draw-your-first-model) · [File formats](#file-formats) · [Keyboard shortcuts](#keyboard-shortcuts) · [Report a bug](https://github.com/gumusayadem9-cmd/sketch-down/issues/new)
+**[Download v0.1.1](#download)** · [Example interiors](#example-interiors) · [Draw your first model](#draw-your-first-model) · [File formats](#file-formats) · [Keyboard shortcuts](#keyboard-shortcuts) · [Report a bug](https://github.com/gumusayadem9-cmd/sketch-down/issues/new)
+
+[![Mora café with terracotta arches, a fluted green counter and sunlit tables](docs/interiors/mora-interior.png)](#example-interiors)
+
+*Mora Café · Rendered from a SketchDown model. [Explore the project](#example-interiors).*
 
 ## Download
 
@@ -21,7 +25,26 @@ The Windows executables have no publisher signature. The Mac apps are ad hoc sig
 
 [Release notes for v0.1.1][release] · [All releases](https://github.com/gumusayadem9-cmd/sketch-down/releases)
 
-![SketchDown modeling workspace](docs/ekran.png)
+## Example interiors
+
+**[Download all three models (ZIP)](https://github.com/gumusayadem9-cmd/sketch-down/raw/refs/heads/main/examples/SketchDown-Interiors.zip)** · [Browse individual files](examples/)
+
+Unzip the archive and open a `.skd` file in SketchDown. Each project includes saved camera views. The previews use external lighting and rendering applied to SketchDown OBJ exports, so shadows and shading will look different in the editor.
+
+### Mora Café
+
+Open `Mora.skd` and switch between four views to see how the counter, window seats and tables fit together. Try editing one chair component to change the matching chairs throughout the café.
+
+| Coffee bar | Café layout |
+| --- | --- |
+| ![Espresso machine and pendant lights in front of arched shelves](docs/interiors/mora-bar.png) | ![Cutaway showing the café seating and glass storefront](docs/interiors/mora-plan.png) |
+
+### Two smaller spaces
+
+| Design studio · `Studio.skd` | Reading nook · `Library.skd` |
+| --- | --- |
+| ![Teal desk drawers, an orange chair and a wall of open shelves](docs/interiors/studio.png) | ![Olive sofa, pendant lamp and bookcases around a wood panel wall](docs/interiors/library.png) |
+| Rearrange the desk and shelves to try another workspace layout. | Move the coffee table or change the sofa color to explore a different palette. |
 
 ## What changed in v0.1.1
 
@@ -111,8 +134,6 @@ Customize shortcuts in **Window → Preferences: shortcuts…**. Change units, p
 ## Groups and components
 
 Group geometry to keep it separate from nearby edges and faces. Use **groups** for independent copies and **components** for repeated parts. For example, edit one window component to update every instance, or choose **Make unique** to change only one window.
-
-![Editing a component in SketchDown](docs/bilesen.png)
 
 Use the Outliner to select, rename, hide, lock or nest objects. Organize tags into folders and assign them in Entity Info. Hidden tags are excluded from selection and snapping.
 

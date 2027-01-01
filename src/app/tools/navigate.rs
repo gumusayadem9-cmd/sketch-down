@@ -6,7 +6,7 @@ use crate::app::App;
 use eframe::egui::{CursorIcon, Key, Painter};
 
 pub static ORBIT: ToolInfo = ToolInfo {
-    tr: "Döndür",
+    tr: "Yörünge",
     en: "Orbit",
     key: Some(Key::O),
     icon: |i| {
@@ -22,8 +22,8 @@ pub static ORBIT: ToolInfo = ToolInfo {
     },
     make: || {
         Box::new(Navigate((
-            "Sürükle: döndür (her araçta orta ya da sağ tuş)",
-            "Drag to orbit (middle or right button in any tool)",
+            "Sürükle: çevresinde dön (her araçta orta tuş)",
+            "Drag to orbit (middle button in any tool)",
         )))
     },
 };

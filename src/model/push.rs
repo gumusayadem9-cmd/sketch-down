@@ -259,10 +259,13 @@ impl Model {
         let mut ends: HashSet<u32> = f.loops.iter().flatten().copied().collect();
         let mut walls: Vec<(Plane, Vec<Patch>)> = vec![];
         let mut edges = vec![];
+        // The far end of a curve is a curve of its own.
+        let first = self.next_group();
+        let mut copies: HashMap<u32, u32> = HashMap::new();
         for l in &ids {
             let n = l.len();
             let side: Vec<Option<u32>> = (0..n).map(|i| self.lookup.get(&key(l[i], l[(i + 1) % n])).copied()).collect();
-            let curved: Vec<bool> = side.iter().map(|e| e.and_then(|e| self.edge(e)).is_some_and(|e| e.curve)).collect();
+            let curved: Vec<u32> = side.iter().map(|e| e.and_then(|e| self.edge(e)).map_or(0, |e| e.group)).collect();
             for i in 0..n {
                 let (a, b) = (self.v(l[i]), self.v(l[(i + 1) % n]));
                 let across = (b - a).cross(out).normalize();
@@ -286,8 +289,10 @@ impl Model {
                     Some(w) => w.1.push(wall),
                     None => walls.push((pl, vec![wall])),
                 }
-                edges.push((a, a + shift, curved[i] && curved[(i + n - 1) % n], false));
-                edges.push((a + shift, b + shift, false, curved[i]));
+                edges.push((a, a + shift, curved[i] > 0 && curved[i] == curved[(i + n - 1) % n], 0));
+                let next = first + copies.len() as u32;
+                let group = if curved[i] > 0 { *copies.entry(curved[i]).or_insert(next) } else { 0 };
+                edges.push((a + shift, b + shift, false, group));
                 if !keep {
                     touched.push((a, b));
                 }
@@ -314,8 +319,8 @@ impl Model {
             self.reverse(id);
         }
         let mut rim = vec![];
-        for (a, b, soft, curve) in edges {
-            let made = self.insert_segment(a, b, soft, curve);
+        for (a, b, soft, group) in edges {
+            let made = self.with_pen(group, |m| m.insert_segment(a, b, soft, group > 0));
             ends.extend(made.iter().filter_map(|&e| self.edge(e)).flat_map(|e| [e.a, e.b]));
             if !soft {
                 rim.extend(made);

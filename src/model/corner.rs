@@ -7,12 +7,14 @@ impl Model {
     /// the corner off. Where the corner also belongs to other faces, such as the walls
     /// of a box, only the curve is drawn. Returns whether the corner was cut.
     pub fn round_corner(&mut self, v: DVec3, arc: &[DVec3]) -> bool {
-        let done = self.cut_corner(v, arc).is_some();
-        if !done {
-            let segs: Vec<_> = arc.windows(2).map(|w| (w[0], w[1])).collect();
-            self.draw(&segs, true);
-        }
-        done
+        self.with_pen(self.next_group(), |m| {
+            let done = m.cut_corner(v, arc).is_some();
+            if !done {
+                let segs: Vec<_> = arc.windows(2).map(|w| (w[0], w[1])).collect();
+                m.draw(&segs, true);
+            }
+            done
+        })
     }
     fn cut_corner(&mut self, v: DVec3, arc: &[DVec3]) -> Option<()> {
         let mut rim = arc.to_vec();

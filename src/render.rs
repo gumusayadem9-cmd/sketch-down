@@ -1,5 +1,6 @@
 //! OpenGL renderer. Buffers are uploaded only when the scene changes.
 
+use crate::doc::Look;
 use crate::frame::{mirrored, normal_matrix};
 use crate::model::Model;
 use eframe::glow::{self, HasContext};
@@ -29,6 +30,16 @@ pub struct Scene {
     /// Snap targets that do not belong to the active model.
     pub verts: Vec<(Item, DVec3)>,
     pub edges: Vec<(Item, DVec3, DVec3, bool)>,
+    /// For each of `edges` the curve it belongs to, or 0.
+    pub curves: Vec<u32>,
+    next_curve: u32,
+    /// What there is to see and snap to of the active model.
+    pub own_verts: Vec<(u32, DVec3)>,
+    pub own_edges: Vec<(u32, DVec3, DVec3)>,
+    /// Draw and pick hidden and soft geometry, which is left out otherwise.
+    pub show_hidden: bool,
+    /// How the instance around the models added next looks.
+    pub look: Look,
     pub bounds: Option<(DVec3, DVec3)>,
 }
 
@@ -51,16 +62,16 @@ fn line(out: &mut Vec<u32>, a: DVec3, b: DVec3, c: [u8; 4], w: f32) {
     out.extend([rgba(c), w.to_bits()]);
 }
 
+/// Hidden geometry that is being shown.
+fn dashes(out: &mut Vec<u32>, a: DVec3, b: DVec3) {
+    const N: usize = 11;
+    let at = |i: usize| a.lerp(b, i as f64 / N as f64);
+    (0..N).step_by(2).for_each(|i| line(out, at(i), at(i + 1), [120, 126, 138, 255], 1.0));
+}
+
 impl Scene {
     pub fn new(rev: u64) -> Self {
         Self { rev, ..Default::default() }
-    }
-
-    /// The model being edited.
-    pub fn build(m: &Model, xf: &DAffine3, sel: &HashSet<Item>, rev: u64) -> Self {
-        let mut s = Self::new(rev);
-        s.add(m, xf, None, sel);
-        s
     }
 
     pub fn highlight(&mut self, a: DVec3, b: DVec3) {
@@ -74,11 +85,22 @@ impl Scene {
         let at = |v: u32| xf.transform_point3(m.v(v));
         let (flip, normals) = (mirrored(xf), normal_matrix(xf));
         let normal = |n: DVec3| (normals * n).normalize_or(DVec3::Z);
-        for (_, p) in m.verts() {
+        let shown = |e: &crate::model::Edge| s.show_hidden || e.visible();
+        let mut seen: HashSet<u32> = HashSet::new();
+        if m.edges().any(|(_, e)| !shown(e)) {
+            seen.extend(m.edges().filter(|(_, e)| shown(e)).flat_map(|(_, e)| [e.a, e.b]));
+        } else {
+            seen.extend(m.verts().map(|v| v.0));
+        }
+        for (i, p) in m.verts() {
             let p = xf.transform_point3(p);
             s.bounds = Some(s.bounds.map_or((p, p), |(l, h)| (l.min(p), h.max(p))));
-            if let Some(o) = owner {
-                s.verts.push((o, p));
+            if !seen.contains(&i) {
+                continue;
+            }
+            match owner {
+                Some(o) => s.verts.push((o, p)),
+                None => s.own_verts.push((i, p)),
             }
         }
         // Average normals across soft edges.
@@ -98,16 +120,26 @@ impl Scene {
         }
         for (i, f) in m.faces() {
             let picked = owner.is_none() && sel.contains(&Item::Face(i));
-            let mut c = f.color.map_or([0, 0, 0, 0], |c| [c[0], c[1], c[2], 255]);
+            let ghost = f.hidden > 0 || s.look.hidden;
+            if ghost && !s.show_hidden {
+                continue;
+            }
+            let color = f.color.or(s.look.color);
+            let mut c = color.map_or([0, 0, 0, 0], |c| [c[0], c[1], c[2], 255]);
             if picked {
-                let b = f.color.unwrap_or([235, 236, 238]);
+                let b = color.unwrap_or([235, 236, 238]);
                 let mix = |a: u8, t: u16| ((a as u16 * 2 + t * 3) / 5) as u8;
                 c = [mix(b[0], 70), mix(b[1], 140), mix(b[2], 255), 255];
             }
             if faded {
-                let b = f.color.unwrap_or([235, 236, 238]);
+                let b = color.unwrap_or([235, 236, 238]);
                 let mix = |a: u8, t: u16| ((a as u16 + t * 2) / 3) as u8;
                 c = [mix(b[0], 226), mix(b[1], 232), mix(b[2], 238), 255];
+            }
+            if ghost && !picked {
+                for l in &f.loops {
+                    (0..l.len()).for_each(|i| dashes(&mut s.lines, at(l[i]), at(l[(i + 1) % l.len()])));
+                }
             }
             let flat = normal(f.n);
             for mut t in m.triangles(f) {
@@ -115,6 +147,9 @@ impl Scene {
                     t.swap(1, 2);
                 }
                 s.pick.push((owner.unwrap_or(Item::Face(i)), t.map(at)));
+                if ghost && !picked {
+                    continue;
+                }
                 for v in t {
                     push3(&mut s.tris, at(v).as_vec3());
                     push3(&mut s.tris, smooth.get(&(i, v)).map_or(flat, |n| n.normalize_or(flat)).as_vec3());
@@ -122,21 +157,33 @@ impl Scene {
                 }
             }
         }
+        let first_curve = s.next_curve;
         for (i, e) in m.edges() {
             let picked = owner.is_none() && sel.contains(&Item::Edge(i));
-            if e.soft && !picked {
+            let ghost = !e.visible() || s.look.hidden;
+            if ghost && !s.show_hidden {
                 continue;
             }
             let (a, b) = (at(e.a), at(e.b));
+            match owner {
+                Some(o) => {
+                    s.edges.push((o, a, b, e.curve));
+                    let curve = if e.group > 0 { first_curve.saturating_add(e.group) } else { 0 };
+                    s.curves.push(curve);
+                    s.next_curve = s.next_curve.max(curve);
+                }
+                None => s.own_edges.push((i, a, b)),
+            }
+            if ghost && !picked {
+                dashes(&mut s.lines, a, b);
+                continue;
+            }
             let (c, w) = match (picked, faded) {
                 (true, _) => ([20, 100, 255, 255], 3.0),
                 (_, true) => ([150, 156, 166, 255], 1.0),
                 _ => ([28, 30, 34, 255], 1.4),
             };
             line(&mut s.lines, a, b, c, w);
-            if let Some(o) = owner {
-                s.edges.push((o, a, b, e.curve));
-            }
         }
     }
 

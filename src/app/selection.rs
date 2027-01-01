@@ -2,8 +2,10 @@
 
 use super::App;
 use super::tools::select;
+use crate::model::{Edge, Face};
 use crate::render::Item;
-use std::collections::HashSet;
+use eframe::egui::{Modifiers, Pos2, Response};
+use std::collections::{HashMap, HashSet};
 
 /// Selected items by kind.
 #[derive(Default)]
@@ -28,7 +30,114 @@ impl Parts {
     }
 }
 
+/// Smooth surfaces and which of them each face belongs to.
+#[derive(Default)]
+pub struct Surfaces {
+    all: Vec<Vec<u32>>,
+    of: HashMap<u32, usize>,
+}
+
+/// What picking something does to the selection.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Pick {
+    Replace,
+    Add,
+    Toggle,
+    Subtract,
+}
+
+impl Pick {
+    pub fn of(m: Modifiers) -> Self {
+        match (m.command, m.shift) {
+            (true, true) => Self::Subtract,
+            (true, false) => Self::Add,
+            (false, true) => Self::Toggle,
+            _ => Self::Replace,
+        }
+    }
+    /// Shown next to the pointer.
+    pub fn sign(self) -> &'static str {
+        ["", "+", "±", "−"][self as usize]
+    }
+}
+
 impl App {
+    // ---- entities -------------------------------------------------------------------
+
+    pub fn sees_edge(&self, e: &Edge) -> bool {
+        self.show_hidden || e.visible()
+    }
+    pub fn sees_face(&self, f: &Face) -> bool {
+        self.show_hidden || f.hidden == 0
+    }
+    /// Everything that goes with an item: the rest of its curve, or of its smooth surface
+    /// with the soft edges inside. Showing hidden geometry takes surfaces apart.
+    pub fn unit(&self, i: Item) -> HashSet<Item> {
+        let m = &self.doc.model;
+        match i {
+            Item::Edge(e) => {
+                let whole = m.curve_of(e).into_iter().filter(|e| m.edge(*e).is_some_and(|e| self.sees_edge(e)));
+                whole.map(Item::Edge).chain([i]).collect()
+            }
+            Item::Face(f) if !self.show_hidden => {
+                let s = self.units.get_or_init(|| {
+                    let all = m.surfaces();
+                    let of = all.iter().enumerate().flat_map(|(k, l)| l.iter().map(move |f| (*f, k))).collect();
+                    Surfaces { all, of }
+                });
+                let Some(faces) = s.of.get(&f).map(|k| &s.all[*k]) else { return HashSet::from([i]) };
+                let faces: HashSet<u32> =
+                    faces.iter().copied().filter(|f| m.face(*f).is_some_and(|f| self.sees_face(f))).collect();
+                m.seams(&faces).into_iter().map(Item::Edge).chain(faces.into_iter().map(Item::Face)).collect()
+            }
+            _ => HashSet::from([i]),
+        }
+    }
+    /// The whole entity under the pointer; empty over nothing.
+    pub fn unit_at(&self, pos: Pos2) -> HashSet<Item> {
+        self.item_at(pos).map(|i| self.unit(i)).unwrap_or_default()
+    }
+
+    // ---- selecting ------------------------------------------------------------------
+
+    pub fn pick(&mut self, items: HashSet<Item>, how: Pick) {
+        match how {
+            Pick::Replace => self.sel = items,
+            Pick::Add => self.sel.extend(items),
+            Pick::Subtract => self.sel.retain(|i| !items.contains(i)),
+            // Entities are only ever selected whole, so toggling their parts toggles them.
+            Pick::Toggle => self.sel = self.sel.symmetric_difference(&items).copied().collect(),
+        }
+        self.stale = true;
+    }
+    pub fn select_none(&mut self) {
+        self.sel.clear();
+        self.stale = true;
+    }
+    fn everything(&self) -> HashSet<Item> {
+        let m = &self.doc.model;
+        // Soft edges belong to their surfaces, seen or not.
+        let edges = m.edges().filter(|(_, e)| self.show_hidden || e.hidden == 0).map(|x| Item::Edge(x.0));
+        let faces = m.faces().filter(|(_, f)| self.sees_face(f)).map(|x| Item::Face(x.0));
+        let insts = self.doc.insts.iter().enumerate().filter(|(_, i)| self.show_hidden || i.hidden == 0);
+        edges.chain(faces).chain(insts.map(|x| Item::Inst(x.0 as u32))).collect()
+    }
+    pub fn invert_selection(&mut self) {
+        self.set_tool(&select::INFO);
+        self.pick(self.everything(), Pick::Toggle);
+    }
+    /// A right click selects what it is on, unless that is selected already.
+    pub fn pick_for_menu(&mut self, r: &Response) {
+        if r.secondary_clicked()
+            && !self.tool().busy()
+            && let Some(pos) = r.interact_pointer_pos()
+            && let Some(i) = self.item_at(pos)
+            && !self.sel.contains(&i)
+        {
+            self.pick(self.unit(i), Pick::Replace);
+        }
+    }
+
     pub fn selected_faces(&self) -> Vec<u32> {
         self.sel.iter().filter_map(|i| if let Item::Face(f) = i { Some(*f) } else { None }).collect()
     }
@@ -48,18 +157,24 @@ impl App {
         }
         v
     }
+    /// Everything joined to the given items.
+    pub fn connected(&self, items: &HashSet<Item>) -> HashSet<Item> {
+        let m = &self.doc.model;
+        let v = m.connected(&self.item_verts(items));
+        let mut all = self.everything();
+        all.retain(|i| match *i {
+            Item::Edge(e) => m.edge(e).is_some_and(|e| v.contains(&e.a)),
+            Item::Face(f) => m.face(f).is_some_and(|f| v.contains(&f.loops[0][0])),
+            _ => items.contains(i),
+        });
+        all
+    }
     pub fn select_connected(&mut self) {
-        let v = self.doc.model.connected(&self.item_verts(&self.sel));
-        self.sel.extend(self.doc.model.edges().filter(|(_, e)| v.contains(&e.a)).map(|(i, _)| Item::Edge(i)));
-        self.sel.extend(self.doc.model.faces().filter(|(_, f)| v.contains(&f.loops[0][0])).map(|(i, _)| Item::Face(i)));
-        self.stale = true;
+        self.pick(self.connected(&self.sel), Pick::Add);
     }
     pub fn select_all(&mut self) {
         self.set_tool(&select::INFO);
-        let m = &self.doc.model;
-        self.sel = m.edges().map(|x| Item::Edge(x.0)).chain(m.faces().map(|x| Item::Face(x.0))).collect();
-        self.sel.extend((0..self.doc.insts.len() as u32).map(Item::Inst));
-        self.stale = true;
+        self.pick(self.everything(), Pick::Replace);
     }
     pub fn delete(&mut self) {
         self.cancel();

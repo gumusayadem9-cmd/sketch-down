@@ -7,8 +7,8 @@ pub struct Path {
     /// In order; the first is not repeated at the end of a closed path.
     pub points: Vec<DVec3>,
     pub closed: bool,
-    /// Per segment: part of a curve.
-    pub curve: Vec<bool>,
+    /// Per segment: the curve it is part of, or 0.
+    pub curve: Vec<u32>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -32,16 +32,16 @@ impl Path {
         Some(Self {
             points: l.iter().map(|&v| m.v(v)).collect(),
             closed: true,
-            curve: (0..l.len()).map(|i| curve(i).is_some_and(|e| e.curve)).collect(),
+            curve: (0..l.len()).map(|i| curve(i).map_or(0, |e| e.group)).collect(),
         })
     }
     /// Orders edges into a path.
     pub fn along(m: &Model, edges: &HashSet<u32>) -> Result<Self, SweepError> {
-        let mut at: HashMap<u32, Vec<(u32, bool)>> = HashMap::new();
+        let mut at: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
         let mut left = 0;
         for (_, e) in m.edges().filter(|x| edges.contains(&x.0)) {
-            at.entry(e.a).or_default().push((e.b, e.curve));
-            at.entry(e.b).or_default().push((e.a, e.curve));
+            at.entry(e.a).or_default().push((e.b, e.group));
+            at.entry(e.b).or_default().push((e.a, e.group));
             left += 1;
         }
         if at.values().any(|l| l.len() > 2) {
@@ -78,7 +78,9 @@ impl Path {
             let flat = p.distance(a) < EPS || (p - a).normalize().dot((b - p).normalize_or_zero()) > 1.0 - 1e-12;
             if flat {
                 let (before, after) = ((i + n - 1) % n, i);
-                out.curve[before] &= out.curve[after];
+                if out.curve[before] != out.curve[after] {
+                    out.curve[before] = 0;
+                }
                 out.points.remove(i);
                 out.curve.remove(i);
             } else {
@@ -89,8 +91,8 @@ impl Path {
     }
 }
 
-/// A corner of the profile, and whether the edge leaving it is part of a curve.
-type Corner = (DVec3, bool);
+/// A corner of the profile, and the curve that the edge leaving it is part of, or 0.
+type Corner = (DVec3, u32);
 
 /// The path prepared for sweeping: a cutting plane at every point.
 struct Rail {
@@ -218,11 +220,11 @@ fn half(loops: &[Vec<Corner>], c: DVec3, out: DVec3) -> Option<Vec<Vec<Corner>>>
             let (s, t) = (side(p), side(q));
             let meet = p + (q - p) * (s / (s - t));
             if s.abs() < EPS {
-                k.push((p - out * s, curve && t > 0.0));
+                k.push((p - out * s, if t > 0.0 { curve } else { 0 }));
             } else if s > 0.0 {
                 k.push((p, curve));
                 if t < -EPS {
-                    k.push((meet, false));
+                    k.push((meet, 0));
                 }
             } else if t > EPS {
                 k.push((meet, curve));
@@ -245,7 +247,7 @@ impl Model {
             .loops
             .iter()
             .map(|l| {
-                let curve = |i: usize| self.edge(self.lookup[&key(l[i], l[(i + 1) % l.len()])]).unwrap().curve;
+                let curve = |i: usize| self.edge(self.lookup[&key(l[i], l[(i + 1) % l.len()])]).unwrap().group;
                 (0..l.len()).map(|i| (xf.transform_point3(self.v(l[i])), curve(i))).collect()
             })
             .collect();
@@ -255,7 +257,7 @@ impl Model {
             // Contours run counterclockwise around the direction of travel.
             for l in &mut loops {
                 l.reverse();
-                let curves: Vec<bool> = l.iter().map(|c| c.1).collect();
+                let curves: Vec<u32> = l.iter().map(|c| c.1).collect();
                 (0..l.len()).for_each(|i| l[i].1 = curves[(i + 1) % curves.len()]);
             }
         }
@@ -270,7 +272,7 @@ impl Model {
             }
             s => s?,
         };
-        let (tube, mitres, inner) = tube(&rail, seg, &loops, &sections, f.color, xf);
+        let (mut tube, mitres, inner) = tube(&rail, seg, &loops, &sections, f.color, xf);
 
         // What the path or the profile consists of may have served its purpose.
         let shell = self.solid_shell();
@@ -305,6 +307,8 @@ impl Model {
         let sheets = self.faces().map(|x| x.0).filter(|i| !shell.contains(i)).collect();
         let carve = self.within(&shell, inner);
         touched.extend(tube.edges().filter(|(i, _)| !mitres.contains(i)).map(|(_, e)| (tube.v(e.a), tube.v(e.b))));
+        // Its curves must not run into ours.
+        tube.renumber_curves(self.next_group());
         self.graft(&tube, carve, &sheets);
         if self.face(profile).is_none() {
             touched.extend(around);
@@ -354,14 +358,14 @@ impl Model {
         for (_, e) in body.edges() {
             let (a, b) = (body.v(e.a), body.v(e.b));
             if old.iter().any(|o| meets(o, &boxed(a, b))) {
-                for i in self.insert_segment(a, b, e.soft, e.curve) {
+                for i in self.with_pen(e.group, |m| m.insert_segment(a, b, e.soft, e.curve)) {
                     // Along a mere guide line the new surface decides.
                     if loose.contains(&i) {
                         self.edges[i as usize].as_mut().unwrap().soft = e.soft;
                     }
                 }
             } else {
-                self.add_edge(ids[&e.a], ids[&e.b], e.soft, e.curve);
+                self.add_edge_like(ids[&e.a], ids[&e.b], *e);
             }
         }
         let mut shared: Vec<(Plane, Vec<Patch>)> = vec![];
@@ -432,8 +436,15 @@ fn tube(
         let Some(l) = loops.first() else { return };
         let n = newell(&l.iter().map(|&v| m.v(v)).collect::<Vec<_>>());
         if n.length() > 1e-12 {
-            m.faces.push(Some(Face { loops, n: n.normalize(), color }));
+            m.faces.push(Some(Face { loops, n: n.normalize(), color, hidden: 0 }));
         }
+    };
+    // Every visible section of a curve, and every line a corner leaves along one, is a curve.
+    let mut curves: HashMap<(u32, usize, bool), u32> = HashMap::new();
+    let mut edge = |m: &mut Model, [a, b]: [u32; 2], soft: bool, of: (u32, usize, bool)| {
+        let next = curves.len() as u32 + 1;
+        let group = if of.0 > 0 && !soft { *curves.entry(of).or_insert(next) } else { 0 };
+        m.with_pen(group, |m| m.add_edge(a, b, soft, group > 0))
     };
     let mut mitres = HashSet::new();
     let mut start = 0;
@@ -444,14 +455,14 @@ fn tube(
     }
     for i in 0..n {
         let last = !closed && i + 1 == n;
-        let smooth = (closed || i > 0 && !last) && rail.path.curve[(i + n - 1) % n] && rail.path.curve[i];
+        let smooth = (closed || i > 0 && !last) && rail.path.curve[i] > 0 && rail.path.curve[i] == rail.path.curve[(i + n - 1) % n];
         let j = (i + 1) % n;
         for &(o, l) in &rings {
             for k in 0..l.len() {
                 let (a, b) = (o + k, o + (k + 1) % l.len());
-                let bent = l[k].1 && l[(k + l.len() - 1) % l.len()].1;
+                let bent = l[k].1 > 0 && l[k].1 == l[(k + l.len() - 1) % l.len()].1;
                 if ids[i][a] != ids[i][b] {
-                    let e = m.add_edge(ids[i][a], ids[i][b], smooth, l[k].1);
+                    let e = edge(&mut m, [ids[i][a], ids[i][b]], smooth, (l[k].1, i, true));
                     if !smooth && (closed || i > 0 && !last) {
                         mitres.insert(e);
                     }
@@ -460,7 +471,7 @@ fn tube(
                     continue;
                 }
                 if ids[i][a] != ids[j][a] {
-                    m.add_edge(ids[i][a], ids[j][a], bent, rail.path.curve[i]);
+                    edge(&mut m, [ids[i][a], ids[j][a]], bent, (rail.path.curve[i], a, false));
                 }
                 face(&mut m, vec![vec![ids[i][a], ids[i][b], ids[j][b], ids[j][a]]]);
             }
@@ -595,7 +606,7 @@ mod tests {
         let mut m = Model::default();
         // Leaning by 45 degrees: seen along the path it is 0.2 wide, not 0.283.
         ring(&mut m, &[p(0., 0., 0.), p(0.2, 0.2, 0.), p(0.2, 0.2, 0.1), p(0., 0., 0.1)], false);
-        let path = Path { points: vec![p(0., 0., 0.), p(5., 0., 0.)], closed: false, curve: vec![false] };
+        let path = Path { points: vec![p(0., 0., 0.), p(5., 0., 0.)], closed: false, curve: vec![0] };
         let f = m.faces().next().unwrap().0;
         m.follow(f, &path, &DAffine3::IDENTITY).unwrap();
         solid(&m, 0.02 * 5.0);
@@ -685,7 +696,7 @@ mod tests {
         let path = |pts: &[DVec3], closed: bool| Path {
             points: pts.to_vec(),
             closed,
-            curve: vec![false; pts.len() - !closed as usize],
+            curve: vec![0; pts.len() - !closed as usize],
         };
         let run = |x: Path| m.clone().follow(f, &x, &DAffine3::IDENTITY);
         assert_eq!(run(path(&[p(0., 0., 0.), p(5., 0., 0.)], false)), Err(SweepError::Parallel));

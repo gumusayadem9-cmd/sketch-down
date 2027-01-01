@@ -72,7 +72,9 @@ impl App {
         } else {
             let mtl = p.with_extension("mtl");
             let name = mtl.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let (o, m) = export::obj(&self.doc.flat(), &name);
+            let painted = self.doc.painted();
+            let parts: Vec<_> = painted.iter().map(|(m, xf)| (&**m, *xf)).collect();
+            let (o, m) = export::obj(&parts, &name);
             std::fs::write(&p, o).and_then(|()| std::fs::write(mtl, m))
         };
         self.note = match res {

@@ -3,7 +3,7 @@
 use super::{Pointer, Tool, ToolInfo};
 use crate::app::snap::Snapping;
 use crate::app::{App, PREVIEW};
-use crate::geom::{Basis, area2};
+use crate::geom::{Basis, EPS, area2};
 use crate::model::Model;
 use crate::offset::{Origin, chain, distance, region};
 use crate::render::Item;
@@ -30,8 +30,8 @@ struct Outline {
     local: crate::geom::Plane,
     /// Counter-clockwise outside, clockwise holes; or a single open chain.
     loops: Vec<Vec<DVec2>>,
-    /// Whether each edge, counting through all loops, belongs to a curve.
-    curve: Vec<bool>,
+    /// Number of the curve each edge belongs to, if any, counting through all loops.
+    curve: Vec<Option<u32>>,
     kind: Shape,
 }
 
@@ -103,9 +103,10 @@ impl Outline {
         if kind != Shape::Chain && area2(&flat(&ids[0])) < 0.0 {
             ids.iter_mut().for_each(|l| l.reverse());
         }
-        let curved: HashMap<(u32, u32), bool> = m.edges().flat_map(|(_, e)| [((e.a, e.b), e.curve), ((e.b, e.a), e.curve)]).collect();
+        let curved = m.edges().filter(|(_, e)| e.curve).flat_map(|(_, e)| [((e.a, e.b), e.group), ((e.b, e.a), e.group)]);
+        let curved: HashMap<(u32, u32), u32> = curved.collect();
         let sides = |l: &Vec<u32>| if kind == Shape::Chain { l.len() - 1 } else { l.len() };
-        let is_curve = |l: &Vec<u32>, i: usize| curved.get(&(l[i], l[(i + 1) % l.len()])).copied().unwrap_or(false);
+        let is_curve = |l: &Vec<u32>, i: usize| curved.get(&(l[i], l[(i + 1) % l.len()])).copied();
         let curve = ids.iter().flat_map(|l| (0..sides(l)).map(move |i| (l, i))).map(|(l, i)| is_curve(l, i)).collect();
         Some(Self { plane, local: crate::geom::Plane::new(at, n), loops: ids.iter().map(flat).collect(), curve, kind })
     }
@@ -163,23 +164,33 @@ impl Outline {
         let mut out: Lines = vec![];
         for p in &paths {
             let mut before = None;
+            let mut runs: Vec<(Vec<(DVec3, DVec3)>, Option<u32>)> = vec![];
             for (a, b, of) in p.sides() {
                 let curve = match of {
                     Origin::Edge(i) => self.curve[base + i],
-                    Origin::Corner => false,
+                    Origin::Corner => None,
                     Origin::Fixed | Origin::Cut => {
                         before = None;
                         continue;
                     }
                 };
                 if before != Some(curve) {
-                    out.push((vec![], curve));
+                    runs.push((vec![], curve));
                 }
                 before = Some(curve);
-                if let Some(run) = out.last_mut() {
+                if let Some(run) = runs.last_mut() {
                     run.0.push((lift(a), lift(b)));
                 }
             }
+            // The outline may have started in the middle of a curve.
+            if let [first, .., last] = &mut runs[..]
+                && first.1.is_some()
+                && first.1 == last.1
+                && last.0.last().zip(first.0.first()).is_some_and(|(a, b)| a.1.distance(b.0) < EPS)
+            {
+                last.0.append(&mut first.0);
+            }
+            out.extend(runs.into_iter().filter(|r| !r.0.is_empty()).map(|(l, curve)| (l, curve.is_some())));
         }
         out
     }
@@ -286,9 +297,7 @@ impl Tool for Offset {
     }
     fn moved(&mut self, app: &mut App, e: &Pointer) {
         let Some(op) = &mut self.op else { return };
-        let snapped = e.snap.kind.exact();
-        let p = if snapped { Some(e.snap.p) } else { app.on_plane(e.pos, &op.outline.local) };
-        if let Some(p) = p {
+        if let Some(p) = app.onto(e, &op.outline.local) {
             let d = op.outline.measure(op.outline.plane.to2(app.frame().world(p)));
             op.set(app, d);
         }

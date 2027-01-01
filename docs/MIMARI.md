@@ -15,11 +15,19 @@
 | `src/app/tools/` | Her araç bir dosya. `mod.rs`: `Tool` arayüzü ve `TOOLS` tablosu. |
 | `src/app/commands.rs` | Araç dışındaki her komut: menüler, sağ tık menüsü, kısayollar. |
 | `src/app/ui/` | Menü çubuğu, araç çubuğu, yan panel (`panels/`), durum çubuğu, iletişim kutuları. |
+| `src/model/push.rs` | İt/çek: `push(yüzey, mesafe, Pull::{Move, Keep, Stretch})`; kapalı kabuklar, engeller, `tidy`. |
+| `src/model/sweep.rs` | Yol izleme: `Path` ve `follow(profil, yol, xf)`. |
+| `src/model/corner.rs`, `settle.rs` | Köşe yuvarlama; taşınınca üst üste gelen yüzeylerin birleşmesi. |
+| `src/model/entity.rs` | Birlikte davranan parçalar: eğriler (`Edge::group`), yumuşak yüzeyler; gizleme ve yumuşatma. |
 | `src/app/snap.rs` | Yakalama ve seçme: işaretçi neyi gösteriyor. |
+| `src/app/infer.rs` | Çıkarımın hatırladığı referanslar, kilitler ve önerdiği doğrular. |
+| `src/app/marks.rs` | Çıkarımın gösterimi: işaretler, noktalı kılavuzlar, kilit. |
+| `src/app/selection.rs`, `visibility.rs` | Seçim ve bütün olarak seçilen birimler (`unit_at`); gizleme ve yumuşatma komutları. |
 | `src/app/grab.rs` | Taşı, döndür, ölçekle gibi araçların tuttuğu geometri; canlı önizleme ve kopyalama. |
 | `src/app/cage.rs` | `Cage`: seçimin kutusu; ölçekleme, aynalama ve taşımanın tutamaçları. |
 | `src/app/clipboard.rs` | Kes, kopyala, yapıştır, yerine yapıştır komutları. |
-| `src/app/tools/entry.rs` | Yazılan diziler (`5x`, `/5`), koordinatlar, açılar ve oranlar. |
+| `src/app/tools/shape.rs`, `still.rs` | Çizim araçlarının ortak başlangıcı, `Arc` ve ölçü çözümleme; önizleme sürerken işlemden önceki belge. |
+| `src/app/tools/entry.rs` | Yazılan diziler (`5x`, `/5`), açılar ve oranlar. |
 | `src/app/history.rs` | Belge değişikliği, geri alma, son değeri yeniden yazma. |
 | `src/app/input.rs`, `viewport.rs` | Klavye ve fare akışı; 3B görünüm ve çizim yardımcıları. |
 | `src/app/tests.rs` | Araçları penceresiz süren testler (`App::headless()`). |
@@ -50,10 +58,20 @@ Araç çubuğu, kısayol, yardım penceresi ve ipucu satırı kendiliğinden gel
 - Canlı önizleme: başta `app.doc.clone()` sakla, her harekette ondan yeniden üret, `app.touch_model()` çağır;
   bitince `app.commit(base)`, vazgeçince `app.restore(base)`. Seçimi dönüştüren araçlar bunun yerine
   `Grab` kullanır: `Grab::under`, `set(app, DAffine3)`, `finish`, `abandon`, `toggle_copy`.
+  Önizleme `Model::drag` ile yapılır, üst üste gelen yüzeyler ancak `finish` ile birleşir.
   Diziler için `place(app, &[DAffine3])` her dönüşüme bir kopya koyar; `again` aynısını yeniden yazılan değerle yapar.
 - `shift` basılınca, `alt` başka tuş ya da tıkla birleşmeden bırakılınca çağrılır; `ctrl` işlem sürerken
   basılınca, işlem yokken Alt gibi bırakılınca. `arrow(app, eksen)` ok tuşunu araca verir; `false` dönerse eksen kilitlenir.
+- `chosen` araç her seçildiğinde çağrılır. `segments(±1)` Ctrl + / Ctrl − ile yeni kenar sayısını verir; biten işlem
+  `24s` yazılmış gibi yenilenir.
 - `snapping()` yakalamanın başlangıç noktasını, eksen önerisini ve yok sayılacak geometriyi bildirir.
+  `axes: true` olan araçta eksen, paralel, dik, uzantı önerileri ve bütün kilitler kendiliğinden çalışır;
+  `e.snap.p` zaten kilitli doğrunun üzerindedir.
+- Düzlemde çalışan araç noktayı `app.onto(e, &düzlem)` ile alır; düzlemin normalini oklar ve aşağı ok
+  (`app.lock_normal()`) ya da Shift (`e.snap.n`) belirler.
+- Üzerine tıklanan şey `app.unit_at(e.pos)` ile bütün olarak alınır (eğri, yumuşak yüzey) ve `tint_unit` ile boyanır.
+  `m.draw(segs, true)` çağrısı her seferinde bir eğri yapar; ayrı eğriler ayrı çağrılmalıdır.
+- Yazılan `[x;y;z]` ve `<x;y;z>` için `app.coordinates(text, from)` kullanılır.
 
 ### Bitmiş işlemin değerini yeniden yazmak
 

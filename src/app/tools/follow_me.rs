@@ -118,7 +118,7 @@ impl Drag {
             let x = m.edge(i)?;
             v = x.a ^ x.b ^ v;
             let last = k + 1 == self.trail.len();
-            path.curve.push(x.curve);
+            path.curve.push(x.group);
             if last && !near(app, m.v(v), e, NEAR + 1.0) {
                 // The last edge only counts up to the pointer.
                 if app.dist(p, *path.points.last()?) < 1e-4 {
@@ -152,7 +152,7 @@ impl Drag {
 fn way(m: &Model, profile: u32, trail: &[u32], goal: u32) -> Option<Vec<u32>> {
     let own: HashSet<u32> = m.edges_of_face(profile).into_iter().collect();
     let mut at: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
-    for (i, e) in m.edges().filter(|(i, e)| !e.soft && !own.contains(i) && !trail.contains(i)) {
+    for (i, e) in m.edges().filter(|(i, e)| e.visible() && !own.contains(i) && !trail.contains(i)) {
         at.entry(e.a).or_default().push((i, e.b));
         at.entry(e.b).or_default().push((i, e.a));
     }

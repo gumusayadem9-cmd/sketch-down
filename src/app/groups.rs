@@ -56,7 +56,7 @@ impl App {
     }
     /// Starts putting down another instance of a component.
     pub fn place(&mut self, def: usize) {
-        let ghost = inst_edges(&self.doc, &Inst { def, xf: DAffine3::IDENTITY });
+        let ghost = inst_edges(&self.doc, &Inst::new(def, DAffine3::IDENTITY));
         self.start_tool(&move_tool::INFO, Box::new(move_tool::Move::placing(def, ghost)));
     }
     /// Explains why a tool did nothing on a closed group.

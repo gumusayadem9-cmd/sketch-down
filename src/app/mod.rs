@@ -12,7 +12,9 @@ mod files;
 mod grab;
 mod groups;
 mod history;
+mod infer;
 mod input;
+mod marks;
 mod selection;
 mod snap;
 #[cfg(test)]
@@ -20,6 +22,7 @@ mod tests;
 mod tools;
 mod ui;
 mod viewport;
+mod visibility;
 
 use crate::camera::Camera;
 use crate::doc::{Clip, Doc};
@@ -29,6 +32,7 @@ use eframe::egui::{self, Color32, Modifiers, Pos2, Rect, vec2};
 use eframe::glow;
 use files::Pending;
 use glam::DVec3;
+use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -51,6 +55,7 @@ pub struct App {
     active: usize,
     /// Axis chosen with an arrow key.
     lock: Option<usize>,
+    infer: infer::Infer,
     /// The measurement being typed.
     typed: String,
     /// Where the current press began, if in the viewport.
@@ -79,6 +84,8 @@ pub struct App {
     stale: bool,
     stale_rest: bool,
     volume: Option<f64>,
+    /// Smooth surfaces of the active model, found when first needed.
+    units: OnceCell<selection::Surfaces>,
     /// Absent in tests, which have no window.
     renderer: Option<Arc<Mutex<Renderer>>>,
 
@@ -92,6 +99,8 @@ pub struct App {
     turkish: bool,
     unit: Unit,
     grid: bool,
+    /// Show hidden and soft geometry, so that it can be picked.
+    show_hidden: bool,
     help: bool,
 }
 
@@ -117,6 +126,7 @@ impl App {
             tools: Self::all_tools(),
             active: 0,
             lock: None,
+            infer: infer::Infer::default(),
             typed: String::new(),
             press: None,
             mods: Modifiers::NONE,
@@ -133,6 +143,7 @@ impl App {
             stale: true,
             stale_rest: true,
             volume: None,
+            units: OnceCell::new(),
             renderer,
             path: None,
             dirty: false,
@@ -143,6 +154,7 @@ impl App {
             turkish: true,
             unit: Unit::M,
             grid: true,
+            show_hidden: false,
             help: false,
         };
         app.set_tool(&rect::INFO);

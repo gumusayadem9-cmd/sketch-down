@@ -14,7 +14,7 @@ pub const NEAR: f32 = 9.0;
 
 /// Whether the pointer is on a point or an edge rather than on a surface or nothing.
 pub fn on_point(e: &Pointer) -> bool {
-    !matches!(e.snap.kind, Kind::Face | Kind::Free | Kind::Axis(_))
+    e.snap.kind.exact()
 }
 
 /// The first click of a shape.
@@ -46,12 +46,12 @@ impl Start {
     }
     /// Normal of the drawing plane; an arrow key turns it.
     pub fn normal(&self, app: &App) -> DVec3 {
-        app.lock.map_or(self.n, |i| AXES[i])
+        app.lock_normal().unwrap_or(self.n)
     }
     /// Like `normal`, but a point beside the plane chooses an upright one that contains it.
     pub fn normal_to(&self, app: &App, e: &Pointer) -> DVec3 {
         let (n, d) = (self.normal(app), e.snap.p - self.from);
-        if app.lock.is_some() || !on_point(e) || d.dot(n).abs() < EPS {
+        if app.lock_normal().is_some() || !on_point(e) || d.dot(n).abs() < EPS {
             return n;
         }
         AXES.into_iter().find(|a| d.dot(*a).abs() < EPS && (d - *a * d.dot(*a)).length() > EPS).unwrap_or(n)
@@ -59,16 +59,14 @@ impl Start {
     /// The pointer's snap brought into the plane with normal `n`.
     pub fn to(&self, app: &App, e: &Pointer, n: DVec3) -> DVec3 {
         let pl = Plane::new(self.from, n);
-        match app.on_plane(e.pos, &pl) {
-            Some(p) if !on_point(e) => p,
-            _ => e.snap.p - pl.n * pl.dist(e.snap.p),
-        }
+        app.onto(e, &pl).unwrap_or_else(|| e.snap.p - pl.n * pl.dist(e.snap.p))
     }
     /// The same, drawn to the axes through the start when nothing else is there.
     pub fn aimed(&self, app: &App, e: &Pointer) -> DVec3 {
         let n = self.normal(app);
         let p = self.to(app, e, n);
-        if on_point(e) {
+        let guided = matches!(e.snap.kind, Kind::From(_) | Kind::Along(_)) && near(app, p, e, 1.0);
+        if on_point(e) || guided {
             return p;
         }
         let mut along = AXES.into_iter().filter(|a| a.dot(n).abs() < 1e-9).map(|a| self.from + a * (p - self.from).dot(a));

@@ -11,6 +11,7 @@ mod erase;
 mod flip;
 mod follow_me;
 mod freehand;
+pub mod lasso;
 mod line;
 mod measure;
 pub mod move_tool;
@@ -35,7 +36,7 @@ use eframe::egui::{CursorIcon, Key, Modifiers, Painter, Pos2};
 
 /// The toolbar, top to bottom; the inner lists are its sections.
 pub static TOOLS: &[&[&ToolInfo]] = &[
-    &[&select::INFO],
+    &[&select::INFO, &lasso::INFO],
     &[&line::INFO, &freehand::INFO],
     &[&rect::INFO, &rotated_rect::INFO, &circle::INFO, &circle::POLYGON],
     &[&arc2::INFO, &arc::CENTRE, &arc::THREE, &arc::PIE],
@@ -162,6 +163,7 @@ impl App {
         if let Some(i) = self.tools.iter().position(|t| std::ptr::eq(t.0, info)) {
             self.cancel();
             self.active = i;
+            self.infer.lines = Default::default();
             self.note.clear();
             self.with_tool(|t, app| t.chosen(app));
         }

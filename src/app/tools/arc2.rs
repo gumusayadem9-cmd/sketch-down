@@ -2,7 +2,7 @@
 
 use super::shape::{Arc, NEAR, Start, axis_color, finish_open, near, on_point, parse_radius, parse_segments, polyline};
 use super::{Pointer, Tool, ToolInfo};
-use crate::app::snap::{AXES, Kind, Snapping, seg_dist};
+use crate::app::snap::{AXES, Kind, Snapping, closest};
 use crate::app::{App, PREVIEW};
 use crate::geom::{EPS, Plane};
 use eframe::egui::{Color32, Key, Painter, Stroke};
@@ -150,7 +150,7 @@ impl Arc2 {
     /// Corners at the ends of the edges that hold `a`, which lies on their first leg.
     fn corners(app: &App, a: DVec3) -> Vec<Corner> {
         let m = &app.doc.model;
-        let hard = || m.edges().filter(|(_, e)| !e.curve && !e.soft);
+        let hard = || m.edges().filter(|(_, e)| !e.curve && e.visible());
         let holds = |p: DVec3, q: DVec3| {
             let t = (a - p).dot(q - p) / (q - p).length_squared();
             t > 0.0 && t < 1.0 + 1e-9 && (p + (q - p) * t).distance(a) < 2.0 * EPS
@@ -171,7 +171,7 @@ impl Arc2 {
         let mut c = Self::corners(app, a);
         c.retain(|c| {
             let line = app.camera.project_seg(c.at, c.at + c.dirs[1] * c.lens[1], app.rect);
-            line.is_some_and(|[p, q]| seg_dist(e.pos, p, q) < NEAR + 3.0)
+            line.is_some_and(|[p, q]| closest(e.pos, p, q).distance(e.pos) < NEAR + 3.0)
         });
         c
     }
@@ -188,7 +188,7 @@ impl Arc2 {
     }
     /// The end the pointer proposes.
     fn end(&self, app: &App, s: &Start, e: &Pointer) -> DVec3 {
-        if (on_point(e) || matches!(e.snap.kind, Kind::Face)) && app.lock.is_none() { e.snap.p } else { s.aimed(app, e) }
+        if (on_point(e) || matches!(e.snap.kind, Kind::Face)) && app.lock_normal().is_none() { e.snap.p } else { s.aimed(app, e) }
     }
     /// The arc that suggests itself between two points, before any bulge has been shown.
     fn proposed(&self, app: &App, s: &Start, tangents: &[DVec3], b: DVec3, e: &Pointer) -> Option<Shape> {
@@ -201,7 +201,7 @@ impl Arc2 {
         // The straightest continuation, within the drawing plane if there is a choice.
         let best = tangents
             .iter()
-            .filter(|t| app.lock.is_none() || t.dot(n).abs() < 1e-6)
+            .filter(|t| app.lock_normal().is_none() || t.dot(n).abs() < 1e-6)
             .filter_map(|t| Some((t.dot((b - a).normalize_or_zero()), tangent_rise(a, b, *t)?)))
             .max_by(|x, y| x.0.total_cmp(&y.0))?;
         let up = best.1;
@@ -213,11 +213,11 @@ impl Arc2 {
         let f = app.frame();
         let c = b - s.from;
         let within = |n: DVec3| c.dot(n).abs() < EPS;
-        if let Some(n) = app.lock.map(|i| AXES[i]).filter(|n| within(*n)) {
+        if let Some(n) = app.lock_normal().filter(|n| within(*n)) {
             return f.normal(n);
         }
         let through = c.cross(e.snap.p - s.from);
-        if on_point(e) && app.lock.is_none() && through.length() > 1e-6 * c.length_squared() {
+        if on_point(e) && app.lock_normal().is_none() && through.length() > 1e-6 * c.length_squared() {
             return f.normal(through.normalize());
         }
         let n = s.normal(app);

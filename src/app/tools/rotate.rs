@@ -246,7 +246,7 @@ fn plane_at(app: &App, e: &Pointer) -> DVec3 {
     f.normal(AXES[i])
 }
 fn locked(app: &App) -> Option<DVec3> {
-    app.lock.map(|i| app.frame().vector(AXES[i]).normalize())
+    app.lock.map(|i| app.frame().vector(AXES[i]).normalize()).or_else(|| app.infer.down_axis())
 }
 
 impl Rotate {
@@ -297,6 +297,7 @@ impl Tool for Rotate {
             State::Arm { dial, custom, grab } => {
                 let (dial, zero) = Self::arm(app, e, &dial, custom);
                 app.lock = None;
+                app.infer.release_down();
                 self.state = State::Turn(Turn { dial, zero, angle: 0.0, grab, array: None });
             }
             State::Turn(t) => self.finish(app, t),
@@ -323,7 +324,10 @@ impl Tool for Rotate {
     fn release(&mut self, app: &mut App, e: &Pointer) {
         match &self.state {
             // Dragging from the centre has set the axis.
-            State::Arm { .. } => app.lock = app.lock.filter(|_| !e.dragged),
+            State::Arm { .. } if e.dragged => {
+                app.lock = None;
+                app.infer.release_down();
+            }
             State::Turn(t) if e.dragged && t.angle != 0.0 => self.press(app, e),
             _ => {}
         }
@@ -363,7 +367,7 @@ impl Tool for Rotate {
         match &self.state {
             State::Idle => {
                 if app.sel.is_empty() && e.snap.kind != Kind::End {
-                    app.item_at(e.pos).into_iter().for_each(|i| app.tint_item(p, i));
+                    app.tint_unit(p, &app.unit_at(e.pos));
                 }
                 let dial = Dial { centre: app.frame().world(e.snap.p), axis: self.axis(app, e) };
                 dial.draw(app, p, Basis::new(dial.centre, dial.axis).u);

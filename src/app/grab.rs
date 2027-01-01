@@ -38,7 +38,7 @@ impl Grab {
         if let Some((v, _)) = corner {
             return Some(Self { verts: HashSet::from([v]), ..Self::hold(app, HashSet::new()) });
         }
-        Self::of(app, app.item_at(e.pos).into_iter().collect())
+        Self::of(app, app.unit_at(e.pos))
     }
     pub fn of(app: &App, items: HashSet<Item>) -> Option<Self> {
         let g = Self::hold(app, items);
@@ -65,14 +65,15 @@ impl Grab {
     pub fn set(&mut self, app: &mut App, xf: DAffine3) {
         if !xf.abs_diff_eq(self.xf, 1e-9) {
             self.xf = xf;
-            self.apply(app);
+            self.apply(app, false);
         }
     }
-    fn apply(&self, app: &mut App) {
+    fn apply(&self, app: &mut App, last: bool) {
         app.doc = self.base.clone();
         // Geometry follows only where the instances can, so they never part.
         if !self.copy && app.doc.transform_insts(&self.insts, &self.xf) {
-            app.doc.model.transform(&self.verts, &self.xf);
+            let m = &mut app.doc.model;
+            if last { m.transform(&self.verts, &self.xf) } else { _ = m.drag(&self.verts, &self.xf) }
         }
         app.touch_model();
         app.stale_rest |= !self.insts.is_empty();
@@ -101,7 +102,7 @@ impl Grab {
             let held = self.insts.iter().filter_map(|&i| self.base.insts.get(i as usize));
             self.ghost.extend(held.flat_map(|i| inst_edges(&self.base, i)));
         }
-        self.apply(app);
+        self.apply(app, false);
     }
     fn held_model(&self) -> Model {
         let p = Parts::of(&self.items);
@@ -135,9 +136,13 @@ impl Grab {
             if let Some(xf) = taken[1..].last() {
                 app.sel.extend(coinciding(&app.doc.model, &held, xf));
             }
-        } else if [&self.base.model, &app.doc.model].map(|m| (m.edges().count(), m.faces().count())).windows(2).any(|w| w[0] != w[1]) {
-            // Welding and joining renumbered things.
-            app.sel.clear();
+        } else {
+            self.apply(app, true);
+            let size = |m: &Model| (m.edges().count(), m.faces().count());
+            if size(&self.base.model) != size(&app.doc.model) {
+                // Welding and joining renumbered things.
+                app.sel.clear();
+            }
         }
         app.commit(std::mem::take(&mut self.base));
         app.offer_retype();
@@ -175,7 +180,7 @@ pub fn inst_edges(doc: &Doc, i: &Inst) -> Vec<(DVec3, DVec3)> {
 }
 pub fn model_edges(m: &Model, xf: &DAffine3) -> Vec<(DVec3, DVec3)> {
     let at = |v| xf.transform_point3(m.v(v));
-    m.edges().filter(|(_, e)| !e.soft).map(|(_, e)| (at(e.a), at(e.b))).collect()
+    m.edges().filter(|(_, e)| e.visible()).map(|(_, e)| (at(e.a), at(e.b))).collect()
 }
 
 /// The faces and edges of `m` that lie where those of `part` end up.

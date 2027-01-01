@@ -20,19 +20,31 @@ cargo run --release -- ev.skd    # dosya aç
 
 | Tuş | Araç | |
 |---|---|---|
-| Boşluk | Seç | Çift tık: kenarlarıyla, üç tık: bağlı her şey, sürükle: kutu |
+| Boşluk | Seç | Çift tık: kenarlarıyla, üç tık: bağlı her şey, sürükle: kutu; Ctrl: ekle, Shift: ekle/çıkar, ikisi: çıkar |
+| Shift+Boşluk | Kement | Serbest çizgiyle ya da köşeleri tıklayarak seç |
 | L | Çizgi | Kapanan düzlemsel döngüler yüzey olur, yüzey üstündeki çizgi onu böler |
-| R / C | Dikdörtgen / Daire | Yüzeylerin üzerine de çizilir |
-| P | İt/Çek | Hacim, cep, delik; çift tık son mesafeyi tekrarlar |
+| R / C | Dikdörtgen / Daire | Yüzeylerin üzerine de çizilir; dikdörtgen kare ve altın orana yakalanır, Ctrl: merkezden |
+| A | 2 noktalı yay | Kenar ucunda teğet, iki kenar arasında çift tık: köşeyi yuvarla, Alt: teğet zincir |
+| P | İt/Çek | Hacim, cep, delik; çift tık son mesafeyi tekrarlar. Ctrl: asıl yüzeyi bırak, Alt: komşuları esnet |
+| | Yol İzle | Yolu seçip profili tıkla, ya da profili kenarlar boyunca götür, ya da Alt ile bir yüzeyin çevresini kullan |
 | M | Taşı | Seçim, köşe, kenar ya da yüzey; taşırken Ctrl: kopyala |
-| E / B / T | Silgi / Boya / Ölç | |
+| E | Silgi | Shift: gizle, Ctrl: yumuşat, Alt: geri göster ve sertleştir |
+| B | Boya | Kapalı gruplar da boyanır; Alt: renk al, Ctrl: bağlı aynı renkler, Shift: aynı renklerin hepsi |
+| T | Ölç | |
 | G / Ctrl+G | Bileşen / Grup yap | Çift tık: içini düzenle, Esc: çık, Ctrl+Shift+G: dağıt |
-| O / H / Z | Döndür / Kaydır / Tümünü göster | |
+| O / H / Shift+Z | Yörünge / Kaydır / Tümünü göster | |
 
-- **Kamera:** orta ya da sağ tuşla sürükle: döndür, Shift ile: kaydır, tekerlek: yakınlaş.
-- **Tam ölçü:** işlem sırasında yazıp Enter'a bas: `2,5` · `250cm` · dikdörtgende `3;4` · dairede `36s` (kenar sayısı).
+Araç çubuğunda ayrıca merkezden ve üç noktadan yay, dilim, çokgen, serbest çizim ve döndürülmüş dikdörtgen var.
+
+- **Kamera:** orta ya da sağ tuşla sürükle: çevresinde dön, Shift ile: kaydır, tekerlek: yakınlaş.
+- **Tam ölçü:** işlem sırasında yazıp Enter'a bas: `2,5` · `250cm` · dikdörtgende `3;4` · dairede `36s` (kenar sayısı) · yayda `2r` (yarıçap).
+  Daire, yay, çokgen ve serbest çizgide Ctrl + / Ctrl − kenar sayısını değiştirir.
   İşlem bittikten sonra da yeni bir ölçü yazıp düzeltebilirsin; başka bir işleme ya da araca geçene kadar geçerlidir.
-- **Eksen kilidi:** → X, ← Y, ↑ Z.
+  `3' 6"` gibi ayak ve inç, çizerken ve taşırken `[x;y;z]` (nokta) ya da `<x;y;z>` (fark) da yazılabilir.
+- **Çıkarım:** bir noktanın, kenarın ya da yüzeyin üzerinde kısa bir süre durunca ona göre hizalama, paralel, dik,
+  uzantı ve daire merkezi önerilir. Shift o anki yönü ya da düzlemi basılı tutuldukça korur.
+- **Kilit:** → X, ← Y, ↑ Z, ↓ son gösterilen kenara paralel, sonra dik. İlk tıktan önce de basılabilir.
+- **Gizleme:** sağ tık → Gizle / Göster; Görünüm → Gizli geometri hepsini kesik çizgilerle gösterir.
 - **Dosyalar:** `.skd` (JSON) kaydeder; STL (mm) ve OBJ olarak dışa aktarır.
 
 ## Grup ve bileşen
@@ -63,4 +75,4 @@ cargo test --release -- --ignored --nocapture speed   # hız ölçümü
 
 ## Henüz yok
 
-Döndürme ve ölçekleme aracı (dosya biçimi ve çekirdek hazır, aracı henüz yok), ofset, yay, doku, `.skp` içe aktarma.
+Doku, `.skp` içe aktarma.

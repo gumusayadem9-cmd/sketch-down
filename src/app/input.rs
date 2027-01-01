@@ -4,7 +4,10 @@ use super::App;
 use super::clipboard;
 use super::commands;
 use super::tools::{Pointer, TOOLS, navigate};
+use super::snap::AXES;
+use crate::units::Coordinates;
 use eframe::egui::{self, Key, Modifiers, PointerButton, Pos2};
+use glam::DVec3;
 
 /// Letters and the space bar arrive as text, so that they do not interfere with typing a measurement.
 fn is_text(m: Modifiers, k: Key) -> bool {
@@ -33,7 +36,12 @@ impl App {
     pub fn keys(&mut self, ctx: &egui::Context, e: &Pointer) {
         // Before shortcuts take their events away.
         self.modifiers(ctx);
-        let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+        let mut used = vec![];
+        let mut hit = |m: Modifiers, k: Key| {
+            let hit = ctx.input_mut(|i| i.consume_key(m, k));
+            used.extend(hit.then_some(k));
+            hit
+        };
         // egui ignores extra modifiers, so Ctrl+Shift+Z has to be tried before Ctrl+Z.
         for shift in [true, false] {
             for c in commands::all() {
@@ -54,11 +62,11 @@ impl App {
         }
         for (k, i) in [(Key::ArrowRight, 0), (Key::ArrowLeft, 1), (Key::ArrowUp, 2)] {
             if hit(Modifiers::NONE, k) && !self.with_tool(|t, app| t.arrow(app, i)) {
-                self.lock = if self.lock == Some(i) { None } else { Some(i) };
+                self.lock_axis(i);
             }
         }
         if hit(Modifiers::NONE, Key::ArrowDown) {
-            self.lock = None;
+            self.lock_relation();
         }
         if hit(Modifiers::NONE, Key::Enter) {
             self.enter(e);
@@ -81,6 +89,8 @@ impl App {
             }
             i.events.iter().filter_map(|e| if let egui::Event::Text(t) = e { Some(t.as_str()) } else { None }).collect()
         });
+        // Shift+Z also types a Z, which must not count as another shortcut.
+        let text: String = text.chars().filter(|c| !used.iter().any(|k| types(*k, c.to_ascii_lowercase()))).collect();
         self.text(&text, ctx);
     }
     /// Tells the tool about modifier keys. Between operations Ctrl counts when it is let go
@@ -133,7 +143,9 @@ impl App {
             if c.is_ascii_digit() || (self.typed.is_empty() && starts) {
                 self.typed.push(c);
             } else if !self.typed.is_empty() {
-                if ".,;x*mcsr/:'\"[]<>-".contains(c) && self.typed.len() < 32 {
+                // Only in "5 1/2" does a space mean anything.
+                let space = c == ' ' && self.typed.ends_with(|c: char| c.is_ascii_digit());
+                if (space || ".,;x*mcsr/:'\"[]<>-".contains(c)) && self.typed.len() < 32 {
                     self.typed.push(c);
                 }
             } else if let Some(k) =
@@ -156,6 +168,16 @@ impl App {
             }
         }
         self.cancel();
+    }
+    /// The point meant by typed `[x,y,z]` or `<x,y,z>`: along the axes of the group being
+    /// edited, in world lengths, from its origin or from `from`.
+    pub fn coordinates(&self, text: &str, from: DVec3) -> Option<DVec3> {
+        let (o, v) = match self.unit.parse_coordinates(text)? {
+            Coordinates::At(v) => (DVec3::ZERO, v),
+            Coordinates::By(v) => (from, v),
+        };
+        let f = self.frame();
+        (0..3).try_fold(o, |p, i| Some(p + f.along(AXES[i], v[i])?))
     }
     /// Hands the typed measurement to the operation in progress, else to the last one.
     pub fn enter(&mut self, e: &Pointer) {
@@ -189,7 +211,12 @@ impl App {
         self.press = Some(e.pos);
         self.clear_input();
         self.retypable = false;
+        self.notice_click(e);
         self.with_tool(|t, app| t.press(app, e));
+        // Only what is drawn from there relates to a place that is not special otherwise.
+        if !e.snap.kind.point() && self.tool().snapping().anchor.is_none() {
+            self.infer.forget_point(self.frame().world(e.snap.p));
+        }
     }
     pub fn pointer_up(&mut self, e: Pointer, clicks: u32) {
         // Ignore releases of presses that began outside the viewport.

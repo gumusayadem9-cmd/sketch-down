@@ -1,7 +1,7 @@
 //! Draws the menus declared in `commands`.
 
 use crate::app::App;
-use crate::app::commands::{Entry, MENUS};
+use crate::app::commands::{Entry, MENUS, UNHIDE};
 use crate::units::Unit;
 use eframe::egui::{Button, MenuBar, Ui};
 
@@ -49,6 +49,18 @@ pub fn edit_inside(app: &mut App, ui: &mut Ui) {
 pub fn grid_switch(app: &mut App, ui: &mut Ui) {
     let name = app.t("Izgara ve eksenler", "Grid and axes");
     ui.checkbox(&mut app.grid, name);
+}
+
+pub fn hidden_switch(app: &mut App, ui: &mut Ui) {
+    let mut on = app.show_hidden;
+    if ui.checkbox(&mut on, app.t("Gizli geometri", "Hidden geometry")).changed() {
+        app.cancel();
+        app.set_show_hidden(on);
+    }
+}
+
+pub fn unhide(app: &mut App, ui: &mut Ui) {
+    ui.menu_button(app.t("Göster", "Unhide"), |ui| entries(app, ui, UNHIDE));
 }
 
 pub fn settings(app: &mut App, ui: &mut Ui) {

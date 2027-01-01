@@ -687,3 +687,62 @@ fn an_edge_dropped_on_the_ground() {
     assert_eq!(counts(&app), (9, 5));
     near(app.doc.model.volume().unwrap(), 2.2);
 }
+
+#[test]
+fn the_ground_stays_in_reach_while_an_edge_is_dragged_there() {
+    let mut app = cube();
+    app.keys_typed("m");
+    app.click(dvec3(0.9, 0., 2.));
+    for i in 0..4 {
+        app.hover(dvec3(0., 0.7 + 0.001 * i as f64, 0.));
+        near(app.doc.model.bounds().unwrap().0.z, 0.0);
+    }
+    app.click(dvec3(0., 0.7, 0.));
+    assert_eq!(counts(&app), (9, 5));
+    assert!((app.doc.model.volume().unwrap() - 2.6).abs() < 0.01);
+    app.step(true);
+    near(app.doc.model.volume().unwrap(), 8.0);
+}
+
+/// Sizes of the visible curves, ascending.
+fn curves(app: &App) -> Vec<usize> {
+    let mut n = std::collections::HashMap::new();
+    for (_, e) in app.doc.model.edges().filter(|(_, e)| e.curve) {
+        assert!(e.group > 0 && !e.soft);
+        *n.entry(e.group).or_insert(0) += 1;
+    }
+    let mut v: Vec<usize> = n.into_values().collect();
+    v.sort_unstable();
+    v
+}
+
+#[test]
+fn curves_stay_whole() {
+    // An arc of its own, a circle, and what extruding makes of it.
+    let mut app = with("3-point arc");
+    app.click(dvec3(-3., 0., 0.));
+    app.click(dvec3(-2., 1., 0.));
+    app.click(dvec3(-1., 0., 0.));
+    app.keys_typed("c");
+    app.click(dvec3(2., 0., 0.));
+    app.measure("1", dvec3(3., 0., 0.));
+    assert_eq!(curves(&app), [12, 24]);
+    app.keys_typed("p");
+    app.click(dvec3(2.1, 0.1, 0.));
+    app.measure("1", dvec3(2.1, 0.1, 0.));
+    assert_eq!(curves(&app), [12, 24, 24]);
+
+    // A bar along an arc: its long sides are four arcs. One click selects the path.
+    let mut app = with("2-point arc");
+    app.click(DVec3::ZERO);
+    app.measure("4", dvec3(1., 0., 0.));
+    app.measure("1", dvec3(2., 1., 0.));
+    app.edit(|m| sheet(m, &[dvec3(0., -0.1, -0.1), dvec3(0., 0.1, -0.1), dvec3(0., 0.1, 0.1), dvec3(0., -0.1, 0.1)]));
+    app.keys_typed(" ");
+    app.click(dvec3(2., 1., 0.));
+    assert_eq!(app.sel.len(), 12);
+    app.set_tool(tool("Follow Me"));
+    app.click(dvec3(0., 0.04, 0.05));
+    // Flat above and below, twelve sides each way, two ends; the path itself stays.
+    assert_eq!((app.doc.model.faces().count(), curves(&app)), (28, vec![12; 5]));
+}

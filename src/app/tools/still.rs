@@ -3,7 +3,7 @@
 
 use super::Pointer;
 use crate::app::App;
-use crate::app::snap::seg_dist;
+use crate::app::snap::closest;
 use crate::doc::Doc;
 use crate::render::{Item, Scene};
 use glam::DVec3;
@@ -37,11 +37,11 @@ impl Still {
         let (m, f, ray) = (&self.doc.model, app.frame(), app.ray(e.pos));
         let mut near: Vec<(f32, u32, f64, DVec3)> = m
             .edges()
-            .filter(|(i, x)| !x.soft && ok(*i))
+            .filter(|(i, x)| x.visible() && ok(*i))
             .filter_map(|(i, x)| {
                 let (a, b) = (f.world(m.v(x.a)), f.world(m.v(x.b)));
                 let [p, q] = app.camera.project_seg(a, b, app.rect)?;
-                let d = seg_dist(e.pos, p, q);
+                let d = closest(e.pos, p, q).distance(e.pos);
                 let len = a.distance(b);
                 (d < 9.0).then(|| {
                     let s = ray.closest_on_line(a, (b - a) / len).unwrap_or(0.0).clamp(0.0, len);

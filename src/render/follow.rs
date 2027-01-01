@@ -265,7 +265,6 @@ mod tests {
     use crate::render::{LINE_WORDS, TRI_WORDS};
     use std::collections::HashSet;
     use crate::model::same::{Dice, work};
-    use crate::render::{LINE_WORDS, TRI_WORDS};
     use crate::section::SectionLook;
     use glam::dvec3;
 

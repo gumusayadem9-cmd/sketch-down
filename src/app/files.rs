@@ -1,13 +1,17 @@
 //! Opening, saving and exporting.
 
 use super::App;
+use super::commands::{Command, always, command};
 use super::pages::Tabs;
 use crate::doc::Doc;
 use crate::look::Look;
 use crate::units::Units;
 use eframe::egui::{self, Ui};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+command!(SAVE_COPY, "Kopyasını kaydet…", "Save a copy as…", &[], always, |a, _| a.save_copy());
+command!(REVERT, "Dosyadaki hâline dön", "Revert", &[], |a| a.path.is_some() && a.dirty, |a, _| a.revert());
 
 /// What to do once unsaved changes are dealt with.
 #[derive(Clone, PartialEq)]
@@ -56,6 +60,43 @@ impl App {
         self.inspector = None;
         self.look = Look { style: self.settings.style, ..Look::default() };
     }
+    /// Goes back to what is in the file, which can be undone.
+    pub fn revert(&mut self) {
+        let Some(p) = &self.path else { return };
+        match std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|s| Doc::from_json(&s)) {
+            Ok(d) => {
+                self.cancel();
+                let before = std::mem::replace(&mut self.doc, d);
+                self.commit(before);
+                self.reframe();
+                self.dirty = false;
+                self.recovery.settled();
+                self.note = self.t("Dosyadaki hâline dönüldü", "Back to what is in the file").into();
+            }
+            Err(e) => self.note = format!("{}: {e}", self.t("Açılamadı", "Could not open")),
+        }
+    }
+    /// Writes the document elsewhere and goes on with the file it is from.
+    fn save_copy(&mut self) {
+        self.cancel();
+        let name = self.path.as_ref().and_then(|p| p.file_stem()).map_or("model".into(), |n| n.to_string_lossy());
+        let name = format!("{name}{}.skd", self.t(" - kopya", " - copy"));
+        let file = rfd::FileDialog::new().add_filter("sketch-down", &["skd"]).set_file_name(name).save_file();
+        if let Some(p) = file {
+            self.note = match self.write_to(&p) {
+                Ok(()) => format!("{}: {}", self.t("Kopyası kaydedildi", "Saved a copy"), p.display()),
+                Err(e) => format!("{}: {e}", self.t("Kaydedilemedi", "Could not save")),
+            };
+        }
+    }
+    fn write_to(&mut self, path: &Path) -> std::io::Result<()> {
+        self.doc.units = Some(self.unit);
+        self.doc.last_view = Some(Arc::new(self.present_view(String::new())));
+        // Write next to the target first, so a failure cannot destroy the old file.
+        let tmp = path.with_extension("skd.tmp");
+        std::fs::write(&tmp, self.doc.to_json().map_err(std::io::Error::other)?)?;
+        std::fs::rename(&tmp, path)
+    }
     pub fn save(&mut self, ask: bool) -> bool {
         // Never write a half-finished preview.
         self.cancel();
@@ -64,16 +105,7 @@ impl App {
             rfd::FileDialog::new().add_filter("sketch-down", &["skd"]).set_file_name("model.skd").save_file()
         });
         let Some(path) = path else { return false };
-        self.doc.units = Some(self.unit);
-        self.doc.last_view = Some(Arc::new(self.present_view(String::new())));
-        // Write next to the target first, so a failure cannot destroy the old file.
-        let tmp = path.with_extension("skd.tmp");
-        let res = self
-            .doc
-            .to_json()
-            .map_err(std::io::Error::other)
-            .and_then(|s| std::fs::write(&tmp, s))
-            .and_then(|()| std::fs::rename(&tmp, &path));
+        let res = self.write_to(&path);
         match res {
             Ok(()) => {
                 self.note = format!("{}: {}", self.t("Kaydedildi", "Saved"), path.display());

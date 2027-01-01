@@ -48,7 +48,7 @@ pub static MENUS: &[Menu] = &[
         en: "File",
         entries: &[
             Cmd(&NEW), Cmd(&OPEN), Custom(files::recent), Line,
-            Cmd(&SAVE), Cmd(&SAVE_AS), Line,
+            Cmd(&SAVE), Cmd(&SAVE_AS), Cmd(&files::SAVE_COPY), Cmd(&files::REVERT), Line,
             Cmd(&imports::IMPORT), Sub(&exports::MENU),
         ],
     },
@@ -64,7 +64,7 @@ pub static MENUS: &[Menu] = &[
             Cmd(&REVERSE), Cmd(&entities::ORIENT), Sub(&cutting::INTERSECT),
         ],
     },
-    Menu { tr: "Grup", en: "Group", entries: &[Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Line, Sub(&entities::FLIP), Cmd(&entities::RESET_SCALE), Cmd(&entities::RESET_SKEW), Line, Sub(&cutting::SOLIDS), Cmd(&inspector::INSPECT)] },
+    Menu { tr: "Grup", en: "Group", entries: &[Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&CLOSE_GROUP), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Line, Sub(&entities::FLIP), Cmd(&entities::RESET_SCALE), Cmd(&entities::RESET_SKEW), Line, Sub(&cutting::SOLIDS), Cmd(&inspector::INSPECT)] },
     Menu {
         tr: "Görünüm",
         en: "View",
@@ -156,6 +156,9 @@ command!(NEW, "Yeni", "New", &[(CTRL, Key::N)], always, |a, ctx| a.request(Pendi
 command!(OPEN, "Aç…", "Open…", &[(CTRL, Key::O)], always, |a, ctx| a.request(Pending::Open, ctx));
 command!(SAVE, "Kaydet", "Save", &[(CTRL, Key::S)], always, |a, _| {
     a.save(false);
+});
+command!(CLOSE_GROUP, "Grubu kapat", "Close group", &[], |a| a.doc.depth() > 0, |a, _| {
+    a.exit_group();
 });
 command!(SAVE_AS, "Farklı kaydet…", "Save as…", &[(CTRL_SHIFT, Key::S)], always, |a, _| {
     a.save(true);

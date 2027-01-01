@@ -189,7 +189,9 @@ impl App {
         let done = (!busy && self.retype(&text))
             || self.with_tool(|t, app| t.typed(app, &text, e))
             || (busy && self.retype(&text));
-        if !done {
+        if done {
+            self.reading.replace(text);
+        } else {
             self.note = format!("{}: {text}", self.t("Geçersiz ölçü", "Invalid measurement"));
         }
     }

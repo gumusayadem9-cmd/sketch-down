@@ -17,6 +17,7 @@
 | `src/gl/shot.rs` | Görünümün istenen boyda resmi. |
 | `src/doc/intersect.rs`, `solids.rs`, `inspect.rs` | Yüzeyleri kesiştirme, gruplar üzerinde katı işlemleri, katı denetimi. |
 | `src/section.rs`, `src/doc/sections.rs` | Kesit düzlemi, kesit çizgisi ve dolgusu; düzlemlerin belgedeki yeri. |
+| `src/render/follow.rs` | Çok örnekli görünümü güncellemek: değişmeyen parçalar yerinde kalır ya da kopyalanır, ekran kartına yalnız değişen aralık gider. |
 | `src/render/cut.rs` | `Scene`'i kesit düzlemlerinde kesmek, düzlemleri çizmek. |
 | `src/note.rs`, `src/doc/notes.rs` | `Note`: kılavuz, ölçü, metin. Uçları (`Anchor`) modelin köşelerine tutunur; `Doc::relink` her işlemden sonra günceller. |
 | `src/tags.rs`, `src/doc/organise.rs` | Etiketler ve klasörleri; ağaçta taşıma, kilit, eksenler, ölçekleme, sahnelerin gizlediklerini saklaması. |
@@ -37,6 +38,9 @@
 | `src/app/entities.rs`, `model/edges.rs` | Sağ tık menüsünün kenar, yüzey ve grup komutları; kenar bölme, kaynatma, yüzey yönlendirme. |
 | `src/app/nav.rs`, `views.rs` | Kamerayı hareket ettirmek; Görünüm ve Kamera menüleri. |
 | `src/app/ui/` | Menü çubuğu, araç çubuğu, yan panel (`panels/`), durum çubuğu, iletişim kutuları. |
+| `src/quick.rs` | Hızlı karma tablo (`Map`), numara kümesi (`Marks`), kutu ve nokta ızgaraları (`Boxes`, `Spots`). |
+| `src/model/store.rs`, `beside.rs` | `Store`: kopyaları bloklarını paylaşan liste, geri alma adımı yalnız değişeni tutar; `Beside`: kenarların yanındaki yüzeyler, değişene kadar saklanır. |
+| `src/model/same.rs`, `src/app/speed.rs` | İki sürümü rastgele işlemlerle karşılaştırma (`digests`) ve ölçümler (`speed_*`); ikisi de `--ignored` ile çalışır. |
 | `src/model/push.rs` | İt/çek: `push(yüzey, mesafe, Pull::{Move, Keep, Stretch})`; kapalı kabuklar, engeller, `tidy`. |
 | `src/model/sweep.rs` | Yol izleme: `Path` ve `follow(profil, yol, xf)`. |
 | `src/model/corner.rs`, `settle.rs` | Köşe yuvarlama; taşınınca üst üste gelen yüzeylerin birleşmesi. |

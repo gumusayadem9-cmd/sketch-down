@@ -74,9 +74,8 @@ impl Model {
         if ef.is_empty() {
             return Some(Flaw::Empty);
         }
-        let of = |i: u32| ef.get(&i).map_or(0, Vec::len);
-        let open: Vec<u32> = self.edges().map(|e| e.0).filter(|&i| of(i) < 2).collect();
-        let crowded: Vec<u32> = self.edges().map(|e| e.0).filter(|&i| of(i) > 2).collect();
+                let open: Vec<u32> = self.edges().map(|e| e.0).filter(|&i| ef.count(i) < 2).collect();
+        let crowded: Vec<u32> = self.edges().map(|e| e.0).filter(|&i| ef.count(i) > 2).collect();
         if !open.is_empty() {
             Some(Flaw::Open(open))
         } else if !crowded.is_empty() {
@@ -193,7 +192,7 @@ impl Model {
     /// Without the voids inside a solid whose faces look outward.
     pub fn without_voids(&self) -> Model {
         let mut next: HashMap<u32, Vec<u32>> = HashMap::new();
-        for fs in self.edge_faces().into_values() {
+        for (_, fs) in self.edge_faces().iter() {
             for w in fs.windows(2) {
                 next.entry(w[0]).or_default().push(w[1]);
                 next.entry(w[1]).or_default().push(w[0]);
@@ -595,7 +594,7 @@ impl Cut {
             if loops.iter().any(|l| l.len() < 3) {
                 return None;
             }
-            m.faces.push(Some(Face { loops, n, color: f.color, hidden: f.hidden, tag: f.tag }));
+            m.faces.push(Face { loops, n, color: f.color, hidden: f.hidden, tag: f.tag });
         }
         m.renumber_curves(1);
         // Points within the tolerance of each other have become one, which may have bent a face.

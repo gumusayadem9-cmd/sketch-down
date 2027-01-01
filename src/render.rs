@@ -1,6 +1,7 @@
 //! What there is to draw and pick: the document flattened into world coordinates. `gl` draws it.
 
 pub mod cut;
+pub mod follow;
 
 use crate::doc::Look;
 use crate::frame::{mirrored, normal_matrix};
@@ -8,6 +9,7 @@ use crate::geom::Plane;
 use crate::material::{Materials, Paint, Paints, Uv};
 use crate::model::{Face, Model};
 use crate::note::{Note, What};
+use crate::quick::{Map, Marks};
 use crate::section::{SectionLook, Shown, hides};
 use glam::{DAffine3, DVec2, DVec3, Vec3};
 use std::collections::{HashMap, HashSet};
@@ -75,6 +77,9 @@ pub struct Scene {
     pub guides: Vec<(Item, DVec3, DVec3)>,
     /// Dimensions and texts, whose writing is added on the screen.
     pub signs: Vec<Sign>,
+    /// See `follow`.
+    pieces: follow::Pieces,
+    changed: follow::Changed,
 }
 
 /// A note that has writing.
@@ -126,7 +131,10 @@ fn rgba(c: [u8; 4]) -> u32 {
     u32::from_ne_bytes(c)
 }
 fn push3(out: &mut Vec<u32>, p: Vec3) {
-    out.extend(p.to_array().map(f32::to_bits));
+    out.extend(bits(p));
+}
+fn bits(p: Vec3) -> [u32; 3] {
+    [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()]
 }
 fn shorts(v: [i16; 4]) -> [u32; 2] {
     let pair = |a: i16, b: i16| {
@@ -162,56 +170,14 @@ impl LineLook {
 /// Appends start, end, rgba, width, and two times four shorts: a normal with the number of
 /// faces, and the other normal with the flags (1 soft, 2 curve, 4 faded, 8 dotted).
 pub fn line(out: &mut Vec<u32>, a: DVec3, b: DVec3, l: LineLook) {
-    push3(out, a.as_vec3());
-    push3(out, b.as_vec3());
-    out.extend([rgba(l.color), l.width.to_bits()]);
+    let ([a0, a1, a2], [b0, b1, b2]) = (bits(a.as_vec3()), bits(b.as_vec3()));
     let flags = l.soft as i16 | (l.curve as i16) << 1 | (l.faded as i16) << 2 | (l.dotted as i16) << 3;
-    for (n, w) in [(l.normals[0], l.faces.min(3) as i16), (l.normals[1], flags)] {
-        let [x, y, z] = n.to_array().map(|c| (c * 32767.0) as i16);
-        out.extend(shorts([x, y, z, w]));
-    }
-}
-
-/// The faces beside each edge. Laid out in arrays, since it is rebuilt on every change.
-pub struct Sides {
-    /// Where the entries of each vertex begin, a vertex holding those edges for which it is the lower one.
-    start: Vec<u32>,
-    /// Higher vertex, face, and whether the face's contour runs from the lower to the higher one.
-    entries: Vec<(u32, u32, bool)>,
-}
-
-impl Sides {
-    pub fn new(m: &Model) -> Self {
-        let around = |f: &mut dyn FnMut(u32, u32, u32, bool)| {
-            for (i, face) in m.faces() {
-                for l in &face.loops {
-                    for k in 0..l.len() {
-                        let (a, b) = (l[k], l[(k + 1) % l.len()]);
-                        f(a.min(b), a.max(b), i, a < b);
-                    }
-                }
-            }
-        };
-        let mut start = vec![0u32; m.verts().last().map_or(0, |v| v.0 as usize + 1) + 1];
-        around(&mut |low, _, _, _| start[low as usize + 1] += 1);
-        for i in 1..start.len() {
-            start[i] += start[i - 1];
-        }
-        let mut next = start.clone();
-        let mut entries = vec![(0, 0, false); start.last().map_or(0, |n| *n as usize)];
-        around(&mut |low, high, f, forward| {
-            let at = &mut next[low as usize];
-            entries[*at as usize] = (high, f, forward);
-            *at += 1;
-        });
-        Self { start, entries }
-    }
-    /// Faces using the edge, and whether their contours run from `a` to `b`.
-    pub fn of(&self, a: u32, b: u32) -> impl Iterator<Item = (u32, bool)> + '_ {
-        let (low, high) = (a.min(b), a.max(b));
-        let r = self.start[low as usize] as usize..self.start[low as usize + 1] as usize;
-        self.entries[r].iter().filter(move |e| e.0 == high).map(move |e| (e.1, e.2 == (a < b)))
-    }
+    let side = |n: Vec3, w: i16| {
+        let short = |c: f32| (c * 32767.0) as i16;
+        shorts([short(n.x), short(n.y), short(n.z), w])
+    };
+    let ([n0, n1], [n2, n3]) = (side(l.normals[0], l.faces.min(3) as i16), side(l.normals[1], flags));
+    out.extend_from_slice(&[a0, a1, a2, b0, b1, b2, rgba(l.color), l.width.to_bits(), n0, n1, n2, n3]);
 }
 
 /// A paint as the renderer needs it.
@@ -239,21 +205,22 @@ impl Coat {
     }
     /// What a face is drawn with, each with the flags for the sides it is for: once, or once
     /// for each side if they differ.
-    fn both(p: Paints, all: &Materials) -> Vec<(Option<Self>, u32)> {
+    fn both(p: Paints, all: &Materials) -> [Option<(Option<Self>, u32)>; 2] {
         let of = |p: Option<Paint>| p.and_then(|p| Self::of(p, all));
         if p.front == p.back {
             let c = of(p.front);
             let sides = if c.is_some() { 1 | 32 } else { 0 };
-            return vec![(c, sides)];
+            return [Some((c, sides)), None];
         }
-        match (of(p.front), of(p.back)) {
-            (Some(f), Some(b)) => vec![(Some(f), 1 | 64), (Some(b), 32 | 64)],
+        let (c, sides) = match (of(p.front), of(p.back)) {
+            (Some(f), Some(b)) => return [Some((Some(f), 1 | 64)), Some((Some(b), 32 | 64))],
             // Glass on one side is seen through from the other as well.
-            (Some(c), None) | (None, Some(c)) if c.clear => vec![(Some(c), 1 | 32)],
-            (Some(c), None) => vec![(Some(c), 1)],
-            (None, Some(c)) => vec![(Some(c), 32)],
-            (None, None) => vec![(None, 0)],
-        }
+            (Some(c), None) | (None, Some(c)) if c.clear => (Some(c), 1 | 32),
+            (Some(c), None) => (Some(c), 1),
+            (None, Some(c)) => (Some(c), 32),
+            (None, None) => (None, 0),
+        };
+        [Some((c, sides)), None]
     }
 }
 impl Skin {
@@ -276,7 +243,8 @@ impl Scene {
     }
 
     /// Adds a model placed by `xf`; `owner` is `None` for the active one, whose parts are individually pickable.
-    pub fn add(&mut self, m: &Model, xf: &DAffine3, owner: Option<Item>, sel: &HashSet<Item>) {
+    /// Returns its extents.
+    pub fn add(&mut self, m: &Model, xf: &DAffine3, owner: Option<Item>, sel: &HashSet<Item>) -> Option<(DVec3, DVec3)> {
         let s = self;
         let cuts = std::mem::take(&mut s.look.cuts);
         let from = s.ends();
@@ -288,22 +256,29 @@ impl Scene {
         let on = |tag: u32| tag == 0 || !off.contains(&tag);
         let shown = |e: &crate::model::Edge| (show_hidden || e.visible()) && on(e.tag);
         let tag_colors = s.tag_colors.take();
-        let mut seen: HashSet<u32> = HashSet::new();
-        if m.edges().any(|(_, e)| !shown(e)) {
-            seen.extend(m.edges().filter(|(_, e)| shown(e)).flat_map(|(_, e)| [e.a, e.b]));
-        } else {
-            seen.extend(m.verts().map(|v| v.0));
-        }
+        let slots = m.slots();
+        // None when all of them are.
+        let seen = m.edges().any(|(_, e)| !shown(e)).then(|| {
+            let mut seen = Marks::none(slots.0);
+            m.edges().filter(|(_, e)| shown(e)).for_each(|(_, e)| _ = (seen.insert(e.a), seen.insert(e.b)));
+            seen
+        });
         // Geometry hidden by its tag does not count for the extents, other hidden geometry does.
-        let mut gone: HashSet<u32> = HashSet::new();
+        let mut gone = Marks::default();
         if !off.is_empty() {
-            gone.extend(m.edges().filter(|(_, e)| !on(e.tag)).flat_map(|(_, e)| [e.a, e.b]));
-            m.edges().filter(|(_, e)| on(e.tag)).for_each(|(_, e)| _ = (gone.remove(&e.a), gone.remove(&e.b)));
+            gone = Marks::none(slots.0);
+            m.edges().filter(|(_, e)| !on(e.tag)).for_each(|(_, e)| _ = (gone.insert(e.a), gone.insert(e.b)));
+            m.edges().filter(|(_, e)| on(e.tag)).for_each(|(_, e)| _ = (gone.remove(e.a), gone.remove(e.b)));
         }
+        match owner {
+            Some(_) => s.verts.reserve(slots.0),
+            None => s.own_verts.reserve(slots.0),
+        }
+        let mut own: Option<(DVec3, DVec3)> = None;
         for (i, p) in m.verts().filter(|v| !gone.contains(&v.0)) {
             let p = xf.transform_point3(p);
-            s.bounds = Some(s.bounds.map_or((p, p), |(l, h)| (l.min(p), h.max(p))));
-            if !seen.contains(&i) {
+            own = Some(own.map_or((p, p), |(l, h)| (l.min(p), h.max(p))));
+            if seen.as_ref().is_some_and(|s| !s.contains(&i)) {
                 continue;
             }
             match owner {
@@ -311,12 +286,18 @@ impl Scene {
                 None => s.own_verts.push((i, p)),
             }
         }
+        if let Some((l, h)) = own {
+            s.bounds = Some(s.bounds.map_or((l, h), |(m, i)| (m.min(l), i.max(h))));
+        }
         let soft = m.edges().any(|(_, e)| e.soft);
-        let sides = (soft || s.outlines).then(|| Sides::new(m));
+        let sides = (soft || s.outlines).then(|| m.edge_faces());
         let smooth = match &sides {
-            Some(sides) if soft => m.smooth_normals(|_, e| sides.of(e.a, e.b), normal),
-            _ => HashMap::new(),
+            Some(sides) if soft => m.smooth_normals(|i, e| sides.sides(i, e), normal),
+            _ => Map::default(),
         };
+        // Most faces have four corners.
+        s.pick.reserve(slots.2 * 2);
+        s.tris.reserve(slots.2 * 6 * TRI_WORDS);
         for (i, f) in m.faces() {
             let picked = owner.is_none() && sel.contains(&Item::Face(i));
             // Of hidden faces only the outline is shown, and the face itself while it is selected.
@@ -338,27 +319,41 @@ impl Scene {
                 }
             }
             let flat = normal(f.n);
-            let skins: Vec<_> = coats.iter().map(|c| Some(c.0.as_ref()?.skin.as_ref()?.on(m, f))).collect();
-            for mut t in m.triangles(f) {
+            let flat3 = bits(flat.as_vec3());
+            let coats = coats.map(|c| {
+                let (coat, sides) = c?;
+                let skin = coat.as_ref().and_then(|c| c.skin.as_ref()).map(|k| k.on(m, f));
+                let flags = flags + sides + 128 * skin.as_ref().map_or(0, |k| k.0);
+                let paint = [rgba(coat.as_ref().map_or([0, 0, 0, 255], |c| c.rgba)), (flags as f32 + held).to_bits()];
+                Some((coat.is_some_and(|c| c.clear), paint, skin.map(|k| k.1)))
+            });
+            m.each_triangle(f, |mut t| {
                 if flip {
                     t.swap(1, 2);
                 }
-                s.pick.push((owner.unwrap_or(Item::Face(i)), t.map(at)));
+                let corners = [at(t[0]), at(t[1]), at(t[2])];
+                s.pick.push((owner.unwrap_or(Item::Face(i)), corners));
                 if ghost && !picked {
-                    continue;
+                    return;
                 }
-                for ((coat, sides), skin) in coats.iter().zip(&skins) {
-                    let out = if coat.as_ref().is_some_and(|c| c.clear) { &mut s.clear } else { &mut s.tris };
-                    let c = coat.as_ref().map_or([0, 0, 0, 255], |c| c.rgba);
-                    let flags = flags + sides + 128 * skin.as_ref().map_or(0, |k| k.0);
-                    for v in t {
-                        push3(out, at(v).as_vec3());
-                        push3(out, smooth.get(&(i, v)).copied().unwrap_or(flat).as_vec3());
-                        let uv = skin.as_ref().map_or(DVec2::ZERO, |k| k.1(m.v(v))).as_vec2();
-                        out.extend([rgba(c), (flags as f32 + held).to_bits(), uv.x.to_bits(), uv.y.to_bits()]);
+                for (clear, paint, skin) in coats.iter().flatten() {
+                    let out = if *clear { &mut s.clear } else { &mut s.tris };
+                    for (v, p) in [(t[0], corners[0]), (t[1], corners[1]), (t[2], corners[2])] {
+                        let smooth = if smooth.is_empty() { None } else { smooth.get(&(i, v)) };
+                        let ([x, y, z], [i, j, k]) = (bits(p.as_vec3()), smooth.map_or(flat3, |n| bits(n.as_vec3())));
+                        let uv = skin.as_ref().map_or(DVec2::ZERO, |k| k(m.v(v))).as_vec2();
+                        out.extend_from_slice(&[x, y, z, i, j, k, paint[0], paint[1], uv.x.to_bits(), uv.y.to_bits()]);
                     }
                 }
+            });
+        }
+        s.lines.reserve(slots.1 * LINE_WORDS);
+        match owner {
+            Some(_) => {
+                s.edges.reserve(slots.1);
+                s.curves.reserve(slots.1);
             }
+            None => s.own_edges.reserve(slots.1),
         }
         let first_curve = s.next_curve;
         for (i, e) in m.edges().filter(|(_, e)| on(e.tag)) {
@@ -390,7 +385,7 @@ impl Scene {
                 (l.color, l.width) = (SELECTED, 2.6);
             }
             if let (true, Some(sides)) = (s.outlines, &sides) {
-                for (f, forward) in sides.of(e.a, e.b) {
+                for (f, forward) in sides.sides(i, e) {
                     let Some(f) = m.face(f).filter(|f| f.hidden == 0 && on(f.tag)) else { continue };
                     if let Some(n) = l.normals.get_mut(l.faces) {
                         *n = normal(f.n).as_vec3() * if forward { 1.0 } else { -1.0 };
@@ -410,6 +405,7 @@ impl Scene {
         }
         s.look.cuts = cuts;
         (s.off, s.tag_colors) = (off, tag_colors);
+        own
     }
 
     /// Adds a note placed by `xf`, its anchors where they are now.

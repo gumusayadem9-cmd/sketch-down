@@ -290,7 +290,7 @@ impl Model {
             .collect();
         let around: Vec<(DVec3, DVec3)> =
             self.face_edges(&f).filter_map(|e| self.edge(e)).map(|e| (self.v(e.a), self.v(e.b))).collect();
-        let whole: HashSet<u32> = tube.faces().map(|x| x.0).collect();
+        let whole = Marks::of(tube.faces.len(), &tube.faces().map(|x| x.0).collect::<Vec<_>>());
         // A sheet that only served as the path would be left over inside the new solid.
         let swallowed = self.faces().find(|(i, g)| {
             let b = self.plane(g).basis();
@@ -298,15 +298,15 @@ impl Model {
                 && *i != profile
                 && g.loops[0].iter().all(|&v| path.points.iter().any(|p| p.distance(self.v(v)) < EPS))
                 && interior_point(&self.loops2(g, &b))
-                    .is_some_and(|q| tube.within(&whole, b.o + b.u * q.x + b.v * q.y))
+                    .is_some_and(|q| tube.encloses(&whole, b.o + b.u * q.x + b.v * q.y))
         });
         let swallowed = swallowed.map(|x| x.0);
         for i in swallowed.into_iter().chain((!shell.contains(&profile)).then_some(profile)) {
-            self.faces[i as usize] = None;
+            self.faces.take(i as usize);
         }
 
-        let sheets = self.faces().map(|x| x.0).filter(|i| !shell.contains(i)).collect();
-        let carve = self.within(&shell, inner);
+        let sheets = Marks::of(self.faces.len(), &self.faces().map(|x| x.0).filter(|i| !shell.contains(i)).collect::<Vec<_>>());
+        let carve = self.encloses(&shell, inner);
         touched.extend(tube.edges().filter(|(i, _)| !mitres.contains(i)).map(|(_, e)| (tube.v(e.a), tube.v(e.b))));
         // Its curves must not run into ours.
         tube.renumber_curves(self.next_group());
@@ -333,7 +333,7 @@ impl Model {
 
     /// Joins a closed body to the model, or takes it away, assuming that it does not cross
     /// the surface of what is there but may share parts of it.
-    fn graft(&mut self, body: &Model, carve: bool, sheets: &HashSet<u32>) {
+    fn graft(&mut self, body: &Model, carve: bool, sheets: &Marks) {
         let boxed = |a: DVec3, b: DVec3| (a.min(b) - EPS, a.max(b) + EPS);
         let meets = |x: &(DVec3, DVec3), y: &(DVec3, DVec3)| x.0.cmple(y.1).all() && y.0.cmple(x.1).all();
         let old: Vec<(DVec3, DVec3)> = self.edges().map(|(_, e)| boxed(self.v(e.a), self.v(e.b))).collect();
@@ -387,7 +387,7 @@ impl Model {
                 new.loops.iter_mut().for_each(|l| l.reverse());
             }
             if alone {
-                self.faces.push(Some(new));
+                self.faces.push(new);
                 continue;
             }
             let patch = Patch { loops: body.loops3(f), n: new.n, color: f.color, union: false };
@@ -438,7 +438,7 @@ fn tube(
         let Some(l) = loops.first() else { return };
         let n = newell(&l.iter().map(|&v| m.v(v)).collect::<Vec<_>>());
         if n.length() > 1e-12 {
-            m.faces.push(Some(Face { loops, n: n.normalize(), color, hidden: 0, tag: 0 }));
+            m.faces.push(Face { loops, n: n.normalize(), color, hidden: 0, tag: 0 });
         }
     };
     // Every visible section of a curve, and every line a corner leaves along one, is a curve.
@@ -556,7 +556,7 @@ mod tests {
         let f = facing(&m, DVec3::Y);
         m.follow(f, &path, &DAffine3::IDENTITY).unwrap();
         // The disc within the path is no part of the ring.
-        let ring_only = m.extract(&m.solid_shell(), &HashSet::new());
+        let ring_only = m.extract(&m.solid_shell().iter().collect(), &HashSet::new());
         solid(&ring_only, ngon(16, 0.5) * turn(24, 2.0));
         assert!((ring_only.volume().unwrap() / (2. * PI * PI * 2. * 0.25) - 1.0).abs() < 0.05);
         assert!(ring_only.edges().filter(|(_, e)| !e.soft).count() <= 24);
@@ -570,7 +570,7 @@ mod tests {
             let path = Path::around(&m, disc).unwrap();
             let f = facing(&m, DVec3::Y);
             m.follow(f, &path, &DAffine3::IDENTITY).unwrap();
-            let body = m.extract(&m.solid_shell(), &HashSet::new());
+            let body = m.extract(&m.solid_shell().iter().collect(), &HashSet::new());
             // First moment of the half profile about the axis.
             let half: f64 = (-6..6)
                 .map(|i| {
@@ -596,7 +596,7 @@ mod tests {
         ring(&mut m, &[p(0., -0.1, -0.1), p(0., 0.1, -0.1), p(0., 0.1, 0.1), p(0., -0.1, 0.1)], false);
         let f = facing(&m, DVec3::X);
         m.follow(f, &path, &DAffine3::IDENTITY).unwrap();
-        let body = m.extract(&m.solid_shell(), &HashSet::new());
+        let body = m.extract(&m.solid_shell().iter().collect(), &HashSet::new());
         solid(&body, 0.04 * 9.0);
         assert_eq!(count(&body), (16, 28, 14));
         // The path itself is still there, inside.

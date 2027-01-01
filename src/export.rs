@@ -17,9 +17,9 @@ use crate::frame::{mirrored, normal_matrix};
 use crate::look::Rgb;
 use crate::material::{Id, Materials, Paint, Paints, Texture, Uv};
 use crate::model::{Face, Model};
-use crate::render::Sides;
+use crate::quick::Map;
 use glam::{DAffine3, DVec2, DVec3};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// A written document: its own content and the pictures that go beside it.
 pub struct Files {
@@ -127,12 +127,12 @@ pub fn convex(m: &Model, f: &Face) -> bool {
 }
 
 /// See `Model::smooth_normals`.
-pub fn smooth_normals(m: &Model) -> HashMap<(u32, u32), DVec3> {
+pub fn smooth_normals(m: &Model) -> Map<(u32, u32), DVec3> {
     if !m.edges().any(|(_, e)| e.soft) {
-        return HashMap::new();
+        return Map::default();
     }
-    let sides = Sides::new(m);
-    m.smooth_normals(|_, e| sides.of(e.a, e.b), |n| n)
+    let sides = m.edge_faces();
+    m.smooth_normals(|i, e| sides.sides(i, e), |n| n)
 }
 
 /// Where the corners of a face lie on its picture, one copy of which is 1 × 1.
@@ -145,8 +145,8 @@ pub fn places(f: &Face, p: Option<Paint>, t: &Texture) -> impl Fn(DVec3) -> DVec
 /// Visible edges, as pairs of vertices. Of those beside faces, only when `all`.
 pub fn lines(n: &Node, all: bool) -> Vec<[u32; 2]> {
     let m = n.model;
-    let used: HashSet<u32> = if all { HashSet::new() } else { m.edge_faces().into_keys().collect() };
-    m.edges().filter(|(i, e)| n.draws(e) && !used.contains(i)).map(|(_, e)| [e.a, e.b]).collect()
+    let used = m.edge_faces();
+    m.edges().filter(|(i, e)| n.draws(e) && (all || used.count(*i) == 0)).map(|(_, e)| [e.a, e.b]).collect()
 }
 
 /// Visits every node where it appears in the world, with the name of the outermost group around it.
@@ -199,6 +199,7 @@ pub fn encoded(l: f64) -> u8 {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use std::collections::HashSet;
     use crate::doc::{Doc, Inst};
     use crate::material::{Material, stock};
     use glam::{DQuat, dvec3};

@@ -13,7 +13,7 @@ impl Model {
     /// Turns curves and polygons into edges of their own.
     pub fn explode_curves(&mut self, ids: &HashSet<u32>) {
         for &i in ids {
-            if let Some(Some(e)) = self.edges.get_mut(i as usize) {
+            if let Some(e) = self.edges.get_mut(i as usize) {
                 (e.group, e.curve) = (0, false);
             }
         }
@@ -42,7 +42,7 @@ impl Model {
             let group = self.next_group();
             made += 1;
             for i in string {
-                if let Some(Some(e)) = self.edges.get_mut(i as usize) {
+                if let Some(e) = self.edges.get_mut(i as usize) {
                     (e.group, e.curve) = (group, true);
                 }
             }

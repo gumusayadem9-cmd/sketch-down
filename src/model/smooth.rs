@@ -1,8 +1,8 @@
 //! Shading over soft edges: the corners that meet at a point of a smooth surface share one normal.
 
 use super::{Edge, Model};
+use crate::quick::Map;
 use glam::DVec3;
-use std::collections::HashMap;
 
 /// Corners joined into fans, each knowing whether its face looks the same way as its fan's first.
 #[derive(Default)]
@@ -44,8 +44,8 @@ impl Model {
     /// Normals at the corners beside soft edges, by face and vertex; the others have that of
     /// their face. `sides` tells the faces beside an edge and whether their contours run
     /// the way it does, `normal` how a face's normal appears where the model is placed.
-    pub fn smooth_normals<I: Iterator<Item = (u32, bool)>>(&self, sides: impl Fn(u32, &Edge) -> I, normal: impl Fn(DVec3) -> DVec3) -> HashMap<(u32, u32), DVec3> {
-        let mut at: HashMap<(u32, u32), u32> = HashMap::new();
+    pub fn smooth_normals<I: Iterator<Item = (u32, bool)>>(&self, sides: impl Fn(u32, &Edge) -> I, normal: impl Fn(DVec3) -> DVec3) -> Map<(u32, u32), DVec3> {
+        let mut at: Map<(u32, u32), u32> = Map::default();
         let mut fans = Fans::default();
         let mut faces = vec![];
         for (i, e) in self.edges().filter(|(_, e)| e.soft) {

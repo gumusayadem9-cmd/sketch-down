@@ -6,6 +6,7 @@ use super::{App, ui};
 use crate::doc::{Look, Place};
 use crate::gl::{Casting, Sunlight, View};
 use crate::icons::Icon;
+use crate::render::follow::Follow;
 use crate::render::{Item, Scene};
 use crate::section::clip_seg;
 use eframe::egui::{self, Color32, Event, Painter, Pos2, Rect, Sense, Stroke, vec2};
@@ -52,17 +53,18 @@ impl App {
             (rest.outlines, rest.show_hidden, rest.sections) = (outlines, show_hidden, self.look.sections);
             rest.materials = self.doc.materials.clone();
             (rest.off, rest.tag_colors) = (self.doc.tags.off(), self.tag_colors());
+            let mut rest = Follow::new(std::mem::take(&mut self.rest), rest);
             self.doc.visit_rest(&mut |m, xf, place, look| {
                 if look.hidden && !show_hidden || look.off || self.hide_rest && matches!(place, Place::Outside) {
                     return;
                 }
-                rest.look = look;
                 let owner = match place {
                     Place::Inst(i) => Item::Inst(i as u32),
                     Place::Outside => Item::Outside,
                 };
-                rest.add(m, &xf, Some(owner), &self.sel);
+                rest.add(m, xf, owner, look, self.sel.contains(&owner));
             });
+            let mut rest = rest.finish();
             self.show_notes(&mut rest, false);
             if self.look.sections.planes {
                 for s in self.doc.planes(show_hidden).into_iter().filter(|s| s.item == Item::Outside) {

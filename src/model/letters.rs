@@ -27,11 +27,11 @@ impl Model {
             let ids: HashMap<u32, u32> = flat.verts().map(|(v, p)| (v, self.push_vertex(p + DVec3::Z * *z))).collect();
             for (_, e) in flat.edges() {
                 let own = if e.group > 0 { group + e.group + curves * i as u32 } else { 0 };
-                self.edges.push(Some(Edge { a: ids[&e.a], b: ids[&e.b], group: own, ..*e }));
+                self.edges.push(Edge { a: ids[&e.a], b: ids[&e.b], group: own, ..*e });
             }
             at.push(ids);
         }
-        let face = |loops: Vec<Vec<u32>>, n| Some(Face { loops, n, color: Default::default(), hidden: 0, tag: 0 });
+        let face = |loops: Vec<Vec<u32>>, n| Face { loops, n, color: Default::default(), hidden: 0, tag: 0 };
         for (_, f) in flat.faces() {
             let on = |level: &HashMap<u32, u32>| f.loops.iter().map(|l| l.iter().map(|v| level[v]).collect()).collect::<Vec<Vec<u32>>>();
             self.faces.push(face(on(&at[at.len() - 1]), DVec3::Z));
@@ -49,7 +49,7 @@ impl Model {
         }
         if let [low, high] = &at[..] {
             for (v, _) in flat.verts() {
-                self.edges.push(Some(Edge { a: low[&v], b: high[&v], soft: smooth.contains(&v), curve: false, group: 0, hidden: 0, tag: 0 }));
+                self.edges.push(Edge { a: low[&v], b: high[&v], soft: smooth.contains(&v), curve: false, group: 0, hidden: 0, tag: 0 });
             }
         }
     }
@@ -116,9 +116,9 @@ fn region(contours: &[&Outline], filled: bool) -> (Model, HashSet<u32>) {
         let wound = |p: DVec2| contours.iter().map(|o| winding(p, &o.points)).sum::<i32>() != 0;
         let hollow: Vec<u32> =
             m.faces().filter(|(_, f)| interior_point(&m.loops2(f, &b)).is_none_or(|p| !wound((b.o + b.u * p.x + b.v * p.y).truncate()))).map(|f| f.0).collect();
-        hollow.into_iter().for_each(|i| m.faces[i as usize] = None);
+        hollow.into_iter().for_each(|i| _ = m.faces.take(i as usize));
         let of = m.edge_faces();
-        let inner = m.edges().map(|e| e.0).filter(|e| of.get(e).is_none_or(|f| f.len() != 1)).collect();
+        let inner = m.edges().map(|e| e.0).filter(|e| of.count(*e) != 1).collect();
         m.erase_edges(&inner);
     }
     let at: HashSet<u32> = smooth.into_iter().filter_map(|p| m.vertex_at(p)).collect();
@@ -156,8 +156,8 @@ mod tests {
         Outline { points, curved: vec![false; 4], smooth: vec![false; 4] }
     }
     fn closed(m: &Model) {
-        assert!(m.edge_faces().values().all(|f| f.len() % 2 == 0), "every edge has faces on both sides");
-        assert_eq!(m.edge_faces().len(), m.edges().count());
+        assert!(m.edge_faces().iter().all(|f| f.1.len() % 2 == 0), "every edge has faces on both sides");
+        assert_eq!(m.edge_faces().iter().count(), m.edges().count());
         for (_, f) in m.faces() {
             let l: Vec<DVec3> = f.loops[0].iter().map(|&v| m.v(v)).collect();
             assert!(newell(&l).normalize().dot(f.n) > 1.0 - 1e-9);

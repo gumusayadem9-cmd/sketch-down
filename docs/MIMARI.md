@@ -7,22 +7,55 @@
 | `src/model.rs` | Çekirdek. Tek bir `Model`: birleşik köşeler, kenarlar, delikli düzlemsel yüzeyler. Arayüzü bilmez. |
 | `src/doc.rs` | `Doc`: tanımlar (`Def`), örnekleri (`Inst { def, xf }`) ve düzenlenmekte olan tanım. Dosya biçimi. |
 | `src/doc/clip.rs` | `Clip`: kopyalanan parça. `Doc::copy` / `Doc::paste`; bileşenler dosyalar arasında `Def::id` ile tanınır. |
+| `src/doc/paint.rs`, `tree.rs` | Belgenin malzemeleri; belgenin tanım ağacı olarak görünüşü (`Doc::tree`, dışa aktarma için) ve tanımlardan belge kurma (`assemble`, `bring_in`). |
+| `src/material.rs`, `material/` | `Paint` (renk ya da malzeme + resmin yeri `Uv`), `Material`, denetlenerek açılan `Picture`, hazır malzemeler (`stock.rs`). |
+| `src/export.rs`, `export/` | Her biçim bir dosya: `write(&Tree, …)`. Ortak parçalar (`Coats`, üçgenler, düz normaller) `export.rs` içinde. |
+| `src/import.rs`, `import/` | Her biçim bir okuyucu: bayt → `Raw`. `build.rs` ondan belge kurar: kaynaştırma, yön, düzlem birleştirme. |
+| `src/model/build.rs`, `skin.rs` | Hazır köşe/kenar/yüzeylerden `Model`; resimlerin yüzeyle birlikte hareketi. |
+| `src/gl/shot.rs` | Görünümün istenen boyda resmi. |
+| `src/doc/intersect.rs`, `solids.rs`, `inspect.rs` | Yüzeyleri kesiştirme, gruplar üzerinde katı işlemleri, katı denetimi. |
+| `src/section.rs`, `src/doc/sections.rs` | Kesit düzlemi, kesit çizgisi ve dolgusu; düzlemlerin belgedeki yeri. |
+| `src/render/cut.rs` | `Scene`'i kesit düzlemlerinde kesmek, düzlemleri çizmek. |
+| `src/note.rs`, `src/doc/notes.rs` | `Note`: kılavuz, ölçü, metin. Uçları (`Anchor`) modelin köşelerine tutunur; `Doc::relink` her işlemden sonra günceller. |
+| `src/tags.rs`, `src/doc/organise.rs` | Etiketler ve klasörleri; ağaçta taşıma, kilit, eksenler, ölçekleme, sahnelerin gizlediklerini saklaması. |
+| `src/fonts.rs`, `src/model/letters.rs` | Yazı tiplerini bulmak ve harflerin çizgileri; onlardan delikli, kapalı gövde. |
 | `src/offset.rs` | 2B öteleme: `region` (delikli bölge) ve `chain` (açık zincir). Modeli bilmez. |
 | `src/fold.rs` | Taşınan köşelerin, komşu yüzeyleri katlamadan gidebileceği yönler. |
 | `src/frame.rs` | `Frame`: düzenlenen grubun koordinatları ile dünya arasındaki dönüşüm. |
-| `src/render.rs` | `Scene` (dünya koordinatlarında üçgen ve çizgiler, seçim ışını) ve OpenGL çizimi. |
+| `src/render.rs` | `Scene`: dünya koordinatlarında üçgen ve çizgiler, seçim ışını. OpenGL bilmez. |
+| `src/gl.rs` | `Renderer` ve gölgelendiriciler. Bir karenin tamamı `View` içinde gelir; OpenGL 3.3 ve GLES 3. |
+| `src/camera.rs` | `Camera`: paralel, perspektif, iki noktalı izdüşüm; `project`, `ray`, `sight`. |
+| `src/look.rs`, `sun.rs` | `Look`: stil, gölge ve sis ayarları; güneşin konumu. |
+| `src/page.rs`, `src/app/pages.rs` | `Page`: arayüzdeki "sahne" (kamera + görünüş); sekmeler, geçiş, oynatma. |
+| `src/settings.rs` | Çalışmalar arasında hatırlananlar (dil, birim, stil, pencere). |
 | `src/app/mod.rs` | `App`: bütün durum. |
 | `src/app/tools/` | Her araç bir dosya. `mod.rs`: `Tool` arayüzü ve `TOOLS` tablosu. |
 | `src/app/commands.rs` | Araç dışındaki her komut: menüler, sağ tık menüsü, kısayollar. |
+| `src/app/nav.rs`, `views.rs` | Kamerayı hareket ettirmek; Görünüm ve Kamera menüleri. |
 | `src/app/ui/` | Menü çubuğu, araç çubuğu, yan panel (`panels/`), durum çubuğu, iletişim kutuları. |
+| `src/model/push.rs` | İt/çek: `push(yüzey, mesafe, Pull::{Move, Keep, Stretch})`; kapalı kabuklar, engeller, `tidy`. |
+| `src/model/sweep.rs` | Yol izleme: `Path` ve `follow(profil, yol, xf)`. |
+| `src/model/corner.rs`, `settle.rs` | Köşe yuvarlama; taşınınca üst üste gelen yüzeylerin birleşmesi. |
+| `src/model/cross.rs` | Yüzey/yüzey kesişimi: `meet` iki yüzeyin ortak parçalarını verir, `Graph` onları ortak noktalarda böler. |
+| `src/model/solid.rs` | Katı mı (`flaw`), iki katının birleşimi, farkı, kesişimi (`combine`). |
+| `src/model/entity.rs` | Birlikte davranan parçalar: eğriler (`Edge::group`), yumuşak yüzeyler; gizleme ve yumuşatma. |
 | `src/app/snap.rs` | Yakalama ve seçme: işaretçi neyi gösteriyor. |
+| `src/app/infer.rs` | Çıkarımın hatırladığı referanslar, kilitler ve önerdiği doğrular. |
+| `src/app/marks.rs` | Çıkarımın gösterimi: işaretler, noktalı kılavuzlar, kilit. |
+| `src/app/selection.rs`, `visibility.rs` | Seçim ve bütün olarak seçilen birimler (`unit_at`); gizleme ve yumuşatma komutları. |
 | `src/app/grab.rs` | Taşı, döndür, ölçekle gibi araçların tuttuğu geometri; canlı önizleme ve kopyalama. |
 | `src/app/cage.rs` | `Cage`: seçimin kutusu; ölçekleme, aynalama ve taşımanın tutamaçları. |
+| `src/app/cutting.rs`, `sections.rs`, `inspector.rs` | Kesiştirme ve katı menüleri; kesit komutları ve adlandırma; katı denetimi penceresi. |
+| `src/app/notes.rs`, `organise.rs` | Ölçü ve metinlerin çizimi, seçilmesi, yazılması; etiket, ağaç ve birim komutları. |
 | `src/app/clipboard.rs` | Kes, kopyala, yapıştır, yerine yapıştır komutları. |
-| `src/app/tools/entry.rs` | Yazılan diziler (`5x`, `/5`), koordinatlar, açılar ve oranlar. |
+| `src/app/tools/shape.rs`, `still.rs` | Çizim araçlarının ortak başlangıcı, `Arc` ve ölçü çözümleme; önizleme sürerken işlemden önceki belge. |
+| `src/app/tools/entry.rs` | Yazılan diziler (`5x`, `/5`), açılar ve oranlar. |
+| `src/app/files.rs`, `recovery.rs` | Açma, kaydetme, son açılanlar; kaydedilmemiş çalışmanın kopyası ve çökmeden sonra kurtarma. |
+| `src/app/exports.rs`, `imports.rs` | Dışa ve içe aktarma menüleri, pencereleri; sürüklenip bırakılan dosyalar. |
+| `src/app/materials.rs`, `tools/skin.rs` | Malzeme seçme ve değiştirme; iğnelerle doku yerleştirme. |
 | `src/app/history.rs` | Belge değişikliği, geri alma, son değeri yeniden yazma. |
 | `src/app/input.rs`, `viewport.rs` | Klavye ve fare akışı; 3B görünüm ve çizim yardımcıları. |
-| `src/app/tests.rs` | Araçları penceresiz süren testler (`App::headless()`). |
+| `src/app/tests.rs`, `view_tests.rs` | Araçları penceresiz süren testler (`App::headless()`). |
 
 ## Koordinatlar
 
@@ -33,6 +66,8 @@
   göstermek için `app.dist(a, b)` ya da `frame.len(v)`, yazılanı uygulamak için `frame.along(yön, uzunluk)`.
 - Normaller matrisle değil `frame.normal` / `normal_matrix` ile taşınır (ters-devrik). Aynalı dönüşümde
   üçgen yönü ters döner: `Model::transform`, `Scene::add` ve `export` bunu düzeltir.
+- Paralel izdüşümde gözün **uzaklığı anlamsızdır** (`App::steady` onu modelin önüne çeker). Ekranda sabit boyda
+  bir şey için `camera.span(nokta, rect, piksel)`, görünürlük için `camera.sight(p)` kullan; `eye.distance(p)` kullanma.
 - `EPS` (köşe birleştirme) o anki modelin yerel birimindedir.
 
 ## Araç eklemek
@@ -50,10 +85,21 @@ Araç çubuğu, kısayol, yardım penceresi ve ipucu satırı kendiliğinden gel
 - Canlı önizleme: başta `app.doc.clone()` sakla, her harekette ondan yeniden üret, `app.touch_model()` çağır;
   bitince `app.commit(base)`, vazgeçince `app.restore(base)`. Seçimi dönüştüren araçlar bunun yerine
   `Grab` kullanır: `Grab::under`, `set(app, DAffine3)`, `finish`, `abandon`, `toggle_copy`.
+  Önizleme `Model::drag` ile yapılır, üst üste gelen yüzeyler ancak `finish` ile birleşir.
   Diziler için `place(app, &[DAffine3])` her dönüşüme bir kopya koyar; `again` aynısını yeniden yazılan değerle yapar.
 - `shift` basılınca, `alt` başka tuş ya da tıkla birleşmeden bırakılınca çağrılır; `ctrl` işlem sürerken
   basılınca, işlem yokken Alt gibi bırakılınca. `arrow(app, eksen)` ok tuşunu araca verir; `false` dönerse eksen kilitlenir.
+- `chosen` araç her seçildiğinde çağrılır. `segments(±1)` Ctrl + / Ctrl − ile yeni kenar sayısını verir; biten işlem
+  `24s` yazılmış gibi yenilenir.
+- `tick` her karede çağrılır; basılı tutulan fareyle sürekli hareket (yürüme) için `true` döndürüp yeni kare iste.
 - `snapping()` yakalamanın başlangıç noktasını, eksen önerisini ve yok sayılacak geometriyi bildirir.
+  `axes: true` olan araçta eksen, paralel, dik, uzantı önerileri ve bütün kilitler kendiliğinden çalışır;
+  `e.snap.p` zaten kilitli doğrunun üzerindedir.
+- Düzlemde çalışan araç noktayı `app.onto(e, &düzlem)` ile alır; düzlemin normalini oklar ve aşağı ok
+  (`app.lock_normal()`) ya da Shift (`e.snap.n`) belirler.
+- Üzerine tıklanan şey `app.unit_at(e.pos)` ile bütün olarak alınır (eğri, yumuşak yüzey) ve `tint_unit` ile boyanır.
+  `m.draw(segs, true)` çağrısı her seferinde bir eğri yapar; ayrı eğriler ayrı çağrılmalıdır.
+- Yazılan `[x;y;z]` ve `<x;y;z>` için `app.coordinates(text, from)` kullanılır.
 
 ### Bitmiş işlemin değerini yeniden yazmak
 
@@ -73,12 +119,69 @@ ayrılmadıysa yazılan uzunluk da son parçaya uygulanır.
 
 `src/app/ui/panels/panelim.rs` içinde bir `pub static SECTION: Section` (ad, `visible`, `show`) tanımla;
 `panels/mod.rs` içine `pub mod panelim;`, `ui/side.rs` içindeki `SECTIONS` listesine bir satır ekle.
+Pencere menüsündeki açma/kapama kendiliğinden gelir; başta katlı dursun istiyorsan `FOLDED` listesine de yaz.
 
 ## Menü öğesi ya da kısayol eklemek
 
 `commands.rs` içinde bir `command!(…)` satırı yaz (adlar, kısayollar, ne zaman etkin, ne yapar) ve
-`MENUS` ya da `CONTEXT` içine `Cmd(&ADI)` ekle. Kısayol kendiliğinden çalışır. `Ctrl`'süz harfler araç
+`MENUS` ya da `CONTEXT` içine `Cmd(&ADI)` ekle. Açık/kapalı durumu olan komutlar `toggle!(…)` ile yazılır ve
+menüde işaretlenir; `Entry::Sub(&Menu { … })` alt menü, `Entry::Tool(&INFO)` bir aracı koyar. Kısayol kendiliğinden çalışır. `Ctrl`'süz harfler araç
 tuşlarıyla çakışmamalı; bunu bir test denetler. Kısayol `enabled` koşuluna bakmaz, işlev boş seçime dayanmalı.
+
+## Görünüş
+
+- `Scene` yalnızca model, seçim ya da dış hat ayarı değişince yeniden kurulur; kamera hareketi GPU'ya yalnızca
+  `View`'i yollar. Dış hatlar, kenar başına saklanan iki yüzey normalinden gölgelendiricide seçilir.
+- Gölge haritası yalnızca gölge açıkken ve sahne ya da güneş değişince çizilir; kapatılınca dokusu bırakılır.
+- Yeni bir stil ayarı: `look.rs` içinde `Style` alanı (eksik ya da bozuk değer varsayılana döner), `panels/styles.rs`
+  içinde bir satır, `gl.rs` içinde kullanımı. Stil hem dosyada hem ayarlarda saklanır; sürüm artırmak gerekmez.
+
+## Malzemeler
+
+- Yüzeyde ve örnekte `Option<Paint>` durur. `Uv` konumun iki doğrusal işlevidir ve resim üzerindeki yeri **metre** olarak
+  verir; yüzey taşınınca `Paint::moved` ile birlikte taşınır. Yokluğu eksenlere hizalı demektir.
+  Bir modelin eksenlerini değiştiren işlem önce `Doc::pinned` çağırmalı, yoksa resimler yerinden oynar.
+- Resimler dosyada PNG/JPEG olarak gömülüdür; `Picture::new` dışında hiçbir yerde açılmaz, sınırlar oradadır.
+- Saydam yüzeyler ayrı listededir, uzaktan yakına sıralanıp en son çizilir.
+
+## Dosya biçimi eklemek
+
+- **Okuyucu** güvenilmez veriyle çalışır: sayılara, sıra numaralarına ve iç içe geçmeye güvenme, `Progress::at` ile ilerlemeyi
+  bildir (vazgeçme de oradan gelir), atlananı `Raw::skip` ile say. Yan dosyalar yalnızca `Beside::read` ile okunur.
+  `import/tests.rs` içindeki bozuk dosya sınamasına bir örnek ekle; `FUZZ=5000 cargo test damaged` uzun sürer.
+- **Yazıcı** `Tree` üzerinde gezer; düğümler tanım başına birdir, renk mirası çözülmüştür. Gidiş dönüş sınaması aynı dosyada.
+- Kaydedilmemiş her değişiklik `App::unsaved_change` çağırmalı (`commit` bunu yapar); kurtarma kopyası buna bakar.
+
+## Ölçüler, kılavuzlar, metinler
+
+- Bir `Anchor` son bilinen yerini (`p`) ve neye tutunduğunu (`Hold`: gruplardan geçen yol + köşeler) saklar. Belgedeki `p`
+  eski olabilir; göstermeden önce `doc.note_placed(tanım, &not)` ile güncelini al.
+- Bir köşeyi başka köşeye dönüştüren çekirdek işlemi bunu `Model::welded` içine yazmalı, yoksa ölçü bağını yitirir.
+- Yazı ekranda çizilir (`Scene::signs` → `paint_signs`), çizgiler modelle birlikte. Kesilip atılana tutunan ölçü gösterilmez.
+
+## Etiketler ve eksenler
+
+- Bir şeyin görünüp görünmediğini `app.sees_face`, `sees_inst`, `sees_note`, `sees_section` söyler: gizleme ve etiket birlikte.
+  Belgede gezerken `look.hidden` yanında `look.off`'a da bak.
+- Eksenleri değiştirmek dünyada hiçbir şeyi oynatmaz: düzenlenen tanım yeni koordinatlarda yazılır, `Doc::root` (ya da
+  örneklerin `xf`'i) karşılığını alır. Dünyaya geçişte `DAffine3::IDENTITY` değil `doc.xf()` / `doc.root()` ile başla.
+
+## Kesitler
+
+- Her `Def`'in kendi `Sections`'ı vardır; düzenlenen tanımınki `doc.sections`'tadır. En çok biri keser (`active`).
+  Bir düzlem kendi grubunu ve içindekileri keser: `Look::cuts` yukarıdan aşağı biriken dünya düzlemleridir.
+- Kesme gölgelendiricide değil `Scene::add` içinde yapılır. Böylece seçme, yakalama, gölge ve çizim aynı şeyi görür.
+  Modelin kendisine bakan kod (`app.doc.model`) kesilen kısmı da görür; gerekirse `app.cut_away(dünya noktası)` ile ele.
+- Dolgu yalnızca kapanan çizgiler içindir ve seçilemez. Her model ayrı ayrı doldurulur.
+  Dosya biçimleri kesite bakmadan bütün modeli yazar; PNG ekranda görüneni.
+- `Page::cuts` kesen düzlemlerin numaralarıdır (`Section::id`, belgede tektir; kopyalanan grup yenilerini alır).
+
+## Katı işlemleri
+
+- `solid::combine` iki yüzeyi kesişim çizgilerinden böler, her bölgeyi içeride, dışarıda ya da çakışık diye ayırır.
+  Sonucun kapalılığını ve hacim sınırlarını denetler, tutmazsa başka toleransla yeniden dener; hiçbiri tutmazsa hata verir,
+  açık bir sonuç döndürmez.
+- Gruplar ortak bir çerçeveye taşınıp işlenir; sonuç asıl grubun dönüşünü korur, ölçeğini korumaz.
 
 ## Çekirdek işlemi eklemek
 

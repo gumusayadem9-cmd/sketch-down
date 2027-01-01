@@ -1,8 +1,12 @@
 //! Everything around the viewport.
 
 mod dialogs;
+pub mod letters;
 pub mod menu;
 pub mod panels;
-mod side;
+mod rows;
+pub mod side;
 mod status;
-mod toolbar;
+mod tabs;
+pub mod toolbar;
+mod units;

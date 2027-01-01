@@ -6,7 +6,7 @@ use super::snap::Kind;
 use super::tools::Pointer;
 use crate::doc::{Doc, Inst};
 use crate::fold;
-use crate::frame::usable;
+use crate::frame::{Frame, usable};
 use crate::geom::EPS;
 use crate::model::{Face, Model};
 use crate::render::Item;
@@ -21,6 +21,8 @@ pub struct Grab {
     items: HashSet<Item>,
     pub verts: HashSet<u32>,
     pub insts: HashSet<u32>,
+    pub notes: HashSet<u32>,
+    sections: HashSet<u32>,
     xf: DAffine3,
     /// Leaves the originals behind.
     copy: bool,
@@ -38,17 +40,20 @@ impl Grab {
         if let Some((v, _)) = corner {
             return Some(Self { verts: HashSet::from([v]), ..Self::hold(app, HashSet::new()) });
         }
-        Self::of(app, app.item_at(e.pos).into_iter().collect())
+        Self::of(app, app.unit_at(e.pos))
     }
     pub fn of(app: &App, items: HashSet<Item>) -> Option<Self> {
         let g = Self::hold(app, items);
-        (!g.verts.is_empty() || !g.insts.is_empty()).then_some(g)
+        let held = !g.verts.is_empty() || !g.insts.is_empty() || !g.notes.is_empty() || !g.sections.is_empty();
+        held.then_some(g)
     }
     fn hold(app: &App, items: HashSet<Item>) -> Self {
         Self {
             base: app.doc.clone(),
             verts: app.item_verts(&items),
-            insts: Parts::of(&items).insts,
+            insts: app.unlocked(&Parts::of(&items).insts),
+            notes: app.movable_notes(&items),
+            sections: Parts::of(&items).sections,
             items,
             xf: DAffine3::IDENTITY,
             copy: false,
@@ -65,17 +70,26 @@ impl Grab {
     pub fn set(&mut self, app: &mut App, xf: DAffine3) {
         if !xf.abs_diff_eq(self.xf, 1e-9) {
             self.xf = xf;
-            self.apply(app);
+            self.apply(app, false);
         }
     }
-    fn apply(&self, app: &mut App) {
+    fn apply(&self, app: &mut App, last: bool) {
         app.doc = self.base.clone();
         // Geometry follows only where the instances can, so they never part.
         if !self.copy && app.doc.transform_insts(&self.insts, &self.xf) {
-            app.doc.model.transform(&self.verts, &self.xf);
+            app.doc.transform_sections(&self.sections, &self.xf);
+            let m = &mut app.doc.model;
+            if last { m.transform(&self.verts, &self.xf) } else { _ = m.drag(&self.verts, &self.xf) }
+            if !self.notes.is_empty() {
+                if last {
+                    app.doc.relink();
+                }
+                app.doc.transform_notes(&self.base, &self.notes, &self.xf);
+            }
         }
         app.touch_model();
-        app.stale_rest |= !self.insts.is_empty();
+        // An active plane cuts the groups here as well.
+        app.stale_rest |= !self.insts.is_empty() || !self.sections.is_empty();
     }
     /// Whether the transform leaves everything held with an extent. Corners that are
     /// not held may still be met: that is welding, and intended.
@@ -88,6 +102,12 @@ impl Grab {
     }
     /// Normals, in active coordinates, of the faces that would bend if this left them.
     pub fn limits(&self) -> Vec<DVec3> {
+        // A section plane is moved across itself.
+        if self.verts.is_empty() && self.insts.is_empty() && self.notes.is_empty() && let Some(i) = self.sections.iter().next() {
+            let f = Frame::new(self.base.xf());
+            let b = self.base.sections.list.get(*i as usize).map(|s| s.placed(&self.base.xf()).basis());
+            return b.into_iter().flat_map(|b| [b.u, b.v]).map(|v| f.local_normal(v)).collect();
+        }
         fold::limits(&self.base.model, &self.verts)
     }
     pub fn toggle_copy(&mut self, app: &mut App) {
@@ -101,7 +121,7 @@ impl Grab {
             let held = self.insts.iter().filter_map(|&i| self.base.insts.get(i as usize));
             self.ghost.extend(held.flat_map(|i| inst_edges(&self.base, i)));
         }
-        self.apply(app);
+        self.apply(app, false);
     }
     fn held_model(&self) -> Model {
         let p = Parts::of(&self.items);
@@ -122,7 +142,7 @@ impl Grab {
         app.lock = None;
         if self.copy {
             let mut taken = vec![DAffine3::IDENTITY];
-            let held = self.held_model();
+            let (held, notes) = (self.held_model(), self.base.loose_notes(&self.notes));
             app.doc = self.base.clone();
             for xf in at {
                 let free = taken.iter().all(|t| !t.abs_diff_eq(*xf, 1e-8));
@@ -130,14 +150,20 @@ impl Grab {
                     taken.push(*xf);
                     app.doc.model.append(&held, xf);
                     app.sel = app.doc.copy_insts(&self.insts, xf).into_iter().map(Item::Inst).collect();
+                    app.sel.extend(app.doc.put_notes(&notes, xf).into_iter().map(Item::Note));
+                    app.sel.extend(app.doc.copy_sections(&self.sections, xf).into_iter().map(Item::Section));
                 }
             }
             if let Some(xf) = taken[1..].last() {
                 app.sel.extend(coinciding(&app.doc.model, &held, xf));
             }
-        } else if self.base.model.edges().count() != app.doc.model.edges().count() {
-            // Welding renumbered things.
-            app.sel.clear();
+        } else {
+            self.apply(app, true);
+            let size = |m: &Model| (m.edges().count(), m.faces().count());
+            if size(&self.base.model) != size(&app.doc.model) {
+                // Welding and joining renumbered things.
+                app.sel.clear();
+            }
         }
         app.commit(std::mem::take(&mut self.base));
         app.offer_retype();
@@ -175,7 +201,7 @@ pub fn inst_edges(doc: &Doc, i: &Inst) -> Vec<(DVec3, DVec3)> {
 }
 pub fn model_edges(m: &Model, xf: &DAffine3) -> Vec<(DVec3, DVec3)> {
     let at = |v| xf.transform_point3(m.v(v));
-    m.edges().filter(|(_, e)| !e.soft).map(|(_, e)| (at(e.a), at(e.b))).collect()
+    m.edges().filter(|(_, e)| e.visible()).map(|(_, e)| (at(e.a), at(e.b))).collect()
 }
 
 /// The faces and edges of `m` that lie where those of `part` end up.

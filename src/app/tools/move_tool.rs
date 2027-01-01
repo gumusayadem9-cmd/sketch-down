@@ -1,6 +1,6 @@
 //! Moving, copying and arrays; also puts down component instances and pasted things.
 
-use super::entry::{Array, Coords};
+use super::entry::Array;
 use super::rotate::Turn;
 use super::{Pointer, Tool, ToolInfo};
 use crate::app::cage::Cage;
@@ -171,7 +171,7 @@ fn within(app: &App, e: &Pointer, from: DVec3, limits: &[DVec3]) -> DVec3 {
     let to_ray = || {
         let ray = app.ray(e.pos);
         match limits {
-            [n] => ray.plane(&Plane::new(w, *n)).filter(|t| *t > 0.0 && *t < 1e4).map(|t| ray.at(t)),
+            [n] => ray.plane(&Plane::new(w, *n)).filter(|t| *t > 0.0 && *t < app.camera.farthest()).map(|t| ray.at(t)),
             [n, m] => {
                 let d = n.cross(*m).normalize();
                 ray.closest_on_line(w, d).map(|s| w + d * s)
@@ -188,16 +188,11 @@ fn within(app: &App, e: &Pointer, from: DVec3, limits: &[DVec3]) -> DVec3 {
 /// A typed distance along the current move, or coordinates.
 fn displacement(app: &App, text: &str, from: DVec3, now: DVec3) -> Option<DVec3> {
     let f = app.frame();
-    let sum = |v: DVec3| (0..3).map(|i| f.along(AXES[i], v[i])).sum::<Option<DVec3>>();
-    match Coords::parse(app.unit, text) {
-        Some(Coords::Absolute(v)) => sum(v).map(|p| p - from),
-        Some(Coords::Relative(v)) => sum(v),
-        None => {
-            let dir = if now.length() > 1e-9 { now } else { app.lock.map_or(now, |i| AXES[i]) };
-            app.unit.parse(text).and_then(|l| f.along(dir, l))
-        }
-    }
-    .filter(|d| d.length() > 1e-6)
+    let to = app.coordinates(text, from).map(|p| p - from).or_else(|| {
+        let dir = if now.length() > 1e-9 { now } else { app.lock.map_or(now, |i| AXES[i]) };
+        app.unit.parse(text).and_then(|l| f.along(dir, l))
+    });
+    to.filter(|d| d.length() > 1e-6)
 }
 
 impl Tool for Move {
@@ -240,8 +235,9 @@ impl Tool for Move {
                         return;
                     }
                 }
+                let from = app.section_hold(e.pos).unwrap_or(e.snap.p);
                 if let Some(grab) = Grab::under(app, e) {
-                    self.start(app, grab, e.snap.p);
+                    self.start(app, grab, from);
                 }
             }
             State::Drag { from, mut grab, limits } => {
@@ -262,7 +258,7 @@ impl Tool for Move {
             }
             State::Place { what: Thing::Def(def), .. } => {
                 if app.doc.can_place(def) {
-                    app.edit_doc(|d| d.insts.push(Inst { def, xf: DAffine3::from_translation(e.snap.p) }));
+                    app.edit_doc(|d| d.insts.push(Inst::new(def, DAffine3::from_translation(e.snap.p))));
                     app.sel = HashSet::from([Item::Inst(app.doc.insts.len() as u32 - 1)]);
                 }
             }
@@ -383,7 +379,7 @@ impl Tool for Move {
     }
     fn snapping(&self) -> Snapping<'_> {
         match &self.state {
-            State::Drag { from, grab, .. } => Snapping { anchor: Some(*from), axes: true, held: Some(grab) },
+            State::Drag { from, grab, .. } => Snapping { anchor: Some(*from), axes: true, held: Some(grab), ..Default::default() },
             State::Turn(t) => t.snapping(),
             _ => Snapping::default(),
         }
@@ -393,7 +389,9 @@ impl Tool for Move {
             State::Drag { from, grab, .. } => {
                 let d = grab.xf().translation;
                 let along = (0..3).find(|&i| d.length() > 1e-9 && d.normalize().dot(AXES[i]).abs() > 1.0 - 1e-9);
-                app.seg(p, *from, *from + d, Stroke::new(1.5, along.map_or(PREVIEW, |i| AXIS_COLORS[i])));
+                let on = (*from + d).distance(e.snap.p) < 1e-9;
+                let c = if on { e.snap.line_color() } else { along.map_or(PREVIEW, |i| AXIS_COLORS[i]) };
+                app.seg(p, *from, *from + d, Stroke::new(if on && e.snap.via.locked { 3.8 } else { 1.8 }, c));
                 grab.draw_ghost(app, p);
                 let plus = if !grab.copying() { "" } else if self.copy == Copying::Stamp { "++ " } else { "+ " };
                 app.tip(p, e, &format!("{plus}{}", app.unit.fmt(app.frame().len(d))));
@@ -416,7 +414,7 @@ impl Tool for Move {
                 }
                 let boxed = self.boxed(app);
                 if app.sel.is_empty() && (e.snap.kind != Kind::End || boxed.is_some()) {
-                    app.item_at(e.pos).into_iter().for_each(|i| app.tint_item(p, i));
+                    app.tint_unit(p, &app.unit_at(e.pos));
                 }
                 if let Some((_, cage)) = boxed {
                     if self.draw_grips(app, p, &cage, e.pos) || app.sel.is_empty() {

@@ -20,20 +20,58 @@ cargo run --release -- ev.skd    # dosya aç
 
 | Tuş | Araç | |
 |---|---|---|
-| Boşluk | Seç | Çift tık: kenarlarıyla, üç tık: bağlı her şey, sürükle: kutu |
+| Boşluk | Seç | Çift tık: kenarlarıyla, üç tık: bağlı her şey, sürükle: kutu; Ctrl: ekle, Shift: ekle/çıkar, ikisi: çıkar |
+| Shift+Boşluk | Kement | Serbest çizgiyle ya da köşeleri tıklayarak seç |
 | L | Çizgi | Kapanan düzlemsel döngüler yüzey olur, yüzey üstündeki çizgi onu böler |
-| R / C | Dikdörtgen / Daire | Yüzeylerin üzerine de çizilir |
-| P | İt/Çek | Hacim, cep, delik; çift tık son mesafeyi tekrarlar |
+| R / C | Dikdörtgen / Daire | Yüzeylerin üzerine de çizilir; dikdörtgen kare ve altın orana yakalanır, Ctrl: merkezden |
+| A | 2 noktalı yay | Kenar ucunda teğet, iki kenar arasında çift tık: köşeyi yuvarla, Alt: teğet zincir |
+| P | İt/Çek | Hacim, cep, delik; çift tık son mesafeyi tekrarlar. Ctrl: asıl yüzeyi bırak, Alt: komşuları esnet |
+| | Yol İzle | Yolu seçip profili tıkla, ya da profili kenarlar boyunca götür, ya da Alt ile bir yüzeyin çevresini kullan |
 | M | Taşı | Seçim, köşe, kenar ya da yüzey; taşırken Ctrl: kopyala |
-| E / B / T | Silgi / Boya / Ölç | |
+| E | Silgi | Shift: gizle, Ctrl: yumuşat, Alt: geri göster ve sertleştir |
+| B | Boya | Kapalı gruplar da boyanır; Alt: renk al, Ctrl: bağlı aynı renkler, Shift: aynı renklerin hepsi |
+| T | Şerit metre | Ölçer; kenardan paralel, noktadan kılavuz bırakır. Ölçtükten sonra uzunluk yazarsan model ona göre ölçeklenir |
 | G / Ctrl+G | Bileşen / Grup yap | Çift tık: içini düzenle, Esc: çık, Ctrl+Shift+G: dağıt |
-| O / H / Z | Döndür / Kaydır / Tümünü göster | |
+| Q / S / F | Döndür / Ölçekle / Ofset | Aynala araç çubuğunda |
+| O / H / Z | Yörünge / Kaydır / Yakınlaştır | Z'de yaz: `35` derece ya da `50mm`; Shift+Z: tümünü göster |
 
-- **Kamera:** orta ya da sağ tuşla sürükle: döndür, Shift ile: kaydır, tekerlek: yakınlaş.
-- **Tam ölçü:** işlem sırasında yazıp Enter'a bas: `2,5` · `250cm` · dikdörtgende `3;4` · dairede `36s` (kenar sayısı).
+Araç çubuğunda ayrıca merkezden ve üç noktadan yay, dilim, çokgen, serbest çizim, döndürülmüş dikdörtgen, açıölçer,
+ölçülendirme, metin, eksenler ve 3B metin var.
+
+- **Kamera:** orta ya da sağ tuşla sürükle: çevresinde dön, Shift ile: kaydır, tekerlek: yakınlaş.
+  Kamera menüsünde standart görünümler, paralel ve iki noktalı perspektif, önceki görünüm, yürüme ve etrafa bakma.
+- **Görünüş:** sağdaki Stiller panelinde hazır stiller, röntgen, tel kafes, kenar ayarları (K: arka kenarlar);
+  Gölgeler panelinde tarih, saat ve konuma göre güneş; Sis.
+- **Sahneler:** kamera ve görünüşü sekme olarak saklar; Page Up / Page Down ile gez, oynat.
+- **Tam ölçü:** işlem sırasında yazıp Enter'a bas: `2,5` · `250cm` · dikdörtgende `3;4` · dairede `36s` (kenar sayısı) · yayda `2r` (yarıçap).
+  Daire, yay, çokgen ve serbest çizgide Ctrl + / Ctrl − kenar sayısını değiştirir.
   İşlem bittikten sonra da yeni bir ölçü yazıp düzeltebilirsin; başka bir işleme ya da araca geçene kadar geçerlidir.
-- **Eksen kilidi:** → X, ← Y, ↑ Z.
-- **Dosyalar:** `.skd` (JSON) kaydeder; STL (mm) ve OBJ olarak dışa aktarır.
+  `3' 6"` gibi ayak ve inç, çizerken ve taşırken `[x;y;z]` (nokta) ya da `<x;y;z>` (fark) da yazılabilir.
+- **Çıkarım:** bir noktanın, kenarın ya da yüzeyin üzerinde kısa bir süre durunca ona göre hizalama, paralel, dik,
+  uzantı ve daire merkezi önerilir. Shift o anki yönü ya da düzlemi basılı tutuldukça korur.
+- **Kilit:** → X, ← Y, ↑ Z, ↓ son gösterilen kenara paralel, sonra dik. İlk tıktan önce de basılabilir.
+- **Gizleme:** sağ tık → Gizle / Göster; Görünüm → Gizli geometri hepsini kesik çizgilerle gösterir.
+- **Malzemeler:** sağdaki panelde hazır desenler, renkler ve modeldekiler; "Düzenle" ile ad, opaklık, resim (PNG, JPEG) ve
+  resmin gerçek boyutu. Sağ tık → Doku → Konumlandır: iğnelerle taşı, döndür, boyutlandır.
+- **Dosyalar:** `.skd` (JSON) kaydeder. COLLADA, OBJ, glTF (`.glb`), STL ve DXF açar ve yazar; görünümü istenen boyda PNG
+  olarak, istenirse saydam arka planla kaydeder. Dosyalar pencereye sürüklenebilir.
+  Kaydedilmemiş çalışmanın iki dakikada bir kopyası alınır, program çökerse sonraki açılışta önerilir.
+- **Yüzeyleri kesiştir:** sağ tık → modelle, yalnızca seçimle ya da içinde bulunulan grupla; yüzeylerin buluştuğu
+  yerlere kenar çizer, hiçbir şey silmez.
+- **Katı araçları:** dış kabuk, birleştir, çıkar, kırp, kesiştir, böl. Kapalı grupları sırayla tıkla; katı olmayan
+  grup nedeni söylenerek geri çevrilir. Sağ tık → Katı denetimi delikleri ve fazla yüzeyli kenarları listeler ve gösterir.
+- **Kesit düzlemi:** bir yüzeye tıkla (oklar: eksene dik, Shift: yönü tut), Taşı ile ilerlet. Her grupta en çok bir düzlem
+  keser; çift tık açar kapatır. Sağ tık: ters çevir, görünümü hizala, kesitten grup oluştur. Sahneler hangi düzlemin
+  kestiğini de saklar; dolgu ve çizgi kalınlığı Stiller panelindedir.
+- **Kılavuzlar:** şerit metre ve açıölçer noktalı sonsuz doğrular bırakır; yakalanır, silinir, gizlenir. Düzen → Kılavuzları sil.
+- **Ölçü ve metin:** kenarı, daireyi ya da iki noktayı tıkla, sonra yerini göster. Ölçüler geometriyle birlikte değişir; tuttuğu
+  köşe yok olan kırmızı görünür. Metin aracı bir şeye oklu, boşluğa tıklayınca ekrana sabit yazı koyar; çift tık düzenler.
+- **3B metin:** programla gelen ya da sistemdeki yazı tiplerinden, delikleriyle kapalı bir bileşen yapar; tıkladığın yüzeye yaslanır.
+- **Eksenler:** başlangıcı, kırmızıyı ve yeşilin tarafını tıkla; çizim, yakalama ve yazılan noktalar yeni eksenlere uyar.
+  Yüzeye sağ tık → Eksenleri buna hizala; Görünüm → Eksenleri sıfırla.
+- **Etiketler:** sağdaki panelde görünürlük, renk ve klasör; Öğe Bilgisi'nden atanır. Kapalı etiket çizilmez, seçilmez, yakalanmaz.
+- **Ağaç:** grupların listesi: seç, adlandır, gizle, kilitle, sürükleyip başka grubun içine taşı.
+- **Birimler:** Ayarlar → Birimler ve adımlar: biçim (ondalık, fit ve inç), duyarlık, uzunluk ve açı adımı.
 
 ## Grup ve bileşen
 
@@ -49,10 +87,15 @@ Sağdaki listeden bir bileşene tıklayınca yeni kopyası yerleştirilir. "Bağ
 |---|---|
 | `src/model.rs` | Geometri çekirdeği: köşe/kenar/yüzey, bölme, it/çek, silme, dönüştürme |
 | `src/doc.rs` | Gruplar, bileşenler, dosya biçimi |
+| `src/note.rs`, `tags.rs`, `fonts.rs` | Kılavuz, ölçü ve metinler; etiketler; yazı tiplerinden harf çizgileri |
+| `src/section.rs` | Kesit düzlemleri: kesit çizgileri ve dolgusu |
 | `src/frame.rs`, `geom.rs` | Yerel ve dünya koordinatları; düzlem, ışın, üçgenleme |
-| `src/render.rs`, `camera.rs` | OpenGL çizimi, kamera |
+| `src/render.rs`, `gl.rs`, `camera.rs` | Çizilecek sahne, OpenGL, kamera |
+| `src/look.rs`, `sun.rs`, `page.rs` | Stil, gölge, sis; güneş; kayıtlı sahneler |
 | `src/app/` | Araçlar, yakalama, menüler, paneller |
-| `src/units.rs`, `export.rs`, `icons.rs` | Birimler, dışa aktarma, simge çizimi |
+| `src/material.rs` | Malzemeler, resimler ve yüzeydeki yerleri |
+| `src/import.rs`, `export.rs` | Başka programların dosyaları |
+| `src/units.rs`, `icons.rs` | Birimler, simge çizimi |
 
 Ayrıntılar, yeni araç ya da panel ekleme: [docs/MIMARI.md](docs/MIMARI.md).
 
@@ -63,4 +106,8 @@ cargo test --release -- --ignored --nocapture speed   # hız ölçümü
 
 ## Henüz yok
 
-Döndürme ve ölçekleme aracı (dosya biçimi ve çekirdek hazır, aracı henüz yok), ofset, yay, doku, `.skp` içe aktarma.
+`.skp` içe aktarma.
+
+---
+
+SketchUp, Trimble Inc.'in ticari markasıdır. Bu proje Trimble ile bağlantılı değildir ve onun tarafından onaylanmamıştır.

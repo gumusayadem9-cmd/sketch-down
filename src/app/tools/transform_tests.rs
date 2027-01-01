@@ -4,6 +4,7 @@ use super::{ToolInfo, flip, move_tool, offset, rotate, scale};
 use crate::app::App;
 use crate::app::snap::Kind;
 use crate::app::tests::{cube, near, size, skewed};
+use crate::camera::Projection;
 use crate::doc::Doc;
 use crate::render::Item;
 use eframe::egui::Context;
@@ -36,14 +37,21 @@ fn solid(app: &App, volume: f64) {
 fn corners(app: &App) -> Vec<DVec3> {
     app.doc.model.verts().map(|(_, p)| app.frame().world(p)).collect()
 }
-/// The box, and the box within the skewed group, everything selected. With the volume in the world.
-fn both() -> [(App, f64); 2] {
-    let mut a = cube();
-    let mut b = skewed();
-    b.open_group(0);
-    a.select_all();
-    b.select_all();
-    [(a, 8.0), (b, 6.0)]
+/// The box, and the box within the skewed group, everything selected, in perspective and in
+/// parallel projection. With the volume in the world.
+fn both() -> Vec<(App, f64)> {
+    let make = |parallel: bool| {
+        let (mut a, mut b) = (cube(), skewed());
+        b.open_group(0);
+        for app in [&mut a, &mut b] {
+            app.select_all();
+            if parallel {
+                app.set_projection(Projection::Parallel);
+            }
+        }
+        [(a, 8.0), (b, 6.0)]
+    };
+    [false, true].into_iter().flat_map(make).collect()
 }
 /// The box as a group within the skewed group, selected.
 fn nested() -> App {
@@ -549,7 +557,13 @@ fn faces_stay_flat_unless_folding_is_asked_for() {
 
 #[test]
 fn box_grips_and_handles() {
-    let mut app = nested();
+    for p in [Projection::Perspective, Projection::Parallel] {
+        let mut app = nested();
+        app.set_projection(p);
+        use_grips(app);
+    }
+}
+fn use_grips(mut app: App) {
     app.sel.clear();
     app.with(&move_tool::INFO);
     // Hovering is enough for the box to offer them.

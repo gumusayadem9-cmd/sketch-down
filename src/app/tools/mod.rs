@@ -3,24 +3,40 @@
 //! Points and directions a tool sees are in the coordinates of the group being
 //! edited; lengths shown or typed are world lengths (see `Frame`).
 
+mod arc;
+mod arc2;
 mod circle;
+pub mod axes;
+pub mod dimension;
 mod entry;
 mod erase;
 mod flip;
+mod follow_me;
+mod freehand;
+pub mod lasso;
+pub mod letters;
 mod line;
 mod measure;
 pub mod move_tool;
 pub mod navigate;
 pub mod paint;
 mod offset;
+pub mod protractor;
 mod push_pull;
 pub mod rect;
 mod rotate;
+mod rotated_rect;
 mod scale;
+pub mod section;
 pub mod select;
 mod shape;
+pub mod skin;
+pub mod solid;
+mod still;
 #[cfg(test)]
 mod transform_tests;
+pub mod text;
+pub mod walk;
 
 use super::snap::{Snap, Snapping};
 use super::App;
@@ -29,11 +45,17 @@ use eframe::egui::{CursorIcon, Key, Modifiers, Painter, Pos2};
 
 /// The toolbar, top to bottom; the inner lists are its sections.
 pub static TOOLS: &[&[&ToolInfo]] = &[
-    &[&select::INFO],
-    &[&line::INFO, &rect::INFO, &circle::INFO],
-    &[&push_pull::INFO, &move_tool::INFO, &rotate::INFO, &scale::INFO, &flip::INFO, &offset::INFO, &erase::INFO],
-    &[&paint::INFO, &measure::INFO],
-    &[&navigate::ORBIT, &navigate::PAN],
+    &[&select::INFO, &lasso::INFO],
+    &[&line::INFO, &freehand::INFO],
+    &[&rect::INFO, &rotated_rect::INFO, &circle::INFO, &circle::POLYGON],
+    &[&arc2::INFO, &arc::CENTRE, &arc::THREE, &arc::PIE],
+    &[&push_pull::INFO, &follow_me::INFO, &move_tool::INFO, &rotate::INFO, &scale::INFO, &flip::INFO, &offset::INFO, &erase::INFO],
+    &[&paint::INFO, &skin::INFO],
+    &[&measure::INFO, &protractor::INFO, &dimension::INFO, &text::INFO, &axes::INFO, &letters::INFO],
+    &[&solid::SHELL, &solid::UNION, &solid::SUBTRACT, &solid::TRIM, &solid::INTERSECT, &solid::SPLIT],
+    &[&section::INFO],
+    &[&navigate::ORBIT, &navigate::PAN, &navigate::ZOOM, &navigate::ZOOM_WINDOW],
+    &[&walk::POSITION, &walk::WALK, &navigate::LOOK],
 ];
 
 /// How a tool is presented and created.
@@ -86,8 +108,19 @@ pub trait Tool {
     fn retyped(&mut self, _app: &mut App, _text: &str) -> bool {
         false
     }
-    /// Ctrl was tapped.
+    /// The tool was picked, or picked again; what its modifiers toggled goes back to normal.
+    fn chosen(&mut self, _app: &mut App) {}
+    /// Called on every frame, `dt` seconds after the last. True asks for another frame soon.
+    fn tick(&mut self, _app: &mut App, _e: &Pointer, _dt: f64) -> bool {
+        false
+    }
+    /// Ctrl was tapped. While an operation runs, a second call takes the change back.
     fn ctrl(&mut self, _app: &mut App) {}
+    /// Changes the number of segments curves are drawn with, and returns the new one.
+    /// The finished operation is then given it as if `24s` had been typed.
+    fn segments(&mut self, _by: i32) -> Option<usize> {
+        None
+    }
     /// Alt was tapped.
     fn alt(&mut self, _app: &mut App) {}
     /// Shift went down.
@@ -141,12 +174,15 @@ impl App {
     }
     pub fn set_tool(&mut self, info: &'static ToolInfo) {
         if self.tool_is(info) {
+            self.with_tool(|t, app| t.chosen(app));
             return;
         }
         if let Some(i) = self.tools.iter().position(|t| std::ptr::eq(t.0, info)) {
             self.cancel();
             self.active = i;
+            self.infer.lines = Default::default();
             self.note.clear();
+            self.with_tool(|t, app| t.chosen(app));
         }
     }
     /// Switches to a tool that is already in the middle of something.

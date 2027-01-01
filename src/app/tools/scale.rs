@@ -5,11 +5,11 @@ use super::{Pointer, Tool, ToolInfo};
 use crate::app::App;
 use crate::app::cage::Cage;
 use crate::app::grab::Grab;
+use crate::app::selection::Pick;
 use crate::app::snap::Snapping;
 use crate::geom::Plane;
 use eframe::egui::{Color32, Key, Painter, Pos2, Rect, Stroke, StrokeKind, vec2};
 use glam::{DAffine3, DVec3};
-use std::collections::HashSet;
 
 pub static INFO: ToolInfo = ToolInfo {
     tr: "Ölçekle",
@@ -238,9 +238,11 @@ impl Tool for Scale {
             let handle = Handle { cage, grip, centre: self.centre.on, uniform: self.uniform.on };
             let Some(grab) = Grab::of(app, app.sel.clone()) else { return };
             self.op = Some(Op { handle, grab: Box::new(grab), by: DVec3::ONE });
-        } else if let Some(i) = app.item_at(e.pos) {
-            app.sel = HashSet::from([i]);
-            app.stale = true;
+        } else {
+            let unit = app.unit_at(e.pos);
+            if !unit.is_empty() {
+                app.pick(unit, Pick::Replace);
+            }
         }
     }
     fn moved(&mut self, app: &mut App, e: &Pointer) {
@@ -307,10 +309,8 @@ impl Tool for Scale {
     }
     fn overlay(&self, app: &App, p: &Painter, e: &Pointer) {
         let Some(op) = &self.op else {
-            if Self::hover(app, e.pos).1.is_none()
-                && let Some(i) = app.item_at(e.pos)
-            {
-                app.tint_item(p, i);
+            if Self::hover(app, e.pos).1.is_none() {
+                app.tint_unit(p, &app.unit_at(e.pos));
             }
             return;
         };

@@ -11,6 +11,9 @@ impl App {
     /// Records a change that has already been made; `before` is the state to go back to.
     pub fn commit(&mut self, before: Doc) {
         self.undo.push(before);
+        self.doc.relink();
+        self.doc.model.group_curves();
+        self.infer.release_down();
         self.redo.clear();
         self.retypable = false;
         let mut total = 0;
@@ -20,7 +23,7 @@ impl App {
         });
         let drop = self.undo.len() - keep.count().max(1);
         self.undo.drain(..drop);
-        self.dirty = true;
+        self.unsaved_change();
         self.touch();
     }
     /// One undoable change of the active model.
@@ -43,18 +46,22 @@ impl App {
         let (m, n) = (&self.doc.model, self.doc.insts.len());
         self.sel.retain(|i| match i {
             Item::Inst(i) => (*i as usize) < n,
+            Item::Note(i) => (*i as usize) < self.doc.notes.len(),
+            Item::Section(i) => (*i as usize) < self.doc.sections.list.len(),
             Item::Outside => false,
             Item::Edge(e) => m.edge(*e).is_some(),
             Item::Face(f) => m.face(*f).is_some(),
         });
         self.stale = true;
         self.stale_rest = true;
+        self.inspector.iter_mut().for_each(|i| i.stale = true);
     }
     /// Cheaper than `touch` for live previews that change the active model only.
     pub fn touch_model(&mut self) {
         self.stale = true;
         // Other copies of the component follow live.
         self.stale_rest |= self.doc.edits_elsewhere();
+        self.inspector.iter_mut().for_each(|i| i.stale = true);
     }
     /// Another definition became active, so item numbers mean something else.
     pub fn reframe(&mut self) {
@@ -67,7 +74,7 @@ impl App {
         let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
         if let Some(m) = from.pop() {
             to.push(std::mem::replace(&mut self.doc, m));
-            self.dirty = true;
+            self.unsaved_change();
             self.reframe();
         }
     }
@@ -76,6 +83,7 @@ impl App {
         self.with_tool(|t, app| t.cancel(app));
         self.typed.clear();
         self.lock = None;
+        self.infer.forget();
         self.retypable = false;
     }
     /// Called by a tool right after committing an operation whose value may still be

@@ -167,7 +167,7 @@ impl Camera {
         let (lo, hi) = bounds.unwrap_or_default();
         let (mid, rad) = ((lo + hi) * 0.5, lo.distance(hi) * 0.5);
         if self.parallel() {
-            let (d, pad) = (self.depth(mid), rad + 10.0 * self.height);
+            let (d, pad) = (self.depth(mid), rad + 50.0 * self.height);
             (d - pad, d + pad)
         } else {
             let d = self.eye.distance(mid);

@@ -263,6 +263,12 @@ void main(){
   }
   if (dp < 0.0 && dq > 0.0) p = mix(p, q, dp/(dp-dq)+1e-5);
   else if (dq < 0.0 && dp > 0.0) q = mix(q, p, dq/(dq-dp)+1e-5);
+  if (eye.w < 0.5) {
+    // Depth is linear here, so an end moved to the far plane must move along the line as well.
+    float fp = p.w*0.9999-p.z, fq = q.w*0.9999-q.z;
+    if (fp < 0.0 && fq > 0.0) p = mix(p, q, fp/(fp-fq));
+    else if (fq < 0.0 && fp > 0.0) q = mix(q, p, fq/(fq-fp));
+  }
   vec2 d = (q.xy/q.w - p.xy/p.w)*size*0.5;
   len = length(d);
   d = len > 1e-6 ? d/len : vec2(1.0,0.0);
@@ -281,7 +287,8 @@ void main(){
   r.xy += (vec2(-d.y,d.x)*reach*s + (end ? d : -d)*cap) * 2.0/size * r.w;
   // A face falling away steeply from its far edge rises above the inner half of the line,
   // which has to be pulled in front of it by as much.
-  float steep = 1.0;
+  // Marks of the selection come in front of any outline they coincide with.
+  float steep = bias > 0.0 && w > 2.0 ? 2.6 : 1.0;
   if (bias > 0.0) {
     vec3 v = normalize(eye.xyz - a*eye.w);
     for (int i = 0; i < 2; i++) {

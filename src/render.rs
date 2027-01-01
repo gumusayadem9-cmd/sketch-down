@@ -166,7 +166,7 @@ impl Scene {
     }
 
     pub fn highlight(&mut self, a: DVec3, b: DVec3) {
-        line(&mut self.lines, a, b, LineLook::fixed(SELECTED, 1.6));
+        line(&mut self.lines, a, b, LineLook::fixed(SELECTED, 2.2));
     }
 
     /// Adds a model placed by `xf`; `owner` is `None` for the active one, whose parts are individually pickable.

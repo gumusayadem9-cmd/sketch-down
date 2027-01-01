@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::app::organise::Naming;
-use crate::doc::Doc;
+use crate::doc::{Doc, Refusal, SolidOp};
 use crate::page::Page;
 use crate::render::Item;
 
@@ -402,4 +402,59 @@ fn letters_stand_on_what_they_are_put_on() {
     let xf = app.doc.xf() * app.doc.insts[0].xf;
     near(xf.matrix3.determinant(), 1.0);
     near(xf.transform_vector3(DVec3::Z).distance(DVec3::Z), 0.0);
+}
+
+#[test]
+fn section_planes_have_tags_and_follow_axes_and_scenes() {
+    let mut app = two_groups();
+    app.place_section(dvec3(0., 0., 1.5), DVec3::Z);
+    app.naming = None;
+    app.tag_anew();
+    let id = app.doc.tags.list[0].id;
+    assert_eq!(app.doc.sections.list[0].tag, id);
+    app.rebuild();
+    assert_eq!(app.scene.planes.len(), 1);
+    app.add_page();
+
+    app.edit_tags(|t| t.tag_mut(id, |t| t.visible = false));
+    app.rebuild();
+    assert!(app.scene.planes.is_empty() && app.sel.is_empty(), "not shown");
+    assert!(app.cut_away(dvec3(1., 1., 1.9)), "and cutting all the same, like a hidden one");
+    app.edit_doc(|d| d.set_cuts(&[]));
+
+    // Other axes leave the plane where it is in the world.
+    let was = app.doc.planes(true).len();
+    app.edit_doc(|d| d.set_axes(&DAffine3::from_rotation_translation(DQuat::from_rotation_x(0.5), dvec3(1., 2., 3.))));
+    app.edit_tags(|t| t.tag_mut(id, |t| t.visible = true));
+    let planes = app.doc.planes(false);
+    assert_eq!((was, planes.len()), (0, 1));
+    near(planes[0].pl.n.distance(DVec3::Z), 0.0);
+    near(planes[0].pl.d, 1.5);
+
+    // The scene had it cutting.
+    app.go_page(0);
+    assert_eq!(app.doc.cuts(), [app.doc.sections.list[0].id]);
+    app.edit_doc(|d| d.remove_tag(id));
+    assert_eq!(app.doc.sections.list[0].tag, 0);
+}
+
+#[test]
+fn solids_keep_the_first_tag_and_leave_locked_groups_alone() {
+    let mut app = two_groups();
+    app.edit_doc(|d| d.transform_insts(&HashSet::from([1]), &DAffine3::from_translation(dvec3(-1.5, 0.5, 0.5))));
+    only(&mut app, 1);
+    app.tag_anew();
+    let id = app.doc.tags.list[0].id;
+    only(&mut app, 0);
+    app.lock_selected(true);
+    let before = app.doc.insts.clone();
+    app.delete();
+    assert_eq!(app.sel, HashSet::from([Item::Inst(0)]), "still there and still selected");
+    assert_eq!(app.doc.solid_op(SolidOp::Union, &[1, 0], "x"), Err((Some(0), Refusal::Locked)));
+    assert_eq!(app.doc.insts, before);
+    only(&mut app, 0);
+    app.lock_selected(false);
+    let new = app.doc.solid_op(SolidOp::Union, &[1, 0], "x").unwrap();
+    assert_eq!((new.len(), app.doc.insts[new[0]].tag), (1, id));
+    near(app.world_volume(), 8.5);
 }

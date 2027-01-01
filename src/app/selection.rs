@@ -188,11 +188,12 @@ impl App {
     }
     pub fn delete(&mut self) {
         self.cancel();
-        let p = Parts::of(&std::mem::take(&mut self.sel));
+        let p = Parts::of(&self.sel);
         if p.faces.is_empty() && p.edges.is_empty() && self.unlocked(&p.insts).is_empty() && p.notes.is_empty() && p.sections.is_empty() {
             self.note_locked(&p.insts);
             return;
         }
+        self.sel.clear();
         self.edit_doc(|d| {
             d.model.erase_faces(p.faces);
             d.model.erase_edges(&p.edges);

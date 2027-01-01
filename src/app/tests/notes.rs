@@ -431,3 +431,36 @@ fn labels_say_what_they_point_at() {
     (crate::app::notes::MEASURED.run)(&mut app, &Context::default());
     says(&mut app, &["2.000 m"]);
 }
+
+#[test]
+fn what_is_cut_away_is_not_measured() {
+    let mut app = measured();
+    app.rebuild();
+    assert_eq!(app.scene.signs.len(), 1);
+    app.place_section(dvec3(0., 0., 1.), DVec3::Z);
+    app.naming = None;
+    app.rebuild();
+    assert!(app.scene.signs.is_empty(), "both ends are gone");
+    assert!(!app.doc.notes[0].lost(), "but it still knows them");
+    let corner = app.project(dvec3(0., 0., 2.)).unwrap();
+    assert!(!app.pointer(corner, Modifiers::NONE).snap.kind.point(), "nor is the corner snapped to");
+    app.select_none();
+    app.toggle_cut(0);
+    app.rebuild();
+    assert_eq!(app.scene.signs.len(), 1);
+
+    // The same with a plane inside the group that is measured from outside.
+    app.step(true);
+    app.step(true);
+    let faces: HashSet<u32> = app.doc.model.faces().map(|f| f.0).collect();
+    app.sel = faces.into_iter().map(Item::Face).chain(app.doc.model.edges().map(|e| Item::Edge(e.0))).collect();
+    app.make_group(false);
+    app.rebuild();
+    assert_eq!(app.scene.signs.len(), 1);
+    app.open_group(0);
+    app.place_section(dvec3(0., 0., 1.), DVec3::Z);
+    app.naming = None;
+    app.exit_group();
+    app.rebuild();
+    assert!(app.scene.signs.is_empty() && app.rest.signs.is_empty());
+}

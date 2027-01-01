@@ -299,10 +299,7 @@ impl App {
         let ending = p.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
         match &ending[..] {
             "skd" => self.request(Pending::File(p), ctx),
-            "png" | "jpg" | "jpeg" => {
-                self.load_picture(&p);
-                self.set_tool(&super::tools::paint::INFO);
-            }
+            "png" | "jpg" | "jpeg" => self.picture_material(&p),
             _ if Kind::of(&p).is_some() => self.import(p, ctx),
             _ => self.note = self.t("Bu tür dosya açılamıyor", "Files of this kind cannot be opened").into(),
         }
@@ -372,6 +369,20 @@ mod tests {
         let i = a.doc.insts.last().unwrap();
         let world = a.doc.xf() * i.xf;
         assert!(world.abs_diff_eq(glam::DAffine3::IDENTITY, 1e-9));
+    }
+
+    #[test]
+    fn a_dropped_picture_is_a_new_material() {
+        let p = std::env::temp_dir().join(format!("sketch-down-çam-{}.png", std::process::id()));
+        std::fs::write(&p, &crate::material::stock::get(1).unwrap().texture.as_ref().unwrap().image.bytes).unwrap();
+        let mut a = App::headless();
+        let before = a.color;
+        a.take_file(p.clone(), &Context::default());
+        std::fs::remove_file(&p).unwrap();
+        let m = a.doc.material(a.color.unwrap().id().unwrap()).unwrap();
+        assert!(m.name.starts_with("sketch-down-çam") && m.texture.is_some() && a.color != before);
+        a.step(true);
+        assert_eq!(a.doc.materials.iter().count(), 0);
     }
 
     #[test]

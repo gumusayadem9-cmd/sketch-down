@@ -7,6 +7,12 @@
 | `src/model.rs` | Çekirdek. Tek bir `Model`: birleşik köşeler, kenarlar, delikli düzlemsel yüzeyler. Arayüzü bilmez. |
 | `src/doc.rs` | `Doc`: tanımlar (`Def`), örnekleri (`Inst { def, xf }`) ve düzenlenmekte olan tanım. Dosya biçimi. |
 | `src/doc/clip.rs` | `Clip`: kopyalanan parça. `Doc::copy` / `Doc::paste`; bileşenler dosyalar arasında `Def::id` ile tanınır. |
+| `src/doc/paint.rs`, `tree.rs` | Belgenin malzemeleri; belgenin tanım ağacı olarak görünüşü (`Doc::tree`, dışa aktarma için) ve tanımlardan belge kurma (`assemble`, `bring_in`). |
+| `src/material.rs`, `material/` | `Paint` (renk ya da malzeme + resmin yeri `Uv`), `Material`, denetlenerek açılan `Picture`, hazır malzemeler (`stock.rs`). |
+| `src/export.rs`, `export/` | Her biçim bir dosya: `write(&Tree, …)`. Ortak parçalar (`Coats`, üçgenler, düz normaller) `export.rs` içinde. |
+| `src/import.rs`, `import/` | Her biçim bir okuyucu: bayt → `Raw`. `build.rs` ondan belge kurar: kaynaştırma, yön, düzlem birleştirme. |
+| `src/model/build.rs`, `skin.rs` | Hazır köşe/kenar/yüzeylerden `Model`; resimlerin yüzeyle birlikte hareketi. |
+| `src/gl/shot.rs` | Görünümün istenen boyda resmi. |
 | `src/offset.rs` | 2B öteleme: `region` (delikli bölge) ve `chain` (açık zincir). Modeli bilmez. |
 | `src/fold.rs` | Taşınan köşelerin, komşu yüzeyleri katlamadan gidebileceği yönler. |
 | `src/frame.rs` | `Frame`: düzenlenen grubun koordinatları ile dünya arasındaki dönüşüm. |
@@ -34,6 +40,9 @@
 | `src/app/clipboard.rs` | Kes, kopyala, yapıştır, yerine yapıştır komutları. |
 | `src/app/tools/shape.rs`, `still.rs` | Çizim araçlarının ortak başlangıcı, `Arc` ve ölçü çözümleme; önizleme sürerken işlemden önceki belge. |
 | `src/app/tools/entry.rs` | Yazılan diziler (`5x`, `/5`), açılar ve oranlar. |
+| `src/app/files.rs`, `recovery.rs` | Açma, kaydetme, son açılanlar; kaydedilmemiş çalışmanın kopyası ve çökmeden sonra kurtarma. |
+| `src/app/exports.rs`, `imports.rs` | Dışa ve içe aktarma menüleri, pencereleri; sürüklenip bırakılan dosyalar. |
+| `src/app/materials.rs`, `tools/skin.rs` | Malzeme seçme ve değiştirme; iğnelerle doku yerleştirme. |
 | `src/app/history.rs` | Belge değişikliği, geri alma, son değeri yeniden yazma. |
 | `src/app/input.rs`, `viewport.rs` | Klavye ve fare akışı; 3B görünüm ve çizim yardımcıları. |
 | `src/app/tests.rs`, `view_tests.rs` | Araçları penceresiz süren testler (`App::headless()`). |
@@ -116,6 +125,21 @@ tuşlarıyla çakışmamalı; bunu bir test denetler. Kısayol `enabled` koşulu
 - Gölge haritası yalnızca gölge açıkken ve sahne ya da güneş değişince çizilir; kapatılınca dokusu bırakılır.
 - Yeni bir stil ayarı: `look.rs` içinde `Style` alanı (eksik ya da bozuk değer varsayılana döner), `panels/styles.rs`
   içinde bir satır, `gl.rs` içinde kullanımı. Stil hem dosyada hem ayarlarda saklanır; sürüm artırmak gerekmez.
+
+## Malzemeler
+
+- Yüzeyde ve örnekte `Option<Paint>` durur. `Uv` konumun iki doğrusal işlevidir ve resim üzerindeki yeri **metre** olarak
+  verir; yüzey taşınınca `Paint::moved` ile birlikte taşınır. Yokluğu eksenlere hizalı demektir.
+- Resimler dosyada PNG/JPEG olarak gömülüdür; `Picture::new` dışında hiçbir yerde açılmaz, sınırlar oradadır.
+- Saydam yüzeyler ayrı listededir, uzaktan yakına sıralanıp en son çizilir.
+
+## Dosya biçimi eklemek
+
+- **Okuyucu** güvenilmez veriyle çalışır: sayılara, sıra numaralarına ve iç içe geçmeye güvenme, `Progress::at` ile ilerlemeyi
+  bildir (vazgeçme de oradan gelir), atlananı `Raw::skip` ile say. Yan dosyalar yalnızca `Beside::read` ile okunur.
+  `import/tests.rs` içindeki bozuk dosya sınamasına bir örnek ekle; `FUZZ=5000 cargo test damaged` uzun sürer.
+- **Yazıcı** `Tree` üzerinde gezer; düğümler tanım başına birdir, renk mirası çözülmüştür. Gidiş dönüş sınaması aynı dosyada.
+- Kaydedilmemiş her değişiklik `App::unsaved_change` çağırmalı (`commit` bunu yapar); kurtarma kopyası buna bakar.
 
 ## Çekirdek işlemi eklemek
 

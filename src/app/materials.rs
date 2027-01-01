@@ -135,8 +135,7 @@ impl App {
         self.edit_doc(crate::doc::Doc::drop_unused_materials);
     }
 
-    /// Gives the chosen material a picture from a file.
-    pub fn load_picture(&mut self, path: &Path) {
+    fn read_picture(&mut self, path: &Path) -> Option<Arc<Picture>> {
         let read = || {
             if std::fs::metadata(path).map_err(|_| Refused::Unreadable)?.len() > MOST_BYTES as u64 {
                 return Err(Refused::TooLarge);
@@ -145,24 +144,38 @@ impl App {
             Picture::new(&path.file_name().unwrap_or_default().to_string_lossy(), bytes)
         };
         match read() {
-            Ok(image) => {
-                let image = Arc::new(image);
-                if self.color.is_none() {
-                    self.new_material();
-                }
-                self.materials.step = None;
-                self.change_material(|m| {
-                    let width = m.texture.as_ref().map_or(1.0, |t| t.size[0]);
-                    m.color = image.average;
-                    m.texture = Some(Texture::new(image, width));
-                });
-                self.materials.step = None;
-            }
+            Ok(image) => return Some(Arc::new(image)),
             Err(Refused::TooLarge) => self.note = self.t("Resim çok büyük", "The picture is too large").into(),
             Err(Refused::Unreadable) => {
                 self.note = self.t("Resim okunamadı (PNG ya da JPEG olmalı)", "Could not read the picture (PNG or JPEG)").into();
             }
         }
+        None
+    }
+    /// Gives the chosen material a picture from a file.
+    pub fn load_picture(&mut self, path: &Path) {
+        let Some(image) = self.read_picture(path) else { return };
+        if self.color.is_none() {
+            self.new_material();
+        }
+        self.materials.step = None;
+        self.change_material(|m| {
+            let width = m.texture.as_ref().map_or(1.0, |t| t.size[0]);
+            m.color = image.average;
+            m.texture = Some(Texture::new(image, width));
+        });
+        self.materials.step = None;
+    }
+    /// A new material that shows a picture, ready to paint with.
+    pub fn picture_material(&mut self, path: &Path) {
+        self.cancel();
+        let Some(image) = self.read_picture(path) else { return };
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        let mut m = Material::new(self.doc.materials.free_name(&name), image.average);
+        m.texture = Some(Texture::new(image, 1.0));
+        self.commit(self.doc.clone());
+        let id = self.add_material(m);
+        self.choose_paint(Some(Paint::of(id)));
     }
     pub fn ask_picture(&mut self) {
         if let Some(p) = rfd::FileDialog::new().add_filter("PNG, JPEG", &["png", "jpg", "jpeg"]).pick_file() {

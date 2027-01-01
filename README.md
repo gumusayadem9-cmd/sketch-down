@@ -50,7 +50,11 @@ Araç çubuğunda ayrıca merkezden ve üç noktadan yay, dilim, çokgen, serbes
   uzantı ve daire merkezi önerilir. Shift o anki yönü ya da düzlemi basılı tutuldukça korur.
 - **Kilit:** → X, ← Y, ↑ Z, ↓ son gösterilen kenara paralel, sonra dik. İlk tıktan önce de basılabilir.
 - **Gizleme:** sağ tık → Gizle / Göster; Görünüm → Gizli geometri hepsini kesik çizgilerle gösterir.
-- **Dosyalar:** `.skd` (JSON) kaydeder; STL (mm) ve OBJ olarak dışa aktarır.
+- **Malzemeler:** sağdaki panelde hazır desenler, renkler ve modeldekiler; "Düzenle" ile ad, opaklık, resim (PNG, JPEG) ve
+  resmin gerçek boyutu. Sağ tık → Doku → Konumlandır: iğnelerle taşı, döndür, boyutlandır.
+- **Dosyalar:** `.skd` (JSON) kaydeder. COLLADA, OBJ, glTF (`.glb`), STL ve DXF açar ve yazar; görünümü istenen boyda PNG
+  olarak, istenirse saydam arka planla kaydeder. Dosyalar pencereye sürüklenebilir.
+  Kaydedilmemiş çalışmanın iki dakikada bir kopyası alınır, program çökerse sonraki açılışta önerilir.
 
 ## Grup ve bileşen
 
@@ -70,7 +74,9 @@ Sağdaki listeden bir bileşene tıklayınca yeni kopyası yerleştirilir. "Bağ
 | `src/render.rs`, `gl.rs`, `camera.rs` | Çizilecek sahne, OpenGL, kamera |
 | `src/look.rs`, `sun.rs`, `page.rs` | Stil, gölge, sis; güneş; kayıtlı sahneler |
 | `src/app/` | Araçlar, yakalama, menüler, paneller |
-| `src/units.rs`, `export.rs`, `icons.rs` | Birimler, dışa aktarma, simge çizimi |
+| `src/material.rs` | Malzemeler, resimler ve yüzeydeki yerleri |
+| `src/import.rs`, `export.rs` | Başka programların dosyaları |
+| `src/units.rs`, `icons.rs` | Birimler, simge çizimi |
 
 Ayrıntılar, yeni araç ya da panel ekleme: [docs/MIMARI.md](docs/MIMARI.md).
 
@@ -81,4 +87,4 @@ cargo test --release -- --ignored --nocapture speed   # hız ölçümü
 
 ## Henüz yok
 
-Doku, `.skp` içe aktarma.
+`.skp` içe aktarma.

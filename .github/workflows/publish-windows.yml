@@ -1,0 +1,24 @@
+name: Publish Windows v0.1.0
+on:
+  push:
+    branches: [publish/windows-0.1.0]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify build 1 and publish its two executables
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18403002268/zip" > build.zip
+          echo 'b084d61e5d4d5b58edd470df2267ec274958838460d74f17721367210ad8902c  build.zip' | sha256sum -c -
+          unzip build.zip SketchDown-Setup-x64.exe SketchDown-Portable.exe
+          gh release create v0.1.0 SketchDown-Setup-x64.exe SketchDown-Portable.exe \
+            --repo "$GITHUB_REPOSITORY" --target 20b927902ea69a9aa23d6dc0664585ac99aa5ebd --latest \
+            --title "SketchDown v0.1.0 — Windows x64" \
+            --notes "Windows x64 için Türkçe kurulum sihirbazını (Setup) veya kurulum gerektirmeyen Portable sürümünü indirin. OpenGL 3.3 gerekir. EXE dosyaları dijital olarak imzalanmamıştır."

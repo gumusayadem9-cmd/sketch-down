@@ -820,7 +820,10 @@ impl Model {
             let n = n.normalize();
             let pl = Plane::new(pts[0][0], n);
             if pts.iter().flatten().all(|&p| pl.contains(p)) {
-                self.faces[i].as_mut().unwrap().n = n;
+                let f = self.faces[i].as_mut().unwrap();
+                f.n = n;
+                // A hole mirrored without the rest of its face still runs against the contour.
+                f.loops.iter_mut().zip(&pts).skip(1).filter(|(_, p)| newell(p).dot(n) > 0.0).for_each(|(l, _)| l.reverse());
                 continue;
             }
             self.faces[i] = None;
@@ -1220,6 +1223,21 @@ mod tests {
         let before = count(&m);
         m.append(&cube(), &DAffine3::IDENTITY);
         assert_eq!(count(&m), before);
+    }
+
+    #[test]
+    fn mirroring_a_hole_alone_keeps_it_a_hole() {
+        let mut m = cube();
+        rect(&mut m, 0.5, 0.5, 1.5, 1., 2.);
+        let window = look(&m, p(1., 0.7, 9.), p(1., 0.7, 2.));
+        m.push_pull(window, -1.);
+        solid(&m, 7.5);
+        let hole: HashSet<u32> = m.verts().filter(|(_, v)| v.x > 0.1 && v.x < 1.9).map(|v| v.0).collect();
+        m.transform(&hole, &DAffine3::from_cols_array(&[-1., 0., 0., 0., 1., 0., 0., 0., 1., 2., 0., 0.]));
+        let top = look(&m, p(0.2, 0.2, 9.), p(0.2, 0.2, 2.));
+        assert!((m.area(m.face(top).unwrap()) - 3.5).abs() < 1e-9, "{}", m.area(m.face(top).unwrap()));
+        m.push_pull(top, 1.);
+        solid(&m, 11.);
     }
 
     #[test]

@@ -1,0 +1,39 @@
+name: Publish SketchDown 0.1.1
+on:
+  push:
+    branches: ['publish/v0.1.1-verified']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify package hashes and publish v0.1.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          fetch_zip() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1/zip" > "$1.zip"
+            echo "$2  $1.zip" | sha256sum -c -
+            unzip -q "$1.zip" "${3}" -d ready
+          }
+          mkdir ready
+          fetch_zip 18413881184 f1505faff9593ef72eaff54317e210878770f4deb2e0300084ac97a482b9dd6e '*'
+          fetch_zip 18414025810 f6f1909fdc751b461c2947f931101015f00dfa9ff2369b891191ac939806c603 SketchDown-AppleSilicon.dmg
+          fetch_zip 18413392114 8e2a58568f0ec68496764eabaefa12c6afab27c41471a34624cc56e922f45e48 SketchDown-Intel.dmg
+          cd ready
+          for file in SketchDown-Setup-x64.exe SketchDown-Portable.exe SketchDown-Intel.dmg SketchDown-AppleSilicon.dmg LICENSE.txt THIRD-PARTY.txt; do
+            test -s "$file"
+          done
+          sha256sum *.exe *.dmg > SHA256SUMS.txt
+          cat > ../notes.md <<'END'
+          Windows x64 için Setup kurulum sihirbazını, Portable ise kurulum gerektirmeyen sürümü içerir. Visual C++ çalışma zamanı EXE içine alındı. OpenGL başlatma hatalarında Mesa yazılımsal çizim otomatik denenir. Yazılımsal mod daha yavaş olabilir.
+
+          macOS 12 ve sonrası için işlemcinize göre Intel veya Apple Silicon DMG dosyasını indirin. SketchDown’u Applications klasörüne sürükleyin.
+
+          Windows dosyalarında yayıncı imzası yoktur. Mac paketleri yerel imzalıdır, Apple noter onayı yoktur. Dosya özetleri SHA256SUMS.txt içinde yer alır.
+          END
+          gh release create v0.1.1 --repo "$GITHUB_REPOSITORY" --target 6bbf8211c62e5396aded34a3d58624971d793f05 --latest --title "SketchDown v0.1.1 — Windows ve macOS" --notes-file ../notes.md SketchDown-Setup-x64.exe SketchDown-Portable.exe SketchDown-Intel.dmg SketchDown-AppleSilicon.dmg SHA256SUMS.txt LICENSE.txt THIRD-PARTY.txt

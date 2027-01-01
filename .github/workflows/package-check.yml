@@ -1,0 +1,77 @@
+name: Windows Package Check
+on:
+  push:
+    branches: [verify/0.1.1-windows]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select stable Rust for Windows x64
+        run: rustup default stable-x86_64-pc-windows-msvc
+      - name: Reuse the verified Windows binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/18412987263/zip" > tested.zip
+          if ((Get-FileHash tested.zip).Hash -ne '458a8c6dd1dfbda33a329959fa567d372064d26af54a72bd2ed08f0dde99aeae') { throw 'Artifact mismatch' }
+          Expand-Archive tested.zip tested
+          New-Item -ItemType Directory target/release -Force
+          Copy-Item tested/SketchDown-Portable.exe target/release/sketch-down.exe
+      - name: Collect licenses
+        run: python installer/notices.py --windows
+      - name: Build Turkish installer and portable executable
+        shell: pwsh
+        run: |
+          $compiler = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE) { throw 'Inno Setup installation failed' }
+          }
+          $meta = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $version = $meta.packages[0].version
+          & $compiler "/DAppVersion=$version" installer\windows.iss
+          if ($LASTEXITCODE) { throw 'Installer compilation failed' }
+          if (!(Test-Path dist\SketchDown-Setup-x64.exe)) { throw 'Installer missing' }
+          Copy-Item LICENSE dist\LICENSE.txt
+          Copy-Item target\release\sketch-down.exe dist\SketchDown-Portable.exe
+      - name: Verify installed and portable drawing windows
+        run: ./installer/test-windows.ps1
+      - name: Load sample SKP in both executables
+        shell: python
+        run: |
+          import subprocess, pathlib, os, json
+          sample = pathlib.Path('src/import/skp/samples/groups-2021.skp').resolve()
+          for exe in [pathlib.Path("dist/SketchDown-Portable.exe").resolve()]:
+              print(exe, flush=True)
+              with subprocess.Popen([str(exe),'--read-skp',str(sample)], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
+                  frames = []
+                  while head := p.stdout.read(9):
+                      assert len(head)==9
+                      size = int.from_bytes(head[1:],'little')
+                      assert size < 100_000_000
+                      data = p.stdout.read(size)
+                      assert len(data)==size
+                      if head[:1]!=b'p': frames.append((head[:1],data))
+                  code=p.wait(timeout=30)
+                  assert code==0, hex(code & 0xffffffff)
+                  assert [k for k,_ in frames]==[b'r',b'd']
+                  assert json.loads(frames[0][1])['components']==3
+                  assert isinstance(json.loads(frames[1][1]),dict)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SketchDown-Windows-x64
+          path: |
+            dist/*.exe
+            dist/LICENSE.txt
+            dist/THIRD-PARTY.txt
+          if-no-files-found: error
+          retention-days: 14

@@ -4,6 +4,7 @@ use super::*;
 use crate::app::infer::{Lines, Thing};
 use crate::app::selection::{Parts, Pick};
 use crate::app::snap::{Kind, Rel, Snap};
+use crate::geom::Plane;
 use tools::{lasso, select};
 
 const CTRL: Modifiers = Modifiers::COMMAND;
@@ -727,4 +728,125 @@ fn paint_modes() {
     app.color = None;
     app.click_with(top, Modifiers::ALT);
     assert_eq!(app.color, red);
+}
+
+// ---- together with the transform tools -------------------------------------------------------
+
+#[test]
+fn rotating_about_a_hovered_edge() {
+    let mut app = cube();
+    app.fit();
+    app.line(&[dvec3(0.4, 0.5, 2.), dvec3(1.4, 1.1, 2.)]);
+    let u = dvec3(1.0, 0.6, 0.).normalize();
+    app.select_all();
+    app.make_group(false);
+    app.select_all();
+    app.keys_typed("q");
+    app.rest_on(dvec3(0.4, 0.5, 2.) + u * 0.4);
+    app.lock_relation();
+    let c = dvec3(2., 0., 2.);
+    app.click(c);
+    app.click(c + u.cross(DVec3::Z) * 0.6);
+    assert_eq!(app.infer.down(), None);
+    app.measure("90", c + DVec3::Z * 0.5);
+    let xf = app.doc.insts[0].xf;
+    // The centre and the axis stay, everything else has turned.
+    close(xf.transform_vector3(u), u);
+    close(xf.transform_point3(c), c);
+    near(xf.transform_vector3(DVec3::Z).z, 0.0);
+}
+
+#[test]
+fn rotate_keeps_its_plane_with_shift() {
+    let mut app = cube();
+    app.fit();
+    app.select_all();
+    app.keys_typed("q");
+    let side = dvec3(1.2, 0., 0.7);
+    app.hover(side);
+    app.shift(true, side);
+    let c = dvec3(0., 0., 2.);
+    app.click_with(c, SHIFT);
+    app.shift(false, c);
+    app.click(dvec3(1., 0., 2.));
+    app.measure("90", dvec3(0.3, 0., 1.5));
+    // Turned about Y, so the box keeps its width along it.
+    let (lo, hi) = app.doc.model.bounds().unwrap();
+    near(lo.y, 0.);
+    near(hi.y, 2.);
+    near((hi.x - 0.).max(-lo.x), 2.);
+    near(app.world_volume(), 8.);
+}
+
+#[test]
+fn transform_tools_take_whole_surfaces() {
+    let mut app = round(1.0);
+    let wall = dvec3(1., 0.5, 0.45);
+    app.sel.clear();
+    app.keys_typed("s");
+    app.click(wall);
+    assert_eq!(app.counts(), (24, 24, 0));
+    app.sel.clear();
+    app.keys_typed("m");
+    app.click(wall);
+    app.lock_axis(0);
+    app.hover(wall + DVec3::X);
+    app.measure("<2;0;1'>", wall + DVec3::X);
+    // The lids share all corners of the wall and come along.
+    let (lo, hi) = app.doc.model.bounds().unwrap();
+    assert!((lo - dvec3(2.5, 0.5, 0.3048)).length() < 1e-2 && (hi.z - 1.3048).abs() < 1e-9, "{lo} {hi}");
+    assert!(app.doc.model.volume().is_some());
+}
+
+#[test]
+fn offset_curves_stay_separate_curves() {
+    // Two arcs with a corner between them, like a leaf.
+    let mut app = App::headless();
+    let arc = |from: f64, c: DVec3| -> Vec<DVec3> {
+        (0..=8).map(|i| (from + i as f64 / 8.0 * std::f64::consts::FRAC_PI_2).sin_cos()).map(|(s, k)| c + dvec3(k, s, 0.)).collect()
+    };
+    let half = std::f64::consts::FRAC_PI_2;
+    let (a, b) = (arc(0., DVec3::ZERO), arc(2. * half, dvec3(1., 1., 0.)));
+    for l in [&a, &b] {
+        let segs: Vec<_> = l.windows(2).map(|w| (w[0], w[1])).collect();
+        app.edit(|m| m.draw(&segs, true));
+    }
+    app.fit();
+    let groups = |app: &App| app.doc.model.edges().map(|(_, e)| e.group).collect::<HashSet<_>>();
+    assert_eq!((app.doc.model.faces().count(), groups(&app).len()), (1, 2));
+    app.keys_typed("f");
+    let middle = dvec3(0.5, 0.5, 0.);
+    app.click(middle);
+    app.measure("0.1", middle + dvec3(0.02, 0.01, 0.));
+    assert_eq!(app.doc.model.faces().count(), 2);
+    let g = groups(&app);
+    assert!(g.len() == 4 && !g.contains(&0), "{g:?}");
+
+    // A circle's offset is one circle, wherever its outline starts.
+    let mut app = round(0.0);
+    app.sel.clear();
+    app.keys_typed("f");
+    app.click(ground(1., 1.));
+    app.measure("0.1", ground(1.1, 1.));
+    assert_eq!((app.doc.model.edges().count(), groups(&app).len()), (48, 2));
+}
+
+#[test]
+fn guides_do_not_drag_shapes_away_from_the_pointer() {
+    let mut app = cube();
+    app.fit();
+    app.keys_typed("r");
+    let corner = dvec3(0., 0., 2.);
+    assert_eq!(app.rest_on(corner).kind, Kind::End);
+    app.click(ground(-1.0, -0.8));
+    // Beside the line down from the corner, but far from its foot on the ground.
+    let e = app.at(dvec3(-0.02, 0., 1.2));
+    let pl = Plane::new(DVec3::ZERO, DVec3::Z);
+    let (p, free) = (app.onto(&e, &pl).unwrap(), app.on_plane(e.pos, &pl).unwrap());
+    close(p, free);
+    // In line with a corner in the same plane it does count.
+    assert_eq!(app.rest_on(DVec3::ZERO).kind, Kind::End);
+    let e = app.at(ground(-0.01, -0.5));
+    assert!(matches!(e.snap.kind, Kind::From(_)));
+    near(app.onto(&e, &pl).unwrap().x, 0.0);
 }

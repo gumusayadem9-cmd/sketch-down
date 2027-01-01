@@ -125,6 +125,7 @@ pub struct App {
     rescale: Option<f64>,
     /// The dialog about units is open.
     units_open: bool,
+    lettering: ui::letters::Lettering,
     sights: notes::Sights,
     /// For measuring text outside of drawing; absent in tests.
     fonts: Option<egui::Context>,
@@ -197,6 +198,7 @@ impl App {
             order: organise::Order::default(),
             rescale: None,
             units_open: false,
+            lettering: Default::default(),
             sights: notes::Sights::default(),
             fonts: None,
             help: false,

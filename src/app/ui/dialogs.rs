@@ -26,6 +26,12 @@ impl App {
                 self.units_open = false;
             }
         }
+        if self.lettering.shown {
+            let r = Modal::new(Id::unique("letters")).show(ctx, |ui| self.letter_choices(ui));
+            if r.should_close() {
+                self.lettering.shown = false;
+            }
+        }
         if self.help {
             let r = Modal::new(Id::unique("help")).show(ctx, |ui| self.shortcuts(ui));
             if r.should_close() {

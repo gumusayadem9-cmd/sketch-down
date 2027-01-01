@@ -365,3 +365,41 @@ fn axes_tool_leaves_nothing_behind() {
     app.cancel();
     assert_eq!((app.undo.len(), app.doc.root()), (n, DAffine3::IDENTITY));
 }
+
+#[test]
+fn letters_stand_on_what_they_are_put_on() {
+    let mut app = cube();
+    app.fit();
+    assert!(!app.write_letters("  ", "0.5", "0.1"), "nothing to write");
+    assert!(!app.write_letters("a", "0", "0.1") && !app.write_letters("a", "1", "-3") && !app.write_letters("a", "x", "1"));
+    let n = app.undo.len();
+    assert!(app.write_letters("Oğuz", "0.5", "0.1"));
+    app.cancel();
+    assert_eq!((app.undo.len(), app.doc.insts.len()), (n, 0));
+
+    assert!(app.write_letters("Oğuz", "0.5", "0.1"));
+    app.click(dvec3(0.3, 0., 0.7));
+    assert_eq!((app.undo.len(), app.doc.insts.len()), (n + 1, 1));
+    let (lo, hi) = app.doc.inst_bounds(0).unwrap();
+    near(lo.x, 0.3);
+    near(lo.y, -0.1);
+    near(hi.y, 0.0);
+    assert!(lo.z > 0.4 && lo.z < 0.7 && hi.z > 1.15, "upright on the wall: {lo} {hi}");
+    assert_eq!(app.doc.name(app.doc.insts[0].def), "Oğuz");
+    assert!(app.world_volume() > 8.0);
+
+    // The same size in the world, and not mirrored, inside a mirrored and stretched group.
+    let volume = app.world_volume() - 8.0;
+    let mut app = cube();
+    app.select_all();
+    app.make_group(false);
+    app.edit_doc(|d| d.insts[0].xf = DAffine3::from_scale_rotation_translation(dvec3(-1., 2., 1.), DQuat::from_rotation_z(0.3), DVec3::ZERO));
+    app.fit();
+    app.open_group(0);
+    assert!(app.write_letters("Oğuz", "0.5", "0.1"));
+    app.click(dvec3(0.3, 0.4, 2.));
+    near(app.world_volume(), 16.0 + volume);
+    let xf = app.doc.xf() * app.doc.insts[0].xf;
+    near(xf.matrix3.determinant(), 1.0);
+    near(xf.transform_vector3(DVec3::Z).distance(DVec3::Z), 0.0);
+}

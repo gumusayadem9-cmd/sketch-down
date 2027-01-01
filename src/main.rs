@@ -5,6 +5,7 @@ mod camera;
 mod doc;
 mod export;
 mod fold;
+mod fonts;
 mod frame;
 mod geom;
 mod gl;

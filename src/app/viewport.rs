@@ -83,7 +83,7 @@ impl App {
         let ctx = ui.ctx().clone();
         self.advance_play(&ctx);
         self.advance_view(&ctx);
-        let blocked = self.pending.is_some() || self.help || self.units_open || self.rescale.is_some() || self.writing.is_some();
+        let blocked = self.pending.is_some() || self.help || self.units_open || self.rescale.is_some() || self.writing.is_some() || self.lettering.shown;
         let (pos, mods) = ui.input(|i| (i.pointer.latest_pos().unwrap_or(rect.center()), i.modifiers));
         // Inference costs time on large models and means nothing while the view turns.
         let moving = self.nav.dragging || self.flying();

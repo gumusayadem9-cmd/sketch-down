@@ -1,6 +1,6 @@
 //! Keeping order in the document: tags, locks, the tree of groups, its axes, its scale.
 
-use super::{Doc, Inst};
+use super::{Def, Doc, Inst};
 use crate::model::Model;
 use serde::{Deserialize, Serialize};
 use crate::frame::usable;
@@ -250,6 +250,14 @@ impl Doc {
     /// The scene's axes in the world.
     pub fn root(&self) -> DAffine3 {
         self.root
+    }
+    /// Puts down a new component and returns its instance.
+    pub fn add_component(&mut self, name: &str, model: Model, xf: DAffine3) -> usize {
+        let taken = self.defs.iter().any(|d| d.name == name);
+        let name = if taken { self.next_name(name) } else { name.into() };
+        self.defs.push(Arc::new(Def { name, component: true, model, ..Default::default() }));
+        self.insts.push(Inst::new(self.defs.len() - 1, xf));
+        self.insts.len() - 1
     }
     /// Scales everything in the active definition about its origin. Refuses, changing
     /// nothing, when something would become too small or too large.

@@ -10,6 +10,7 @@ mod geom;
 mod gl;
 mod icons;
 mod look;
+mod material;
 mod model;
 mod offset;
 mod page;

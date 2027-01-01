@@ -2,6 +2,7 @@
 //! made of many faces. Also hiding and softening, which decide what is seen at all.
 
 use super::{Edge, Model};
+use crate::material::Paint;
 use std::collections::{HashMap, HashSet};
 
 impl Model {
@@ -108,12 +109,12 @@ impl Model {
     }
     /// Faces of one colour that can be reached from `f` without leaving that colour.
     pub fn same_colour_around(&self, f: u32) -> HashSet<u32> {
-        let Some(c) = self.face(f).map(|f| f.color) else { return HashSet::new() };
+        let Some(c) = self.face(f).map(|f| f.color.map(Paint::bare)) else { return HashSet::new() };
         let ef = self.edge_faces();
         let (mut seen, mut todo) = (HashSet::from([f]), vec![f]);
         while let Some(f) = todo.pop() {
             for g in self.edges_of_face(f).iter().flat_map(|e| &ef[e]) {
-                if self.face(*g).is_some_and(|g| g.color == c) && seen.insert(*g) {
+                if self.face(*g).is_some_and(|g| g.color.map(Paint::bare) == c) && seen.insert(*g) {
                     todo.push(*g);
                 }
             }
@@ -122,7 +123,7 @@ impl Model {
     }
 
     /// With a colour for the faces that have none.
-    pub fn with_base_colour(&self, c: [u8; 3]) -> Self {
+    pub fn with_base_colour(&self, c: Paint) -> Self {
         let mut m = self.clone();
         m.faces.iter_mut().flatten().for_each(|f| _ = f.color.get_or_insert(c));
         m
@@ -311,7 +312,7 @@ mod tests {
     fn colour_spreads_to_its_border() {
         let mut m = cylinder();
         let side = m.surfaces().remove(0);
-        let red = Some([255, 0, 0]);
+        let red = Some([255, 0, 0].into());
         side.iter().take(24).for_each(|&f| m.paint(f, red));
         assert_eq!(m.same_colour_around(side[0]).len(), 24);
         let top = m.faces().find(|(_, f)| f.n.z > 0.5).unwrap().0;

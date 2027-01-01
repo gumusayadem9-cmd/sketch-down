@@ -6,11 +6,13 @@
 //! in that definition's own coordinates.
 
 mod clip;
+mod paint;
 
 pub use clip::Clip;
 
 use crate::frame::usable;
 use crate::geom::EPS;
+use crate::material::{Material, Materials, Paint};
 use crate::model::Model;
 use crate::page::Page;
 use glam::{DAffine3, DVec3};
@@ -39,7 +41,7 @@ pub struct Inst {
     pub xf: DAffine3,
     /// Shows on the faces inside that have no colour of their own.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<[u8; 3]>,
+    pub color: Option<Paint>,
     /// Like `Edge::hidden`.
     #[serde(skip_serializing_if = "is_zero")]
     pub hidden: u32,
@@ -58,7 +60,7 @@ fn is_zero(n: &u32) -> bool {
 /// What an instance passes on to everything inside it.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Look {
-    pub color: Option<[u8; 3]>,
+    pub color: Option<Paint>,
     pub hidden: bool,
 }
 
@@ -75,7 +77,7 @@ struct InstFile {
     def: usize,
     xf: Option<DAffine3>,
     at: Option<DVec3>,
-    color: Option<[u8; 3]>,
+    color: Option<Paint>,
     #[serde(default)]
     hidden: u32,
 }
@@ -109,6 +111,7 @@ pub struct Doc {
     path: Vec<usize>,
     pub model: Model,
     pub insts: Vec<Inst>,
+    pub materials: Arc<Materials>,
     /// Saved views, shown as tabs.
     pub pages: Arc<Vec<Page>>,
     /// The view when the file was saved; not kept up to date in between.
@@ -128,6 +131,8 @@ pub enum Place {
 struct File {
     version: u32,
     defs: Vec<Def>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    materials: Vec<Material>,
     /// Absent from older files, and ignored by older programs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pages: Vec<Page>,
@@ -143,7 +148,7 @@ impl Default for Doc {
 
 impl Doc {
     pub fn from_model(model: Model) -> Self {
-        Self { defs: vec![Arc::default()], path: vec![], model, insts: vec![], pages: Arc::default(), last_view: None }
+        Self { defs: vec![Arc::default()], path: vec![], model, insts: vec![], materials: Arc::default(), pages: Arc::default(), last_view: None }
     }
 
     // ---- structure --------------------------------------------------------
@@ -432,10 +437,9 @@ impl Doc {
         for (i, x) in old.into_iter().enumerate() {
             if which.contains(&(i as u32)) {
                 let d = self.defs[x.def].clone();
-                match x.color {
-                    Some(c) => self.model.append(&d.model.with_base_colour(c), &x.xf),
-                    None => self.model.append(&d.model, &x.xf),
-                }
+                let mut m = x.color.map_or_else(|| d.model.clone(), |c| d.model.with_base_colour(c));
+                self.pinned(&mut m);
+                self.model.append(&m, &x.xf);
                 add.extend(d.insts.iter().map(|y| Inst { xf: x.xf * y.xf, color: y.color.or(x.color), ..*y }));
             } else {
                 self.insts.push(x);
@@ -492,7 +496,7 @@ impl Doc {
             self.insts.get_mut(i as usize).into_iter().for_each(|i| i.hidden = stamp);
         }
     }
-    pub fn paint_insts(&mut self, which: &HashSet<u32>, color: Option<[u8; 3]>) {
+    pub fn paint_insts(&mut self, which: &HashSet<u32>, color: Option<Paint>) {
         for &i in which {
             self.insts.get_mut(i as usize).into_iter().for_each(|i| i.color = color);
         }
@@ -524,8 +528,9 @@ impl Doc {
                 x
             })
             .collect();
+        let materials = d.materials.iter().map(|m| (**m).clone()).collect();
         let (pages, view) = (d.pages.to_vec(), d.last_view.as_deref().cloned());
-        serde_json::to_string(&File { version: 3, defs, pages, view })
+        serde_json::to_string(&File { version: 3, defs, materials, pages, view })
     }
 
     pub fn from_json(s: &str) -> Result<Self, String> {
@@ -568,6 +573,7 @@ impl Doc {
         }
         let mut doc = Self {
             defs,
+            materials: Arc::new(Materials::from_file(file.materials)?),
             pages: Arc::new(file.pages.into_iter().map(Page::checked).collect()),
             last_view: file.view.map(|v| Arc::new(v.checked())),
             ..Self::default()
@@ -870,7 +876,7 @@ mod tests {
         let vol = signed(tris.iter().map(|t| [t[1], t[2], t[3]])) * 1e-9;
         assert!((vol - v).abs() < 1e-3, "{vol}");
 
-        let (o, _) = crate::export::obj(&d.flat(), "a.mtl");
+        let (o, _) = crate::export::obj(&d.flat(), "a.mtl", &Default::default());
         let nums = |l: &str| l.split(' ').skip(1).map(|x| x.parse::<f64>().unwrap()).collect::<Vec<_>>();
         let verts: Vec<DVec3> = o.lines().filter(|l| l.starts_with("v ")).map(|l| DVec3::from_slice(&nums(l))).collect();
         let faces = o.lines().filter(|l| l.starts_with("f ")).map(nums);
@@ -919,7 +925,7 @@ mod tests {
     #[test]
     fn colours_and_hiding_are_per_instance() {
         let (mut d, _) = nested();
-        let (red, blue) = (Some([255, 0, 0]), Some([0, 0, 255]));
+        let (red, blue) = (Some([255, 0, 0].into()), Some([0, 0, 255].into()));
         d.enter(0);
         d.paint_insts(&set([1]), blue);
         d.hide_insts(&set([1]), d.last_hidden() + 1);

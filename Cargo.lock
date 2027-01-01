@@ -941,6 +941,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -2075,6 +2077,7 @@ dependencies = [
  "earcutr",
  "eframe",
  "glam",
+ "image",
  "rfd",
  "serde",
  "serde_json",

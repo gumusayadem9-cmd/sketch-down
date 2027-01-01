@@ -1,8 +1,9 @@
-//! Painting faces and closed groups with the colour chosen in the side panel.
+//! Painting faces and closed groups with the material chosen in the side panel.
 
 use super::{Pointer, Tool, ToolInfo};
 use crate::app::App;
 use crate::app::selection::Parts;
+use crate::material;
 use crate::render::Item;
 use eframe::egui::{Color32, Key, Modifiers, Painter, vec2};
 use std::collections::HashSet;
@@ -53,9 +54,10 @@ fn targets(app: &App, hit: Item, fill: Fill) -> HashSet<Item> {
         Item::Inst(i) => insts.get(i as usize).and_then(|i| i.color),
         _ => return HashSet::new(),
     };
+    let colour = colour.map(material::Paint::bare);
     let same = |i: &Item| match *i {
-        Item::Face(f) => m.face(f).is_some_and(|f| f.color == colour && app.sees_face(f)),
-        Item::Inst(i) => insts.get(i as usize).is_some_and(|i| i.color == colour && (app.show_hidden || i.hidden == 0)),
+        Item::Face(f) => m.face(f).is_some_and(|f| f.color.map(material::Paint::bare) == colour && app.sees_face(f)),
+        Item::Inst(i) => insts.get(i as usize).is_some_and(|i| i.color.map(material::Paint::bare) == colour && (app.show_hidden || i.hidden == 0)),
         _ => false,
     };
     let mut items: HashSet<Item> = match (fill, hit) {
@@ -84,22 +86,30 @@ impl Tool for Paint {
         let Some(hit) = app.surface_at(e.pos) else { return };
         let fill = Fill::of(e.mods);
         if fill == Fill::Sample {
-            app.color = match hit {
+            let colour = match hit {
                 Item::Face(f) => app.doc.model.face(f).and_then(|f| f.color).or(app.doc.look().color),
                 Item::Inst(i) => app.doc.insts.get(i as usize).and_then(|i| i.color),
                 _ => return,
             };
+            app.take_paint(colour);
+            // Painting on from here continues the picture.
+            app.source = if let Item::Face(f) = hit { app.doc.model.uv_of(f).map(|uv| (f, uv)) } else { None };
             return;
         }
         let p = Parts::of(&targets(app, hit, fill));
         if p.faces.is_empty() && p.insts.is_empty() {
             return;
         }
-        let c = app.color;
+        let (c, from) = (app.color, app.source);
         app.edit_doc(|d| {
-            p.faces.iter().for_each(|&f| d.model.paint(f, c));
+            d.paint_faces(&p.faces, c, from);
+            c.into_iter().for_each(|c| d.bring(c));
             d.paint_insts(&p.insts, c);
         });
+        // Face by face the picture goes on round a corner or a curve.
+        if from.is_some() && let Item::Face(f) = hit {
+            app.source = app.doc.model.uv_of(f).map(|uv| (f, uv));
+        }
     }
     fn overlay(&self, app: &App, p: &Painter, e: &Pointer) {
         let fill = Fill::of(e.mods);
@@ -107,7 +117,7 @@ impl Tool for Paint {
         if fill != Fill::Sample
             && let Some(hit) = hit
         {
-            let [r, g, b] = app.color.unwrap_or([245, 245, 240]);
+            let [r, g, b] = app.color.and_then(|c| app.rgb(c)).unwrap_or([245, 245, 240]);
             app.tint_all(p, &targets(app, hit, fill), Color32::from_rgba_unmultiplied(r, g, b, 170));
         }
         let text = match fill {

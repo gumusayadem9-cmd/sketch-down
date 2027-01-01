@@ -3,7 +3,7 @@
 pub mod components;
 pub mod fog;
 pub mod info;
-pub mod palette;
+pub mod materials;
 pub mod scenes;
 pub mod shadows;
 pub mod styles;

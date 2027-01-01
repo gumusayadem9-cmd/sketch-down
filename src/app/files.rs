@@ -85,7 +85,7 @@ impl App {
             let name = mtl.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let painted = self.doc.painted();
             let parts: Vec<_> = painted.iter().map(|(m, xf)| (&**m, *xf)).collect();
-            let (o, m) = export::obj(&parts, &name);
+            let (o, m) = export::obj(&parts, &name, &self.doc.materials);
             std::fs::write(&p, o).and_then(|()| std::fs::write(mtl, m))
         };
         self.note = match res {

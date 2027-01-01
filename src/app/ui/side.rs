@@ -15,7 +15,7 @@ pub struct Section {
 
 /// Top to bottom. A new section is a file in `panels` and a line here.
 static SECTIONS: &[&Section] = &[
-    &panels::palette::SECTION,
+    &panels::materials::SECTION,
     &panels::info::SECTION,
     &panels::components::SECTION,
     &panels::styles::SECTION,

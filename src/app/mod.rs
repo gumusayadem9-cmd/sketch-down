@@ -15,6 +15,7 @@ mod history;
 mod infer;
 mod input;
 mod marks;
+mod materials;
 mod nav;
 mod pages;
 mod selection;
@@ -33,6 +34,7 @@ use crate::camera::Camera;
 use crate::doc::{Clip, Doc};
 use crate::gl::Renderer;
 use crate::look::{Look, Style};
+use crate::material::{Paint, Uv};
 use crate::render::{Item, Scene};
 use crate::settings::{SIDE_WIDTH, Settings};
 use crate::units::Unit;
@@ -76,8 +78,11 @@ pub struct App {
     ctrl_ran: bool,
     /// Alt went down, and nothing else happened since.
     alt_tap: bool,
-    /// Paint colour; `None` removes paint.
-    color: Option<[u8; 3]>,
+    /// What to paint with; `None` removes paint.
+    color: Option<Paint>,
+    /// The face whose picture painting continues, and where that lies.
+    source: Option<(u32, Uv)>,
+    materials: materials::Editor,
 
     /// In the world, whichever group is being edited.
     camera: Camera,
@@ -149,7 +154,9 @@ impl App {
             ctrl_tap: false,
             ctrl_ran: false,
             alt_tap: false,
-            color: Some(ui::panels::palette::DEFAULT),
+            color: Some(ui::panels::materials::DEFAULT.into()),
+            source: None,
+            materials: materials::Editor::default(),
             camera: Camera::default(),
             pivot: DVec3::ZERO,
             nav: nav::Nav::default(),

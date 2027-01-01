@@ -21,6 +21,7 @@ impl App {
         let look = Look { hidden: false, ..self.doc.look() };
         let mut scene = Scene::new(self.rev);
         (scene.outlines, scene.show_hidden, scene.look) = (outlines, show_hidden, look);
+        scene.materials = self.doc.materials.clone();
         scene.add(&self.doc.model, &xf, None, &self.sel);
         self.units.take();
         for &i in &Parts::of(&self.sel).insts {
@@ -36,7 +37,7 @@ impl App {
         self.scene = Arc::new(scene);
         if self.stale_rest {
             let mut rest = Scene::new(self.rev);
-            (rest.outlines, rest.show_hidden) = (outlines, show_hidden);
+            (rest.outlines, rest.show_hidden, rest.materials) = (outlines, show_hidden, self.doc.materials.clone());
             let none = HashSet::new();
             self.doc.visit_rest(&mut |m, xf, place, look| {
                 if look.hidden && !show_hidden {

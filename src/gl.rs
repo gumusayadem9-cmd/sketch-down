@@ -3,6 +3,7 @@
 
 use crate::camera::corners;
 use crate::look::{FaceStyle, Rgb, Style};
+use crate::material::{Id, Materials, Picture, Texture};
 use crate::render::{LINE_WORDS, LineLook, Scene, TRI_WORDS, line};
 use eframe::glow::{self, HasContext};
 use glam::{DMat4, DVec3, Mat4, Vec3, Vec4};
@@ -99,17 +100,27 @@ struct Stream {
 struct Layer {
     tris: Stream,
     lines: Stream,
+    /// Something in it is clear by itself.
+    clear: bool,
     rev: u64,
 }
 
-/// Both layers' faces in one buffer, drawn far to near.
+/// Both layers' faces in one buffer, drawn far to near: all of them, or those that are clear by themselves.
 struct Sorted {
     stream: Stream,
     order: glow::Buffer,
     data: Vec<u32>,
     revs: [u64; 2],
+    all: bool,
     /// Where the current order was computed from.
     from: Vec4,
+}
+
+/// The materials' pictures, all stretched to one size: layers of a single texture.
+struct Skins {
+    of: Arc<Materials>,
+    /// Absent while no material has a picture.
+    map: Option<glow::Texture>,
 }
 
 struct Shadow {
@@ -136,6 +147,7 @@ pub struct Renderer {
     /// For draws that need no attributes.
     empty: glow::VertexArray,
     sorted: Option<Sorted>,
+    skins: Option<Skins>,
     lit: Option<Lit>,
     shadow: Option<Shadow>,
     /// The driver refused the shadow map; do not ask again every frame.
@@ -159,8 +171,8 @@ void main(){
 
 const MESH_VS: &str = "
 layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec4 c; layout(location=3) in float f;
-uniform mat4 mvp; out vec3 vp; out vec3 vn; out vec4 vc; flat out float vf;
-void main(){ gl_Position = mvp*vec4(p,1.0); vp=p; vn=n; vc=c; vf=f; }";
+layout(location=4) in vec2 t; uniform mat4 mvp; out vec3 vp; out vec3 vn; out vec4 vc; out vec2 vt; flat out float vf;
+void main(){ gl_Position = mvp*vec4(p,1.0); vp=p; vn=n; vc=c; vt=t; vf=f; }";
 
 /// Share of sunlight reaching a point: 3 × 3 samples, each filtered by the hardware.
 const SHADOW_GLSL: &str = "
@@ -176,7 +188,8 @@ float lit(vec3 p, vec3 n){
   return sum/9.0;
 }";
 const MESH_FS: &str = "
-in vec3 vp; in vec3 vn; in vec4 vc; flat in float vf; out vec4 o;
+in vec3 vp; in vec3 vn; in vec4 vc; in vec2 vt; flat in float vf; out vec4 o;
+uniform mediump sampler2DArray skin; uniform float skins;
 uniform vec3 front; uniform vec3 back; uniform vec3 paper; uniform vec3 select;
 uniform int mode; uniform float alpha; uniform float dots; uniform vec3 light;
 uniform vec3 sun; uniform vec3 sunk;
@@ -187,6 +200,11 @@ void main(){
   vec3 base = gl_FrontFacing ? front : back;
   if (mode == 1) base = paper;
   else if (mode == 0 && (f & 1) != 0) base = vc.rgb;
+  float a = mode == 0 && (f & 1) != 0 ? alpha*vc.a : alpha;
+  float layer = floor(vf/16.0 + 0.01);
+  // Asked for everywhere, since the size of a pixel on the picture is only known where all neighbours ask.
+  vec4 seen = texture(skin, vec3(vt, layer - 1.0));
+  if (mode == 0 && layer > 0.5 && layer < skins + 0.5) { base = seen.rgb; a *= seen.a; }
   if ((f & 4) != 0) base = mix(base, paper, 0.6);
   float lamp = max(dot(n, light), 0.0);
   float k = 0.75 + 0.27*lamp;
@@ -199,7 +217,6 @@ void main(){
     if (mode == 1) k = mix(sunk.y, 1.0, min(s*20.0, 1.0));
   } else if (mode == 1) k = 1.0;
   vec3 col = base*min(k, 1.0);
-  float a = alpha;
   if ((f & 2) != 0) {
     // A screen of dots keeps the face's own colour readable.
     ivec2 q = ivec2(gl_FragCoord.xy/dots);
@@ -230,7 +247,7 @@ void main(){
 const CAST_VS: &str = "
 layout(location=0) in vec3 p; layout(location=3) in float f; uniform mat4 to_map;
 // Hidden faces, drawn only while selected, cast nothing.
-void main(){ gl_Position = f > 7.5 ? vec4(2.0,2.0,2.0,1.0) : to_map*vec4(p,1.0); }";
+void main(){ gl_Position = mod(f, 16.0) > 7.5 ? vec4(2.0,2.0,2.0,1.0) : to_map*vec4(p,1.0); }";
 const CAST_FS: &str = "void main(){}";
 
 const WIRE_VS: &str = "
@@ -401,7 +418,7 @@ enum Attr {
     Short4,
 }
 
-const TRI_LAYOUT: &[Attr] = &[Attr::Float(3), Attr::Float(3), Attr::Color, Attr::Float(1)];
+const TRI_LAYOUT: &[Attr] = &[Attr::Float(3), Attr::Float(3), Attr::Color, Attr::Float(1), Attr::Float(2)];
 const LINE_LAYOUT: &[Attr] =
     &[Attr::Float(3), Attr::Float(3), Attr::Color, Attr::Float(1), Attr::Short4, Attr::Short4];
 
@@ -443,8 +460,62 @@ unsafe fn upload(gl: &glow::Context, s: &mut Stream, data: &[u32], words: usize)
     }
 }
 
+/// As many layers as every driver offers.
+const LAYERS: usize = 256;
+
+fn picture((_, t): (Id, &Texture)) -> *const Picture {
+    Arc::as_ptr(&t.image)
+}
+
+unsafe fn skins(gl: &glow::Context, all: &Materials) -> Option<glow::Texture> {
+    let sizes = all.textured().map(|(_, t)| t.image.size[0].max(t.image.size[1]));
+    let largest = sizes.max()?;
+    let layers = all.textured().count().min(LAYERS);
+    // Together at most some 350 MB with their reductions.
+    let most = match layers {
+        0..=4 => 2048,
+        5..=64 => 1024,
+        _ => 512,
+    };
+    let side = largest.next_power_of_two().clamp(64, most) as i32;
+    unsafe {
+        let map = gl.create_texture().ok()?;
+        gl.active_texture(glow::TEXTURE1);
+        gl.bind_texture(glow::TEXTURE_2D_ARRAY, Some(map));
+        let (format, kind) = (glow::RGBA, glow::UNSIGNED_BYTE);
+        let empty = glow::PixelUnpackData::Slice(None);
+        gl.tex_image_3d(glow::TEXTURE_2D_ARRAY, 0, glow::RGBA8 as i32, side, side, layers as i32, 0, format, kind, empty);
+        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+        for (i, m) in all.textured().take(layers).enumerate() {
+            let Some(mut px) = m.1.image.pixels(side as u32, side as u32) else { continue };
+            // Pictures begin at the top, textures at the bottom.
+            let row = side as usize * 4;
+            for y in 0..side as usize / 2 {
+                let (a, b) = px.split_at_mut((side as usize - 1 - y) * row);
+                a[y * row..][..row].swap_with_slice(&mut b[..row]);
+            }
+            let data = glow::PixelUnpackData::Slice(Some(&px));
+            gl.tex_sub_image_3d(glow::TEXTURE_2D_ARRAY, 0, 0, 0, i as i32, side, side, 1, format, kind, data);
+        }
+        gl.generate_mipmap(glow::TEXTURE_2D_ARRAY);
+        for (k, v) in [
+            (glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR),
+            (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+            (glow::TEXTURE_WRAP_S, glow::REPEAT),
+            (glow::TEXTURE_WRAP_T, glow::REPEAT),
+        ] {
+            gl.tex_parameter_i32(glow::TEXTURE_2D_ARRAY, k, v as i32);
+        }
+        if gl.supported_extensions().contains("GL_EXT_texture_filter_anisotropic") {
+            gl.tex_parameter_f32(glow::TEXTURE_2D_ARRAY, glow::TEXTURE_MAX_ANISOTROPY_EXT, 8.0);
+        }
+        gl.active_texture(glow::TEXTURE0);
+        Some(map)
+    }
+}
+
 unsafe fn layer(gl: &glow::Context) -> Result<Layer, String> {
-    unsafe { Ok(Layer { tris: stream(gl, false)?, lines: stream(gl, true)?, rev: u64::MAX }) }
+    unsafe { Ok(Layer { tris: stream(gl, false)?, lines: stream(gl, true)?, clear: false, rev: u64::MAX }) }
 }
 
 impl Renderer {
@@ -472,6 +543,7 @@ impl Renderer {
                 grid: stream(gl, true)?,
                 empty: gl.create_vertex_array()?,
                 sorted: None,
+                skins: None,
                 lit: None,
                 shadow: None,
                 no_shadows: false,
@@ -500,9 +572,10 @@ impl Renderer {
                 if l.rev != scene.rev {
                     upload(gl, &mut l.tris, &scene.tris, TRI_WORDS);
                     upload(gl, &mut l.lines, &scene.lines, LINE_WORDS);
-                    l.rev = scene.rev;
+                    (l.rev, l.clear) = (scene.rev, !scene.clear.is_empty());
                 }
             }
+            self.dress(gl, &scenes[0].materials);
             gl.disable(glow::CULL_FACE);
             gl.disable(glow::BLEND);
             let faces = s.face != FaceStyle::Wireframe;
@@ -616,20 +689,11 @@ impl Renderer {
                 _ => 0,
             };
             p.set_int(gl, "mode", mode);
+            p.set_int(gl, "skin", 1);
+            let skins = self.skins.as_ref().filter(|k| k.map.is_some() && s.face != FaceStyle::Shaded);
+            p.set(gl, "skins", &[skins.map_or(0.0, |k| k.of.textured().count().min(LAYERS) as f32)]);
             if s.xray {
-                if self.sorted.is_none() {
-                    self.sorted = Sorted::new(gl).ok();
-                }
-                if let Some(sorted) = &mut self.sorted {
-                    sorted.update(gl, scenes, view.eye);
-                    gl.enable(glow::BLEND);
-                    gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
-                    gl.depth_mask(false);
-                    gl.bind_vertex_array(Some(sorted.stream.vao));
-                    gl.draw_elements(glow::TRIANGLES, sorted.stream.count, glow::UNSIGNED_INT, 0);
-                    gl.disable(glow::BLEND);
-                    gl.depth_mask(true);
-                }
+                self.sorted(gl, scenes, view.eye, true, false);
                 // Depth alone, for telling edges in front from those behind.
                 gl.color_mask(false, false, false, false);
             }
@@ -642,6 +706,52 @@ impl Renderer {
                 gl.disable(glow::POLYGON_OFFSET_FILL);
             }
             gl.color_mask(true, true, true, true);
+            if !s.xray && self.layers.iter().any(|l| l.clear) {
+                // Without their colours they are solid like all others.
+                self.sorted(gl, scenes, view.eye, false, mode != 0);
+            }
+        }
+    }
+
+    /// Blends faces over what is there, the farthest first, with the program in use: all
+    /// of them, or those that are clear by themselves. `solid` ones cover instead.
+    unsafe fn sorted(&mut self, gl: &glow::Context, scenes: [&Scene; 2], eye: Vec4, all: bool, solid: bool) {
+        unsafe {
+            if self.sorted.is_none() {
+                self.sorted = Sorted::new(gl).ok();
+            }
+            let Some(sorted) = &mut self.sorted else { return };
+            sorted.update(gl, scenes, eye, all);
+            if !solid {
+                gl.enable(glow::BLEND);
+                gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+            }
+            gl.depth_mask(solid);
+            gl.bind_vertex_array(Some(sorted.stream.vao));
+            gl.draw_elements(glow::TRIANGLES, sorted.stream.count, glow::UNSIGNED_INT, 0);
+            gl.disable(glow::BLEND);
+            gl.depth_mask(true);
+        }
+    }
+
+    /// Brings the pictures up to date and binds them.
+    unsafe fn dress(&mut self, gl: &glow::Context, all: &Arc<Materials>) {
+        unsafe {
+            if self.skins.as_ref().is_none_or(|k| !Arc::ptr_eq(&k.of, all)) {
+                let old = self.skins.take();
+                let map = match old {
+                    // Only a name or a size changed.
+                    Some(k) if k.of.textured().map(picture).eq(all.textured().map(picture)) => k.map,
+                    old => {
+                        old.and_then(|k| k.map).into_iter().for_each(|t| gl.delete_texture(t));
+                        skins(gl, all)
+                    }
+                };
+                self.skins = Some(Skins { of: all.clone(), map });
+            }
+            gl.active_texture(glow::TEXTURE1);
+            gl.bind_texture(glow::TEXTURE_2D_ARRAY, self.skins.as_ref().and_then(|k| k.map));
+            gl.active_texture(glow::TEXTURE0);
         }
     }
 
@@ -769,6 +879,9 @@ impl Renderer {
             if let Some(s) = sorted {
                 gl.delete_buffer(s.order);
             }
+            if let Some(t) = self.skins.take().and_then(|k| k.map) {
+                gl.delete_texture(t);
+            }
             if let Some(s) = self.shadow.take() {
                 gl.delete_framebuffer(s.fbo);
                 gl.delete_texture(s.map);
@@ -849,6 +962,7 @@ impl Sorted {
                 order: gl.create_buffer()?,
                 data: vec![],
                 revs: [u64::MAX; 2],
+                all: false,
                 from: Vec4::ZERO,
             };
             gl.bind_vertex_array(Some(s.stream.vao));
@@ -857,16 +971,19 @@ impl Sorted {
             Ok(s)
         }
     }
-    unsafe fn update(&mut self, gl: &glow::Context, scenes: [&Scene; 2], eye: Vec4) {
+    unsafe fn update(&mut self, gl: &glow::Context, scenes: [&Scene; 2], eye: Vec4, all: bool) {
         let revs = scenes.map(|s| s.rev);
-        if self.revs == revs && self.from == eye {
+        let same = self.revs == revs && self.all == all;
+        if same && self.from == eye {
             return;
         }
         unsafe {
-            if self.revs != revs {
+            if !same {
                 self.data.clear();
                 // The active model last, so that it wins where faces coincide.
-                self.data.extend(scenes[1].tris.iter().chain(&scenes[0].tris));
+                for s in [scenes[1], scenes[0]] {
+                    self.data.extend(s.tris.iter().filter(|_| all).chain(&s.clear));
+                }
                 upload(gl, &mut self.stream, &self.data, TRI_WORDS);
             }
             let order = far_to_near(&self.data, eye);
@@ -874,7 +991,7 @@ impl Sorted {
             gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, bytes(&order), glow::STREAM_DRAW);
             gl.bind_vertex_array(None);
         }
-        (self.revs, self.from) = (revs, eye);
+        (self.revs, self.all, self.from) = (revs, all, eye);
     }
 }
 

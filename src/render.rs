@@ -2,9 +2,11 @@
 
 use crate::doc::Look;
 use crate::frame::{mirrored, normal_matrix};
-use crate::model::Model;
-use glam::{DAffine3, DVec3, Vec3};
+use crate::material::{Materials, Paint, Uv};
+use crate::model::{Face, Model};
+use glam::{DAffine3, DVec2, DVec3, Vec3};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Item {
@@ -23,7 +25,12 @@ pub struct Scene {
     /// Work out the outlines of smooth surfaces and solids; costs time while building only.
     pub outlines: bool,
     /// position, normal, rgba, flags (1 painted, 2 selected, 4 outside the group being edited, 8 hidden)
+    /// plus 16 times the number of the picture, and the place on the picture, one copy of which is 1 × 1
     pub tris: Vec<u32>,
+    /// The same for what can be seen through.
+    pub clear: Vec<u32>,
+    /// Those the paints refer to. Pictures are numbered from 1 in their order in it.
+    pub materials: Arc<Materials>,
     /// See `line`.
     pub lines: Vec<u32>,
     pub pick: Vec<(Item, [DVec3; 3])>,
@@ -65,7 +72,7 @@ const GHOST: LineLook = LineLook {
 };
 
 /// Size of a vertex of `Scene::tris` and of a segment of `Scene::lines`, in 32-bit words.
-pub const TRI_WORDS: usize = 8;
+pub const TRI_WORDS: usize = 10;
 pub const LINE_WORDS: usize = 12;
 
 fn rgba(c: [u8; 4]) -> u32 {
@@ -160,6 +167,40 @@ impl Sides {
     }
 }
 
+/// A paint as the renderer needs it.
+struct Coat {
+    rgba: [u8; 4],
+    clear: bool,
+    skin: Option<Skin>,
+}
+struct Skin {
+    number: u32,
+    size: DVec2,
+    uv: Option<Uv>,
+}
+
+impl Coat {
+    fn of(p: Paint, all: &Materials) -> Option<Self> {
+        let id = match p {
+            Paint::Plain([r, g, b]) => return Some(Self { rgba: [r, g, b, 255], clear: false, skin: None }),
+            Paint::Material { id, .. } => id,
+        };
+        let m = all.get(id)?;
+        let [r, g, b] = m.color;
+        let skin = m.texture.as_ref().map(|t| Skin { number: all.picture(id), size: t.size.into(), uv: p.uv() });
+        Some(Self { rgba: [r, g, b, m.alpha], clear: m.see_through(), skin })
+    }
+}
+impl Skin {
+    /// Its number, and the place on the picture of a point of a face.
+    fn on(&self, m: &Model, f: &Face) -> (u32, impl Fn(DVec3) -> DVec2 + use<>) {
+        let (uv, size) = (self.uv.map_or_else(|| Uv::aligned(f.n), |uv| uv.on(f.n)), self.size);
+        // Whole copies are left out, which keeps the numbers small and so exact.
+        let off = f.loops[0].iter().map(|&v| uv.at(m.v(v)) / size).fold(DVec2::INFINITY, DVec2::min).floor();
+        (self.number, move |p| uv.at(p) / size - off)
+    }
+}
+
 impl Scene {
     pub fn new(rev: u64) -> Self {
         Self { rev, ..Default::default() }
@@ -218,9 +259,12 @@ impl Scene {
             if ghost && !s.show_hidden {
                 continue;
             }
-            let color = f.color.or(s.look.color);
-            let c = color.map_or([0, 0, 0, 255], |c| [c[0], c[1], c[2], 255]);
-            let flags = color.is_some() as u8 | (picked as u8) << 1 | (faded as u8) << 2 | (ghost as u8) << 3;
+            let coat = f.color.or(s.look.color).and_then(|p| Coat::of(p, &s.materials));
+            let c = coat.as_ref().map_or([0, 0, 0, 255], |c| c.rgba);
+            let skin = coat.as_ref().and_then(|c| c.skin.as_ref()).map(|k| k.on(m, f));
+            let flags = coat.is_some() as u32 | (picked as u32) << 1 | (faded as u32) << 2 | (ghost as u32) << 3;
+            let flags = flags + 16 * skin.as_ref().map_or(0, |k| k.0);
+            let clear = coat.is_some_and(|c| c.clear);
             if ghost && !picked {
                 for l in &f.loops {
                     (0..l.len()).for_each(|i| line(&mut s.lines, at(l[i]), at(l[(i + 1) % l.len()]), GHOST));
@@ -235,10 +279,12 @@ impl Scene {
                 if ghost && !picked {
                     continue;
                 }
+                let out = if clear { &mut s.clear } else { &mut s.tris };
                 for v in t {
-                    push3(&mut s.tris, at(v).as_vec3());
-                    push3(&mut s.tris, smooth.get(&(i, v)).map_or(flat, |n| n.normalize_or(flat)).as_vec3());
-                    s.tris.extend([rgba(c), (flags as f32).to_bits()]);
+                    push3(out, at(v).as_vec3());
+                    push3(out, smooth.get(&(i, v)).map_or(flat, |n| n.normalize_or(flat)).as_vec3());
+                    let uv = skin.as_ref().map_or(DVec2::ZERO, |k| k.1(m.v(v))).as_vec2();
+                    out.extend([rgba(c), (flags as f32).to_bits(), uv.x.to_bits(), uv.y.to_bits()]);
                 }
             }
         }

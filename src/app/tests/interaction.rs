@@ -679,7 +679,7 @@ fn softening_a_selection() {
 
 #[test]
 fn paint_modes() {
-    let (red, blue) = (Some([200, 0, 0]), Some([0, 0, 200]));
+    let (red, blue) = (Some([200, 0, 0].into()), Some([0, 0, 200].into()));
     let mut app = cube();
     // A second box that does not touch the first.
     app.edit(|m| m.append(&m.clone(), &DAffine3::from_translation(dvec3(3., 0., 0.))));
@@ -718,7 +718,7 @@ fn paint_modes() {
     assert_eq!((app.doc.insts[0].color, app.doc.insts[1].color, app.doc.depth()), (red, None, 0));
     let colours = |d: &Doc| {
         let mut v: Vec<_> = d.painted().iter().flat_map(|(m, _)| m.faces().map(|f| f.1.color).collect::<Vec<_>>()).collect();
-        v.sort_unstable();
+        v.sort_by_key(|c| format!("{c:?}"));
         v
     };
     let seen = colours(&app.doc);

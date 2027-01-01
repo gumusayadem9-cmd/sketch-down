@@ -11,8 +11,8 @@ pub enum FaceStyle {
     Wireframe,
     /// Faces in the background's colour: only edges show.
     HiddenLine,
+    /// Materials in their average colour, without pictures.
     Shaded,
-    /// The same as `Shaded` until materials have pictures.
     Textured,
     /// Front and back colours only, whatever the paint.
     Monochrome,

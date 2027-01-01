@@ -7,6 +7,7 @@
 mod corner;
 mod push;
 mod settle;
+mod skin;
 mod sweep;
 
 pub use push::Pull;
@@ -14,6 +15,7 @@ pub use sweep::{Path, SweepError};
 
 use crate::frame::mirrored;
 use crate::geom::*;
+use crate::material::Paint;
 use glam::{DAffine3, DMat3, DVec2, DVec3};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -55,7 +57,7 @@ pub struct Face {
     pub loops: Vec<Vec<u32>>,
     pub n: DVec3,
     #[serde(default)]
-    pub color: Option<[u8; 3]>,
+    pub color: Option<Paint>,
     /// Like `Edge::hidden`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub hidden: u32,
@@ -77,7 +79,7 @@ pub struct Model {
 struct Patch {
     loops: Vec<Vec<DVec3>>,
     n: DVec3,
-    color: Option<[u8; 3]>,
+    color: Option<Paint>,
     /// Union with existing faces instead of toggling them.
     union: bool,
 }
@@ -112,7 +114,7 @@ impl Model {
     }
     /// Rough heap size, used to bound the undo history.
     pub fn bytes(&self) -> usize {
-        self.verts.len() * 32 + self.edges.len() * 48 + self.faces.len() * 160
+        self.verts.len() * 32 + self.edges.len() * 48 + self.faces.len() * 240
     }
 
     pub fn plane(&self, f: &Face) -> Plane {
@@ -669,7 +671,7 @@ impl Model {
         self.sweep_orphans();
     }
 
-    pub fn paint(&mut self, id: u32, color: Option<[u8; 3]>) {
+    pub fn paint(&mut self, id: u32, color: Option<Paint>) {
         if let Some(Some(f)) = self.faces.get_mut(id as usize) {
             f.color = color;
         }
@@ -736,6 +738,11 @@ impl Model {
         for &i in ids {
             if let Some(Some(p)) = self.verts.get_mut(i as usize) {
                 *p = xf.transform_point3(*p);
+            }
+        }
+        for f in self.faces.iter_mut().flatten().filter(|f| f.color.is_some_and(|c| c.uv().is_some())) {
+            if f.loops.iter().flatten().all(|v| ids.contains(v)) {
+                f.color = f.color.map(|c| c.moved(xf));
             }
         }
         if mirrored(xf) {

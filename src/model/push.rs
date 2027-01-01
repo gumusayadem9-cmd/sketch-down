@@ -364,7 +364,7 @@ impl Model {
                 &[x, y] if x != y => {
                     let (x, y) = (self.face(x).unwrap(), self.face(y).unwrap());
                     let p = self.plane(x);
-                    x.color == y.color && x.n.dot(y.n) > 0.0 && y.loops[0].iter().all(|&v| p.contains(self.v(v)))
+                    Paint::joins(x.color, y.color, x.n) && x.n.dot(y.n) > 0.0 && y.loops[0].iter().all(|&v| p.contains(self.v(v)))
                 }
                 _ => false,
             };
@@ -631,7 +631,7 @@ mod tests {
     #[test]
     fn longer_walls_keep_their_colours() {
         let mut m = cube();
-        let (red, blue) = (Some([255, 0, 0]), Some([0, 0, 255]));
+        let (red, blue) = (Some([255, 0, 0].into()), Some([0, 0, 255].into()));
         let wall = look(&m, p(1.03, -9., 0.98), p(1.03, 0., 0.98));
         m.paint(wall, red);
         let t = down(&m, 1.03, 0.98);

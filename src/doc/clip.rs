@@ -59,6 +59,7 @@ impl Doc {
             }
             d.model.append(&clip.content.model, by);
         }
+        d.adopt_materials(&clip.content);
         *self = d;
         Some((first..self.insts.len() as u32).collect())
     }

@@ -12,11 +12,6 @@ impl App {
         let mut app = Self::with_renderer(None, Settings::default());
         app.rect = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0));
         app.rebuild();
-        // `PARALLEL=1 cargo test` puts every tool through the other projection.
-        if std::env::var_os("PARALLEL").is_some() {
-            app.set_projection(crate::camera::Projection::Parallel);
-            app.forget_views();
-        }
         app
     }
     /// Shortcut letters, or part of a measurement.

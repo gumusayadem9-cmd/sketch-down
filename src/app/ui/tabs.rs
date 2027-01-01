@@ -1,6 +1,7 @@
 //! Tabs of the scenes, above the viewport.
 
 use crate::app::App;
+use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{Key, ScrollArea, TextEdit, Ui};
 
 impl App {
@@ -35,7 +36,9 @@ impl App {
     /// The text field in place of a scene being renamed. False when it is not.
     pub fn rename_field(&mut self, ui: &mut Ui, i: usize, panel: bool) -> bool {
         let Some((.., text)) = self.tabs.rename.as_mut().filter(|r| (r.0, r.1) == (i, panel)) else { return false };
-        let r = ui.add(TextEdit::singleline(text).desired_width(if panel { f32::INFINITY } else { 110.0 }));
+        let width = if panel { f32::INFINITY } else { 110.0 };
+        let r = TextEdit::singleline(text).desired_width(width).show(ui);
+        let (mut state, len, r) = (r.state, text.chars().count(), r.response.response);
         if r.lost_focus() {
             let text = std::mem::take(text);
             self.tabs.rename = None;
@@ -44,6 +47,9 @@ impl App {
             }
         } else if !r.has_focus() {
             r.request_focus();
+            // Typing replaces the old name.
+            state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(len))));
+            state.store(ui.ctx(), r.id);
         }
         true
     }

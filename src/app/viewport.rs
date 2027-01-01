@@ -49,7 +49,9 @@ impl App {
     }
 
     pub fn viewport(&mut self, ui: &mut egui::Ui) {
-        let (rect, r) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        let (id, rect) = ui.allocate_space(ui.available_size());
+        // The last few points belong to the side panel's edge, which can be dragged.
+        let r = ui.interact(rect.with_max_x(rect.max.x - 4.0), id, Sense::click_and_drag());
         // The first frame, after a file given on the command line was loaded blindly.
         let first = self.rect.width() <= 1.0;
         self.rect = rect;

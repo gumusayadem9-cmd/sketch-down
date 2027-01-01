@@ -286,7 +286,7 @@ void main(){
       vec3 side = i == 0 ? m.xyz : n.xyz;
       if (dot(side, side) > 0.0) {
         float k = abs(dot(normalize(side), v));
-        steep = max(steep, min((half_w + 0.7)*sqrt(1.0 - min(k*k, 1.0))/max(k, 0.05)*0.5, 4.0*max(half_w/scale, 1.0)));
+        steep = max(steep, min((half_w + 0.7)*sqrt(1.0 - min(k*k, 1.0))/max(k, 0.05)*0.5, 2.5*max(half_w/scale, 1.0)));
       }
     }
   }

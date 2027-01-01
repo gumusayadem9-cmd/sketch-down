@@ -33,7 +33,8 @@ impl App {
         ui.add_space(4.0);
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             // Leaves room for a slider's value and name, so that the content never widens the panel.
-            ui.spacing_mut().slider_width = (ui.available_width() - 130.0).max(50.0);
+            // The upper limit keeps one that does from growing together with the panel.
+            ui.spacing_mut().slider_width = (ui.available_width() - 140.0).clamp(50.0, 200.0);
             for s in SECTIONS {
                 if !(s.visible)(self) || self.settings.hidden_panels.iter().any(|h| h == s.en) {
                     continue;

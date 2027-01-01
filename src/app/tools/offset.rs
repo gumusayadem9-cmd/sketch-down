@@ -30,8 +30,9 @@ struct Outline {
     local: crate::geom::Plane,
     /// Counter-clockwise outside, clockwise holes; or a single open chain.
     loops: Vec<Vec<DVec2>>,
-    /// Number of the curve each edge belongs to, if any, counting through all loops.
-    curve: Vec<Option<u32>>,
+    /// The curve or polygon each edge belongs to, if any, counting through all loops, and
+    /// whether it is a curve.
+    curve: Vec<Option<(u32, bool)>>,
     kind: Shape,
 }
 
@@ -44,8 +45,8 @@ enum Shape {
     Chain,
 }
 
-/// Local segments, each with whether it belongs to a curve; pieces of one curve stay together.
-type Lines = Vec<(Vec<(DVec3, DVec3)>, bool)>;
+/// Local segments; those of one curve (`Some(true)`) or polygon (`Some(false)`) stay together.
+type Lines = Vec<(Vec<(DVec3, DVec3)>, Option<bool>)>;
 
 impl Outline {
     fn of_face(app: &App, id: u32, near: DVec3) -> Option<Self> {
@@ -103,8 +104,9 @@ impl Outline {
         if kind != Shape::Chain && area2(&flat(&ids[0])) < 0.0 {
             ids.iter_mut().for_each(|l| l.reverse());
         }
-        let curved = m.edges().filter(|(_, e)| e.curve).flat_map(|(_, e)| [((e.a, e.b), e.group), ((e.b, e.a), e.group)]);
-        let curved: HashMap<(u32, u32), u32> = curved.collect();
+        let curved = m.edges().filter(|(_, e)| e.group > 0);
+        let curved = curved.flat_map(|(_, e)| [(e.a, e.b), (e.b, e.a)].map(|k| (k, (e.group, e.curve))));
+        let curved: HashMap<(u32, u32), (u32, bool)> = curved.collect();
         let sides = |l: &Vec<u32>| if kind == Shape::Chain { l.len() - 1 } else { l.len() };
         let is_curve = |l: &Vec<u32>, i: usize| curved.get(&(l[i], l[(i + 1) % l.len()])).copied();
         let curve = ids.iter().flat_map(|l| (0..sides(l)).map(move |i| (l, i))).map(|(l, i)| is_curve(l, i)).collect();
@@ -164,7 +166,7 @@ impl Outline {
         let mut out: Lines = vec![];
         for p in &paths {
             let mut before = None;
-            let mut runs: Vec<(Vec<(DVec3, DVec3)>, Option<u32>)> = vec![];
+            let mut runs: Vec<(Vec<(DVec3, DVec3)>, Option<(u32, bool)>)> = vec![];
             for (a, b, of) in p.sides() {
                 let curve = match of {
                     Origin::Edge(i) => self.curve[base + i],
@@ -190,7 +192,7 @@ impl Outline {
             {
                 last.0.append(&mut first.0);
             }
-            out.extend(runs.into_iter().filter(|r| !r.0.is_empty()).map(|(l, curve)| (l, curve.is_some())));
+            out.extend(runs.into_iter().filter(|r| !r.0.is_empty()).map(|(l, curve)| (l, curve.map(|c| c.1))));
         }
         out
     }
@@ -198,8 +200,11 @@ impl Outline {
 
 /// Curves first, so that the straight lines close whatever faces they belong to.
 fn draw(m: &mut Model, lines: &Lines) {
-    for curve in [true, false] {
-        lines.iter().filter(|l| l.1 == curve).for_each(|l| m.draw(&l.0, curve));
+    for kind in [Some(true), Some(false), None] {
+        lines.iter().filter(|l| l.1 == kind).for_each(|l| match kind {
+            Some(false) => m.draw_polygon(&l.0),
+            _ => m.draw(&l.0, kind.is_some()),
+        });
     }
 }
 

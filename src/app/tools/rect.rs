@@ -1,6 +1,6 @@
 //! Rectangles by two corners or typed sides.
 
-use super::shape::{NEAR, Start, finish, near, on_point, outline};
+use super::shape::{NEAR, Outline, Start, finish, near, on_point, outline};
 use super::{Pointer, Tool, ToolInfo};
 use crate::app::App;
 use crate::app::snap::Snapping;
@@ -64,7 +64,7 @@ impl Drawn {
 
 impl Rect {
     fn finish(&mut self, app: &mut App, d: Drawn) -> bool {
-        let done = finish(app, &d.corners(), false);
+        let done = finish(app, &d.corners(), Outline::Lines);
         if done {
             self.last = Some(d);
         }

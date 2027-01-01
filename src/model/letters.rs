@@ -105,7 +105,7 @@ fn region(contours: &[&Outline], filled: bool) -> (Model, HashSet<u32>) {
                 group += 1;
             }
             joined = o.curved[i];
-            m.with_pen(group, |m| m.insert_segment(a, b, false, o.curved[i]));
+            m.with_pen(if o.curved[i] { group } else { 0 }, |m| m.insert_segment(a, b, false, o.curved[i]));
         }
     }
     let ground = Plane::new(DVec3::ZERO, DVec3::Z);

@@ -118,7 +118,7 @@ impl Drag {
             let x = m.edge(i)?;
             v = x.a ^ x.b ^ v;
             let last = k + 1 == self.trail.len();
-            path.curve.push(x.group);
+            path.curve.push(if x.curve { x.group } else { 0 });
             if last && !near(app, m.v(v), e, NEAR + 1.0) {
                 // The last edge only counts up to the pointer.
                 if app.dist(p, *path.points.last()?) < 1e-4 {

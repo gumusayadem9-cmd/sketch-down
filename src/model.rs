@@ -38,7 +38,8 @@ pub struct Edge {
     /// Segment of a curve; extruding it yields soft edges.
     #[serde(default)]
     pub curve: bool,
-    /// Segments with the same number are one curve; 0 for edges that are on their own.
+    /// Edges with the same number are one entity, a curve or, without `curve`, a polygon;
+    /// 0 for edges that are on their own.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub group: u32,
     /// 0 while visible, else when it was hidden: later ones have higher numbers.
@@ -82,7 +83,7 @@ pub struct Model {
     faces: Vec<Option<Face>>,
     #[serde(skip)]
     lookup: HashMap<(u32, u32), u32>,
-    /// Curve that edges added with `curve` set belong to, see `with_pen`.
+    /// The curve that added edges belong to, see `with_pen`.
     #[serde(skip)]
     pen: u32,
     /// What vertices that vanished by welding have become, for the dimensions that hold on to them.
@@ -289,7 +290,7 @@ impl Model {
             return e;
         }
         let i = self.edges.len() as u32;
-        self.edges.push(Some(Edge { a, b, soft, curve, group: if curve { self.pen } else { 0 }, hidden: 0, tag: 0 }));
+        self.edges.push(Some(Edge { a, b, soft, curve, group: self.pen, hidden: 0, tag: 0 }));
         self.lookup.insert(key(a, b), i);
         i
     }
@@ -642,6 +643,12 @@ impl Model {
         for pl in planes {
             self.replan(&pl, &fresh, &[]);
         }
+    }
+
+    /// Draws a closed outline that is one entity like a curve, but whose corners stay sharp.
+    pub fn draw_polygon(&mut self, segs: &[(DVec3, DVec3)]) {
+        let g = self.next_group();
+        self.with_pen(g, |m| m.draw(segs, false));
     }
 
     /// Removes edges. Coplanar neighbours merge, other adjacent faces disappear.

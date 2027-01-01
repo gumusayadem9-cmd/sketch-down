@@ -1,6 +1,6 @@
 //! Rectangles in any direction: one side first, then the width and the slope.
 
-use super::shape::{NEAR, Start, axis_color, finish, on_point, outline, parse_angle};
+use super::shape::{NEAR, Outline, Start, axis_color, finish, on_point, outline, parse_angle};
 use super::{Pointer, Tool, ToolInfo};
 use crate::app::snap::Snapping;
 use crate::app::{App, PREVIEW};
@@ -89,7 +89,7 @@ impl RotatedRect {
         if !on_point(e) && close.is_some_and(|(a, b)| a.distance(b) < NEAR) { (w, round) } else { (off.length(), slope) }
     }
     fn finish(&mut self, app: &mut App, s: Side, width: f64, slope: f64) -> bool {
-        let done = finish(app, &s.corners(app, width, slope), false);
+        let done = finish(app, &s.corners(app, width, slope), Outline::Lines);
         if done {
             self.last = Some((s, width, slope));
             self.start = None;

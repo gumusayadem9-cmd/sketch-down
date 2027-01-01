@@ -1,6 +1,6 @@
 //! Circles, drawn as polygons whose edges are marked as a curve, and plain polygons.
 
-use super::shape::{Start, axis_color, finish, outline, parse_segments};
+use super::shape::{Outline, Start, axis_color, finish, outline, parse_segments};
 use super::{Pointer, Tool, ToolInfo};
 use crate::app::App;
 use crate::app::snap::Snapping;
@@ -70,7 +70,7 @@ impl Circle {
     }
     fn finish(&mut self, app: &mut App, d: Drawn) -> bool {
         self.start = None;
-        let done = finish(app, &self.points(app, &d), self.round);
+        let done = finish(app, &self.points(app, &d), if self.round { Outline::Curve } else { Outline::Polygon });
         if done {
             self.last = Some(d);
         }

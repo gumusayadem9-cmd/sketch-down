@@ -17,6 +17,7 @@ mod model;
 mod note;
 mod offset;
 mod page;
+mod quick;
 mod render;
 mod section;
 mod settings;

@@ -37,6 +37,8 @@ mod tests;
 mod tools;
 mod ui;
 #[cfg(test)]
+mod speed;
+#[cfg(test)]
 mod view_tests;
 mod viewport;
 mod views;

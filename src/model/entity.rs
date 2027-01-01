@@ -23,14 +23,13 @@ impl Model {
     /// older files have them, into curves.
     pub(super) fn renumber_curves(&mut self, first: u32) {
         let mut new: HashMap<u32, u32> = HashMap::new();
-        for e in self.edges.iter_mut().flatten() {
-            if !e.curve {
-                e.group = 0;
-            } else if e.group > 0 {
+        self.edges.change(
+            |_, e| e.group > 0,
+            |_, e| {
                 let next = first + new.len() as u32;
-                e.group = *new.entry(e.group).or_insert(next);
-            }
-        }
+                e.group = if e.curve { *new.entry(e.group).or_insert(next) } else { 0 };
+            },
+        );
         self.group_from(first + new.len() as u32);
     }
     /// Makes curves of segments marked as such without saying which curve they belong to.
@@ -49,7 +48,10 @@ impl Model {
             let mut todo = vec![i];
             let mut found = false;
             while let Some(i) = todo.pop() {
-                let Some(e) = self.edges[i as usize].as_mut().filter(|e| e.curve && e.group == 0) else { continue };
+                if !self.edge(i).is_some_and(|e| e.curve && e.group == 0) {
+                    continue;
+                }
+                let Some(e) = self.edges.get_mut(i as usize) else { continue };
                 e.group = next;
                 found = true;
                 // Where three or more meet, curves only touch.
@@ -75,7 +77,7 @@ impl Model {
             return vec![];
         }
         let mut next: HashMap<u32, Vec<u32>> = HashMap::new();
-        for (e, fs) in self.edge_faces() {
+        for (e, fs) in self.edge_faces().iter() {
             if self.edge(e).is_some_and(|e| e.soft) && fs.len() > 1 {
                 for w in fs.windows(2) {
                     next.entry(w[0]).or_default().push(w[1]);
@@ -125,7 +127,7 @@ impl Model {
     /// With a colour for the faces that have none.
     pub fn with_base_colour(&self, c: Paint) -> Self {
         let mut m = self.clone();
-        m.faces.iter_mut().flatten().for_each(|f| _ = f.color.get_or_insert(c));
+        m.faces.change(|_, f| f.color.is_none(), |_, f| f.color = Some(c));
         m
     }
 
@@ -141,15 +143,15 @@ impl Model {
     }
     pub fn hide_faces(&mut self, ids: impl IntoIterator<Item = u32>, stamp: u32) {
         for i in ids {
-            if let Some(Some(f)) = self.faces.get_mut(i as usize) {
+            if let Some(f) = self.faces.get_mut(i as usize) {
                 f.hidden = stamp;
             }
         }
     }
     /// Shows everything hidden at `stamp` or later.
     pub fn unhide_since(&mut self, stamp: u32) {
-        self.edges.iter_mut().flatten().filter(|e| e.hidden >= stamp).for_each(|e| e.hidden = 0);
-        self.faces.iter_mut().flatten().filter(|f| f.hidden >= stamp).for_each(|f| f.hidden = 0);
+        self.edges.change(|_, e| e.hidden > 0 && e.hidden >= stamp, |_, e| e.hidden = 0);
+        self.faces.change(|_, f| f.hidden > 0 && f.hidden >= stamp, |_, f| f.hidden = 0);
     }
     /// Soft edges are not drawn, and blend the shading of the faces they join into a surface.
     pub fn soften(&mut self, ids: impl IntoIterator<Item = u32>, soft: bool) {
@@ -157,7 +159,7 @@ impl Model {
     }
     fn each_edge(&mut self, ids: impl IntoIterator<Item = u32>, f: impl Fn(&mut Edge)) {
         for i in ids {
-            if let Some(Some(e)) = self.edges.get_mut(i as usize) {
+            if let Some(e) = self.edges.get_mut(i as usize) {
                 f(e);
             }
         }

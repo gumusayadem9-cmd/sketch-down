@@ -70,7 +70,7 @@ fn faults(m: &Model) -> Vec<Fault> {
     let ef = m.edge_faces();
     let mut kinds: BTreeMap<FaultKind, Vec<(u32, u32)>> = BTreeMap::new();
     for (i, e) in m.edges() {
-        let kind = match ef.get(&i).map_or(0, Vec::len) {
+        let kind = match ef.count(i) {
             0 => FaultKind::Loose,
             1 => FaultKind::Open,
             2 => continue,

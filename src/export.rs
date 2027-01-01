@@ -120,8 +120,8 @@ pub fn smooth_normals(m: &Model) -> HashMap<(u32, u32), DVec3> {
     if !m.edges().any(|(_, e)| e.soft) {
         return out;
     }
-    for (e, fs) in m.edge_faces() {
-        let (Some(e), &[f, g]) = (m.edge(e).filter(|e| e.soft), &fs[..]) else { continue };
+    for (e, fs) in m.edge_faces().iter() {
+        let (Some(e), &[f, g]) = (m.edge(e).filter(|e| e.soft), fs) else { continue };
         let [nf, ng] = [f, g].map(|x| m.face(x).unwrap().n);
         for (x, nx, ny) in [(f, nf, ng), (g, ng, nf)] {
             for v in [e.a, e.b] {
@@ -143,8 +143,8 @@ pub fn places(f: &Face, p: Option<Paint>, t: &Texture) -> impl Fn(DVec3) -> DVec
 /// Visible edges, as pairs of vertices. Of those beside faces, only when `all`.
 pub fn lines(n: &Node, all: bool) -> Vec<[u32; 2]> {
     let m = n.model;
-    let used: HashSet<u32> = if all { HashSet::new() } else { m.edge_faces().into_keys().collect() };
-    m.edges().filter(|(i, e)| n.draws(e) && !used.contains(i)).map(|(_, e)| [e.a, e.b]).collect()
+    let used = m.edge_faces();
+    m.edges().filter(|(i, e)| n.draws(e) && (all || used.count(*i) == 0)).map(|(_, e)| [e.a, e.b]).collect()
 }
 
 /// Visits every node where it appears in the world, with the name of the outermost group around it.

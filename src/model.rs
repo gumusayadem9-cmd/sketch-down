@@ -4,14 +4,18 @@
 //! one plane, trace the regions they enclose, and decide per region whether it
 //! is a face. Drawing, splitting, erasing and push/pull all reduce to that.
 
+mod beside;
 mod build;
 mod corner;
 pub mod cross;
 mod letters;
 mod push;
+#[cfg(test)]
+pub mod same;
 mod settle;
 mod skin;
 pub mod solid;
+mod store;
 mod tagged;
 mod sweep;
 
@@ -22,9 +26,13 @@ pub use sweep::{Path, SweepError};
 use crate::frame::mirrored;
 use crate::geom::*;
 use crate::material::Paint;
+use crate::quick::{Boxes, Map, Marks, Spots};
+use beside::Kept;
 use glam::{DAffine3, DMat3, DVec2, DVec3};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use store::Store;
 
 mod entity;
 
@@ -77,17 +85,32 @@ pub struct Face {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Model {
-    verts: Vec<Option<DVec3>>,
-    edges: Vec<Option<Edge>>,
-    faces: Vec<Option<Face>>,
+    verts: Store<DVec3>,
+    edges: Store<Edge>,
+    faces: Store<Face>,
     #[serde(skip)]
-    lookup: HashMap<(u32, u32), u32>,
+    lookup: Arc<Map<(u32, u32), u32>>,
+    #[serde(skip)]
+    beside: Kept,
+    /// The part of the model an operation is at work in.
+    #[serde(skip)]
+    near: Option<Box<Near>>,
     /// Curve that edges added with `curve` set belong to, see `with_pen`.
     #[serde(skip)]
     pen: u32,
     /// What vertices that vanished by welding have become, for the dimensions that hold on to them.
     #[serde(skip)]
     welded: HashMap<u32, u32>,
+}
+
+/// What there is in part of a model. Numbers of what has gone since may be among them.
+#[derive(Clone, Debug)]
+struct Near {
+    lo: DVec3,
+    hi: DVec3,
+    verts: Vec<u32>,
+    edges: Vec<u32>,
+    faces: Vec<u32>,
 }
 
 /// Polygon toggled into a plane by `replan`.
@@ -110,19 +133,19 @@ impl Model {
         self.verts[i as usize].expect("live vertex")
     }
     pub fn edge(&self, i: u32) -> Option<&Edge> {
-        self.edges.get(i as usize)?.as_ref()
+        self.edges.get(i as usize)
     }
     pub fn face(&self, i: u32) -> Option<&Face> {
-        self.faces.get(i as usize)?.as_ref()
+        self.faces.get(i as usize)
     }
     pub fn verts(&self) -> impl Iterator<Item = (u32, DVec3)> + '_ {
-        self.verts.iter().enumerate().filter_map(|(i, v)| Some((i as u32, (*v)?)))
+        self.verts.live().map(|(i, v)| (i, *v))
     }
     pub fn edges(&self) -> impl Iterator<Item = (u32, &Edge)> {
-        self.edges.iter().enumerate().filter_map(|(i, e)| Some((i as u32, e.as_ref()?)))
+        self.edges.live()
     }
     pub fn faces(&self) -> impl Iterator<Item = (u32, &Face)> {
-        self.faces.iter().enumerate().filter_map(|(i, f)| Some((i as u32, f.as_ref()?)))
+        self.faces.live()
     }
     pub fn is_empty(&self) -> bool {
         self.edges().next().is_none()
@@ -155,33 +178,25 @@ impl Model {
             Some(b.map_or((p, p), |(l, h): (DVec3, DVec3)| (l.min(p), h.max(p))))
         })
     }
-    fn face_edges<'a>(&'a self, f: &'a Face) -> impl Iterator<Item = u32> + 'a {
-        f.loops.iter().flat_map(move |l| {
-            (0..l.len()).filter_map(move |i| self.lookup.get(&key(l[i], l[(i + 1) % l.len()])).copied())
-        })
-    }
     pub fn edges_of_face(&self, id: u32) -> Vec<u32> {
         self.face(id).map(|f| self.face_edges(f).collect()).unwrap_or_default()
-    }
-    /// Faces using each edge.
-    pub fn edge_faces(&self) -> HashMap<u32, Vec<u32>> {
-        let mut m: HashMap<u32, Vec<u32>> = HashMap::new();
-        for (i, f) in self.faces() {
-            for e in self.face_edges(f) {
-                m.entry(e).or_default().push(i);
-            }
-        }
-        m
     }
     /// Volume when every edge is shared by exactly two faces.
     pub fn volume(&self) -> Option<f64> {
         let ef = self.edge_faces();
-        if self.is_empty() || self.edges().any(|(i, _)| ef.get(&i).is_none_or(|f| f.len() != 2)) {
+        if self.is_empty() || self.edges().any(|(i, _)| ef.count(i) != 2) {
             return None;
         }
         let mut six = 0.0;
-        for (_, f) in self.faces() {
-            six += self.triangles(f).iter().map(|t| self.v(t[0]).dot(self.v(t[1]).cross(self.v(t[2])))).sum::<f64>();
+        for l in self.faces().flat_map(|(_, f)| &f.loops) {
+            // Cones over fans; what those of a hole cover is taken away again.
+            let o = self.v(l[0]);
+            let mut a = self.v(l[1]);
+            for &v in &l[2..] {
+                let b = self.v(v);
+                six += o.dot(a.cross(b));
+                a = b;
+            }
         }
         Some((six / 6.0).abs())
     }
@@ -234,13 +249,13 @@ impl Model {
     /// Checks a deserialised model and restores its index.
     pub fn validated(self) -> Result<Self, String> {
         let mut m = self;
-        let ok = |v: &u32| matches!(m.verts.get(*v as usize), Some(Some(p)) if p.is_finite());
-        for e in m.edges.iter().flatten() {
+        let ok = |v: &u32| m.verts.get(*v as usize).is_some_and(|p| p.is_finite());
+        for (_, e) in m.edges() {
             if !ok(&e.a) || !ok(&e.b) || e.a == e.b {
                 return Err("invalid edge".into());
             }
         }
-        for f in m.faces.iter().flatten() {
+        for (_, f) in m.faces() {
             let bad_loop = |l: &Vec<u32>| l.len() < 3 || !l.iter().all(ok);
             if f.loops.is_empty() || f.loops.iter().any(bad_loop) || !((f.n.length() - 1.0).abs() < 1e-6) {
                 return Err("invalid face".into());
@@ -248,7 +263,7 @@ impl Model {
         }
         m.reindex();
         m.renumber_curves(1);
-        for f in m.faces.iter().flatten() {
+        for (_, f) in m.faces() {
             if m.face_edges(f).count() != f.loops.iter().map(Vec::len).sum::<usize>() {
                 return Err("face without edges".into());
             }
@@ -256,25 +271,69 @@ impl Model {
         Ok(m)
     }
     fn reindex(&mut self) {
-        self.lookup = self.edges().map(|(i, e)| (key(e.a, e.b), i)).collect();
+        self.lookup = Arc::new(self.edges().map(|(i, e)| (key(e.a, e.b), i)).collect());
     }
 
     // ---- primitive edits --------------------------------------------------
 
+    /// Lets insertions within a region look only at what is there, when `f` does many of them.
+    fn within<R>(&mut self, (lo, hi): (DVec3, DVec3), f: impl FnOnce(&mut Self) -> R) -> R {
+        let old = self.near.take();
+        let (from, to) = (lo - 4.0 * EPS, hi + 4.0 * EPS);
+        let meets = |a: DVec3, b: DVec3| a.min(b).cmple(to).all() && a.max(b).cmpge(from).all();
+        let verts: Vec<u32> = self.verts().filter(|(_, p)| meets(*p, *p)).map(|x| x.0).collect();
+        let edges = self.edges().filter(|(_, e)| meets(self.v(e.a), self.v(e.b))).map(|x| x.0).collect();
+        let faces = self.faces().filter(|(_, f)| {
+            let b = self.reach(f);
+            meets(b.0, b.1)
+        });
+        let faces = faces.map(|x| x.0).collect();
+        self.near = Some(Box::new(Near { lo, hi, verts, edges, faces }));
+        let r = f(self);
+        self.near = old;
+        r
+    }
+    /// Box around a face.
+    fn reach(&self, f: &Face) -> (DVec3, DVec3) {
+        f.loops[0].iter().map(|&v| self.v(v)).fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |b, p| (b.0.min(p), b.1.max(p)))
+    }
+    /// What an operation has gathered, if that covers a region.
+    fn near(&self, lo: DVec3, hi: DVec3) -> Option<&Near> {
+        self.near.as_deref().filter(|n| n.lo.cmple(lo).all() && n.hi.cmpge(hi).all())
+    }
+    /// Vertices that may be in a region, in ascending order.
+    fn verts_near(&self, lo: DVec3, hi: DVec3) -> impl Iterator<Item = (u32, DVec3)> + '_ {
+        let n = self.near(lo, hi);
+        let few = n.into_iter().flat_map(|n| &n.verts).filter_map(|&i| Some((i, *self.verts.get(i as usize)?)));
+        few.chain(self.verts().take(if n.is_some() { 0 } else { usize::MAX }))
+    }
+    /// The same for edges.
+    fn edges_near(&self, lo: DVec3, hi: DVec3) -> impl Iterator<Item = (u32, &Edge)> {
+        let n = self.near(lo, hi);
+        let few = n.into_iter().flat_map(|n| &n.edges).filter_map(|&i| Some((i, self.edge(i)?)));
+        few.chain(self.edges().take(if n.is_some() { 0 } else { usize::MAX }))
+    }
+
     fn vertex_at(&self, p: DVec3) -> Option<u32> {
-        self.verts().find(|(_, q)| q.distance_squared(p) < EPS * EPS).map(|x| x.0)
+        self.verts_near(p, p).find(|(_, q)| q.distance_squared(p) < EPS * EPS).map(|x| x.0)
     }
     fn push_vertex(&mut self, p: DVec3) -> u32 {
-        self.verts.push(Some(p));
-        self.verts.len() as u32 - 1
+        let v = self.verts.push(p);
+        self.near.iter_mut().for_each(|n| n.verts.push(v));
+        v
     }
     /// Welds to an existing vertex, or splits the edge the point lies on.
     fn add_vertex(&mut self, p: DVec3) -> u32 {
         if let Some(v) = self.vertex_at(p) {
             return v;
         }
-        let on = self.edges().find_map(|(i, e)| {
-            let (a, d) = (self.v(e.a), self.v(e.b) - self.v(e.a));
+        let (lo, hi) = (p - EPS, p + EPS);
+        let on = self.edges_near(p, p).find_map(|(i, e)| {
+            let (a, b) = (self.v(e.a), self.v(e.b));
+            if a.max(b).cmplt(lo).any() || a.min(b).cmpgt(hi).any() {
+                return None;
+            }
+            let d = b - a;
             let t = (p - a).dot(d) / d.length_squared();
             (t > 0.0 && t < 1.0 && (a + d * t).distance_squared(p) < EPS * EPS).then_some(i)
         });
@@ -288,9 +347,9 @@ impl Model {
         if let Some(&e) = self.lookup.get(&key(a, b)) {
             return e;
         }
-        let i = self.edges.len() as u32;
-        self.edges.push(Some(Edge { a, b, soft, curve, group: if curve { self.pen } else { 0 }, hidden: 0, tag: 0 }));
-        self.lookup.insert(key(a, b), i);
+        let i = self.edges.push(Edge { a, b, soft, curve, group: if curve { self.pen } else { 0 }, hidden: 0, tag: 0 });
+        Arc::make_mut(&mut self.lookup).insert(key(a, b), i);
+        self.near.iter_mut().for_each(|n| n.edges.push(i));
         i
     }
     /// Adds an edge with the properties of another one.
@@ -303,24 +362,39 @@ impl Model {
         i
     }
     fn drop_edge(&mut self, i: u32) {
-        if let Some(e) = self.edges[i as usize].take() {
-            self.lookup.remove(&key(e.a, e.b));
+        if let Some(e) = self.edges.take(i as usize) {
+            Arc::make_mut(&mut self.lookup).remove(&key(e.a, e.b));
         }
     }
     fn split_edge(&mut self, i: u32, v: u32) {
-        let Some(e) = self.edges[i as usize] else { return };
+        let at = self.v(v);
+        let some = match self.near(at, at) {
+            Some(n) => n.faces.clone(),
+            None => self.faces().map(|f| f.0).collect(),
+        };
+        self.split_edge_of(i, v, &some);
+    }
+    /// The same when it is known which faces may be beside the edge.
+    fn split_edge_of(&mut self, i: u32, v: u32, faces: &[u32]) {
+        let Some(&e) = self.edge(i) else { return };
         self.drop_edge(i);
         self.add_edge_like(e.a, v, e);
         self.add_edge_like(v, e.b, e);
         let k = key(e.a, e.b);
-        for l in self.faces.iter_mut().flatten().flat_map(|f| &mut f.loops) {
-            let mut j = 0;
-            while j < l.len() {
-                if key(l[j], l[(j + 1) % l.len()]) == k {
-                    l.insert(j + 1, v);
+        let along = |l: &Vec<u32>, j: usize| key(l[j], l[(j + 1) % l.len()]) == k;
+        for &f in faces {
+            if !self.face(f).is_some_and(|f| f.loops.iter().any(|l| l.contains(&k.0) && (0..l.len()).any(|j| along(l, j)))) {
+                continue;
+            }
+            for l in self.faces.get_mut(f as usize).into_iter().flat_map(|f| &mut f.loops) {
+                let mut j = 0;
+                while j < l.len() {
+                    if along(l, j) {
+                        l.insert(j + 1, v);
+                        j += 1;
+                    }
                     j += 1;
                 }
-                j += 1;
             }
         }
     }
@@ -338,7 +412,8 @@ impl Model {
         let (d, len) = (b - a, a.distance(b));
         let (lo, hi) = (a.min(b) - EPS, a.max(b) + EPS);
         let mut cuts = vec![(0.0, va), (1.0, vb)];
-        for (i, p) in self.verts() {
+        let (from, to) = (a.min(b), a.max(b));
+        for (i, p) in self.verts_near(from, to) {
             if i == va || i == vb || p.cmplt(lo).any() || p.cmpgt(hi).any() {
                 continue;
             }
@@ -348,7 +423,7 @@ impl Model {
             }
         }
         let mut cross = vec![];
-        for (i, e) in self.edges() {
+        for (i, e) in self.edges_near(from, to) {
             let (p, q) = (self.v(e.a), self.v(e.b));
             if p.max(q).cmplt(lo).any() || p.min(q).cmpgt(hi).any() {
                 continue;
@@ -381,20 +456,17 @@ impl Model {
     /// Recomputes the faces of one plane. A region becomes a face when it lay in
     /// an old face XOR in a patch, or when it is bounded by one of `fresh`.
     fn replan(&mut self, plane: &Plane, fresh: &HashSet<u32>, patches: &[Patch]) {
-        self.replan_over(plane, fresh, patches, &HashSet::new());
+        self.replan_over(plane, fresh, patches, &Marks::default());
     }
     /// Like `replan`, but a patch turns the faces in `sheets` into its own surface
     /// instead of toggling them off.
-    fn replan_over(&mut self, plane: &Plane, fresh: &HashSet<u32>, patches: &[Patch], sheets: &HashSet<u32>) {
+    fn replan_over(&mut self, plane: &Plane, fresh: &HashSet<u32>, patches: &[Patch], sheets: &Marks) {
         let basis = plane.basis();
-        let on: Vec<bool> = self.verts.iter().map(|v| v.is_some_and(|p| plane.contains(p))).collect();
+        let mut on = Marks::none(self.verts.len());
+        self.verts().filter(|(_, p)| plane.contains(*p)).for_each(|(i, _)| _ = on.insert(i));
         let segs: Vec<(u32, u32)> =
-            self.edges().filter(|(_, e)| on[e.a as usize] && on[e.b as usize]).map(|(_, e)| (e.a, e.b)).collect();
-        let old: Vec<u32> = self
-            .faces()
-            .filter(|(_, f)| f.loops[0].iter().all(|&v| on[v as usize]))
-            .map(|(i, _)| i)
-            .collect();
+            self.edges().filter(|(_, e)| on.contains(&e.a) && on.contains(&e.b)).map(|(_, e)| (e.a, e.b)).collect();
+        let old: Vec<u32> = self.faces().filter(|(_, f)| f.loops[0].iter().all(|v| on.contains(v))).map(|(i, _)| i).collect();
         if segs.len() < 3 && old.is_empty() {
             return;
         }
@@ -423,15 +495,28 @@ impl Model {
             .map(|p| p.loops.iter().map(|l| l.iter().map(|&q| basis.to2(q)).collect()).collect())
             .collect();
 
+        let around = |l: &[Vec<DVec2>]| {
+            let (lo, hi) = l[0].iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |b, p| (b.0.min(*p), b.1.max(*p)));
+            (lo.extend(-EPS) - EPS, hi.extend(EPS) + EPS)
+        };
+        // In the same order as the lists themselves.
+        let old_at = Boxes::new(olds.iter().map(|o| around(&o.loops)).collect());
+        let patch_at = Boxes::new(patches2.iter().map(|l| around(l)).collect());
+        let mut found = vec![];
+
         let mut keep = HashSet::new();
         let mut made = vec![];
         for loops in regions {
             let l2: Vec<Vec<DVec2>> = loops.iter().map(|l| l.iter().map(|&v| pos(v)).collect()).collect();
             let Some(p) = interior_point(&l2) else { continue };
-            let was = olds.iter().find(|o| inside(p, o.loops.iter().map(|l| &l[..])));
-            let patch = patches.iter().zip(&patches2).find(|(_, l)| inside(p, l.iter().map(|l| &l[..])));
+            let holds = |l: &[Vec<DVec2>]| inside(p, l.iter().map(|l| &l[..]));
+            let p3 = p.extend(0.0);
+            old_at.touching(p3, p3, &mut found);
+            let was = found.iter().map(|i| &olds[*i as usize]).find(|o| holds(&o.loops));
+            patch_at.touching(p3, p3, &mut found);
+            let patch = found.iter().map(|i| *i as usize).find(|i| holds(&patches2[*i])).map(|i| &patches[i]);
             let (mut n, color, hidden, tag) = match (was, patch) {
-                (Some(o), Some((p, _))) if !p.union => {
+                (Some(o), Some(p)) if !p.union => {
                     if !sheets.contains(&o.id) {
                         continue;
                     }
@@ -445,7 +530,7 @@ impl Model {
                     let f = self.face(o.id).unwrap();
                     (f.n, f.color, f.hidden, f.tag)
                 }
-                (None, Some((p, _))) => (p.n, p.color, 0, 0),
+                (None, Some(p)) => (p.n, p.color, 0, 0),
                 (None, None) => {
                     let l = &loops[0];
                     let touches = (0..l.len()).any(|i| fresh.contains(&self.lookup[&key(l[i], l[(i + 1) % l.len()])]));
@@ -471,29 +556,27 @@ impl Model {
                 self.faces[o as usize] = None;
             }
         }
-        self.faces.extend(made.into_iter().map(Some));
+        for f in made {
+            let i = self.faces.push(f);
+            self.near.iter_mut().for_each(|n| n.faces.push(i));
+        }
     }
 
     fn sweep_orphans(&mut self) {
-        let mut used = vec![false; self.verts.len()];
+        let mut used = Marks::none(self.verts.len());
         for (_, e) in self.edges() {
-            used[e.a as usize] = true;
-            used[e.b as usize] = true;
+            used.insert(e.a);
+            used.insert(e.b);
         }
-        for (v, u) in self.verts.iter_mut().zip(used) {
-            if !u {
-                *v = None;
-            }
+        let bare: Vec<u32> = self.verts().map(|v| v.0).filter(|v| !used.contains(v)).collect();
+        for v in bare {
+            self.verts[v as usize] = None;
         }
-        while matches!(self.verts.last(), Some(None)) {
-            self.verts.pop();
-        }
-        while matches!(self.edges.last(), Some(None)) {
-            self.edges.pop();
-        }
-        while matches!(self.faces.last(), Some(None)) {
-            self.faces.pop();
-        }
+        self.verts.trim();
+        self.edges.trim();
+        self.faces.trim();
+        // Numbers may be given out again.
+        self.near = None;
     }
 
     // ---- moving geometry between models -----------------------------------
@@ -511,7 +594,7 @@ impl Model {
         }
         for (_, f) in self.faces().filter(|(i, _)| faces.contains(i)) {
             let loops = f.loops.iter().map(|l| l.iter().map(|v| ids[v]).collect()).collect();
-            out.faces.push(Some(Face { loops, ..f.clone() }));
+            out.faces.push(Face { loops, ..f.clone() });
         }
         out
     }
@@ -547,23 +630,25 @@ impl Model {
             }
             for (_, f) in other.faces() {
                 let loops = f.loops.iter().map(|l| l.iter().map(|v| v + base).collect()).collect();
-                self.faces.push(Some(Face { loops, ..f.clone() }));
+                self.faces.push(Face { loops, ..f.clone() });
             }
             self.sweep_orphans();
             return;
         }
         let used = other.edge_faces();
         let mut loose = vec![];
-        for (i, e) in other.edges() {
-            let (a, b) = (other.v(e.a), other.v(e.b));
-            if used.contains_key(&i) {
-                let n = self.edges.len() as u32;
-                let along = self.with_pen(e.group, |m| m.insert_segment(a, b, e.soft, e.curve));
-                self.mark_edges(along.into_iter().filter(|i| *i >= n), e);
-            } else {
-                loose.push((a, b, *e));
+        self.within((lo, hi), |m| {
+            for (i, e) in other.edges() {
+                let (a, b) = (other.v(e.a), other.v(e.b));
+                if used.contains_key(&i) {
+                    let n = m.edges.len() as u32;
+                    let along = m.with_pen(e.group, |m| m.insert_segment(a, b, e.soft, e.curve));
+                    m.mark_edges(along.into_iter().filter(|i| *i >= n), e);
+                } else {
+                    loose.push((a, b, *e));
+                }
             }
-        }
+        });
         for (_, f) in other.faces() {
             let loops = other.loops3(f);
             let pl = Plane::new(loops[0][0], f.n);
@@ -573,8 +658,8 @@ impl Model {
             if let Some(p) = within {
                 let b = pl.basis();
                 let of = |g: &Face| pl.contains(self.v(g.loops[0][0])) && inside(p, self.loops2(g, &b).iter().map(|l| &l[..]));
-                let made = (n..self.faces.len()).find(|&i| self.faces[i].as_ref().is_some_and(of));
-                made.and_then(|i| self.faces[i].as_mut()).into_iter().for_each(|g| (g.hidden, g.tag) = (f.hidden, f.tag));
+                let made = (n..self.faces.len()).find(|&i| self.faces.get(i).is_some_and(of));
+                made.and_then(|i| self.faces.get_mut(i)).into_iter().for_each(|g| (g.hidden, g.tag) = (f.hidden, f.tag));
             }
         }
         for (a, b, e) in loose {
@@ -595,23 +680,24 @@ impl Model {
             let g = self.next_group();
             return self.with_pen(g, |m| m.draw(segs, curve));
         }
+        let all = segs.iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |b, s| (b.0.min(s.0.min(s.1)), b.1.max(s.0.max(s.1))));
         let mut placed = vec![];
-        for &(a, b) in segs {
-            placed.extend(self.insert_segment(a, b, false, curve));
-        }
-        // Later segments may have split earlier ones: resolve again by position.
-        let mut fresh = HashSet::new();
-        for (i, e) in self.edges() {
-            let m = (self.v(e.a) + self.v(e.b)) * 0.5;
-            if segs.iter().any(|&(a, b)| on_segment(m, a, b)) {
-                fresh.insert(i);
+        let mut insert = |m: &mut Self| {
+            for &(a, b) in segs {
+                placed.extend(m.insert_segment(a, b, false, curve));
             }
-        }
+        };
+        if segs.len() > 1 { self.within(all, insert) } else { insert(self) }
         if placed.is_empty() {
             return;
         }
-        let mut at: HashMap<u32, Vec<u32>> = HashMap::new();
-        for &i in &fresh {
+        // Later segments may have split earlier ones: resolve again by position.
+        let fresh: HashSet<u32> = self.edges_on(segs).collect();
+        // In a fixed order, so that the same work always gives the same numbers.
+        let mut order: Vec<u32> = fresh.iter().copied().collect();
+        order.sort_unstable();
+        let mut at: Map<u32, Vec<u32>> = Map::default();
+        for &i in &order {
             let e = self.edge(i).unwrap();
             at.entry(e.a).or_default();
             at.entry(e.b).or_default();
@@ -624,7 +710,7 @@ impl Model {
             }
         }
         let mut planes: Vec<Plane> = vec![];
-        for &i in &fresh {
+        for &i in &order {
             let e = *self.edge(i).unwrap();
             for (p, q) in [(e.a, e.b), (e.b, e.a)] {
                 let (o, d) = (self.v(p), (self.v(q) - self.v(p)).normalize());
@@ -646,11 +732,16 @@ impl Model {
 
     /// Removes edges. Coplanar neighbours merge, other adjacent faces disappear.
     pub fn erase_edges(&mut self, ids: &HashSet<u32>) {
+        if ids.is_empty() {
+            return self.sweep_orphans();
+        }
         let ef = self.edge_faces();
         let mut dead = HashSet::new();
         let mut planes: Vec<Plane> = vec![];
-        for e in ids {
-            let fs = ef.get(e).map(|f| &f[..]).unwrap_or(&[]);
+        let mut order: Vec<u32> = ids.iter().copied().collect();
+        order.sort_unstable();
+        for e in &order {
+            let fs = &ef[e];
             for (i, &f) in fs.iter().enumerate() {
                 let p = self.plane(self.face(f).unwrap());
                 let twin = fs.iter().enumerate().any(|(j, &g)| {
@@ -667,9 +758,7 @@ impl Model {
             self.faces[f as usize] = None;
         }
         for &e in ids {
-            if (e as usize) < self.edges.len() {
-                self.drop_edge(e);
-            }
+            self.drop_edge(e);
         }
         for p in planes {
             self.replan(&p, &HashSet::new(), &[]);
@@ -679,62 +768,88 @@ impl Model {
 
     pub fn erase_faces(&mut self, ids: impl IntoIterator<Item = u32>) {
         for i in ids {
-            if let Some(f) = self.faces.get_mut(i as usize) {
-                *f = None;
-            }
+            self.faces.take(i as usize);
         }
         self.sweep_orphans();
     }
 
     pub fn paint(&mut self, id: u32, color: Option<Paint>) {
-        if let Some(Some(f)) = self.faces.get_mut(id as usize) {
+        if let Some(f) = self.faces.get_mut(id as usize) {
             f.color = color;
         }
     }
 
     pub fn reverse(&mut self, id: u32) {
-        if let Some(Some(f)) = self.faces.get_mut(id as usize) {
+        if let Some(f) = self.faces.get_mut(id as usize) {
             f.n = -f.n;
             f.loops.iter_mut().for_each(|l| l.reverse());
         }
     }
 
-    /// Removes a vertex that merely subdivides a straight edge.
-    fn dissolve(&mut self, v: u32) {
-        if !matches!(self.verts.get(v as usize), Some(Some(_))) {
-            return;
+    /// Removes those vertices that merely subdivide a straight edge.
+    fn dissolve(&mut self, all: &HashSet<u32>) {
+        let tracked = Marks::of(self.verts.len(), all);
+        let mut at: Map<u32, Vec<u32>> = all.iter().filter(|v| self.has_vertex(**v)).map(|v| (*v, vec![])).collect();
+        for (i, e) in self.edges() {
+            for v in [e.a, e.b].iter().filter(|v| tracked.contains(v)) {
+                at.entry(*v).or_default().push(i);
+            }
         }
-        let at: Vec<(u32, Edge)> = self.edges().filter(|(_, e)| e.a == v || e.b == v).map(|(i, e)| (i, *e)).collect();
-        let [(i, x), (j, y)] = at[..] else { return };
-        let (a, b) = (x.a ^ x.b ^ v, y.a ^ y.b ^ v);
-        let (p, q, m) = (self.v(a), self.v(b), self.v(v));
-        let straight = (p - m).normalize().dot((q - m).normalize()) < -1.0 + 1e-10;
-        let alike = (x.soft, x.curve, x.group, x.hidden, x.tag) == (y.soft, y.curve, y.group, y.hidden, y.tag);
-        if !straight || !alike || self.lookup.contains_key(&key(a, b)) {
-            return;
+        let mut faces: Map<u32, Vec<u32>> = Map::default();
+        for (i, f) in self.faces() {
+            for v in f.loops.iter().flatten().filter(|v| tracked.contains(v)) {
+                faces.entry(*v).or_default().push(i);
+            }
         }
-        self.drop_edge(i);
-        self.drop_edge(j);
-        self.add_edge_like(a, b, x);
-        for l in self.faces.iter_mut().flatten().flat_map(|f| &mut f.loops) {
-            l.retain(|&w| w != v);
+        let mut order: Vec<u32> = at.keys().copied().collect();
+        order.sort_unstable();
+        for v in order {
+            let [i, j] = at[&v][..] else { continue };
+            let (Some(&x), Some(&y)) = (self.edge(i), self.edge(j)) else { continue };
+            let (a, b) = (x.a ^ x.b ^ v, y.a ^ y.b ^ v);
+            let (p, q, m) = (self.v(a), self.v(b), self.v(v));
+            let straight = (p - m).normalize().dot((q - m).normalize()) < -1.0 + 1e-10;
+            let alike = (x.soft, x.curve, x.group, x.hidden, x.tag) == (y.soft, y.curve, y.group, y.hidden, y.tag);
+            if !straight || !alike || self.lookup.contains_key(&key(a, b)) {
+                continue;
+            }
+            self.drop_edge(i);
+            self.drop_edge(j);
+            let new = self.add_edge_like(a, b, x);
+            for (w, old) in [(a, i), (b, j)] {
+                at.get_mut(&w).into_iter().flatten().filter(|e| **e == old).for_each(|e| *e = new);
+            }
+            for &f in faces.get(&v).into_iter().flatten() {
+                self.faces.get_mut(f as usize).into_iter().flat_map(|f| &mut f.loops).for_each(|l| l.retain(|&w| w != v));
+            }
+            self.verts[v as usize] = None;
         }
-        self.verts[v as usize] = None;
+    }
+    /// Edges whose middle lies on one of the segments.
+    fn edges_on<'a>(&'a self, segs: &'a [(DVec3, DVec3)]) -> impl Iterator<Item = u32> + 'a {
+        let (lo, hi) = segs.iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |b, s| (b.0.min(s.0.min(s.1)), b.1.max(s.0.max(s.1))));
+        let (lo, hi) = (lo - 4.0 * EPS, hi + 4.0 * EPS);
+        let on = move |e: &Edge| {
+            let m = (self.v(e.a) + self.v(e.b)) * 0.5;
+            m.cmpge(lo).all() && m.cmple(hi).all() && segs.iter().any(|&(a, b)| on_segment(m, a, b))
+        };
+        self.edges().filter(move |x| on(x.1)).map(|x| x.0)
     }
 
     /// Scaling down can bring moved vertices together; adds those to `remap`.
-    fn weld_shrunk(&self, ids: &HashSet<u32>, remap: &mut HashMap<u32, u32>) {
-        let mut at: Vec<(DVec3, u32)> = self.verts().filter(|v| ids.contains(&v.0)).map(|(i, p)| (p, i)).collect();
+    fn weld_shrunk(&self, held: &Marks, remap: &mut Map<u32, u32>) {
+        let mut at: Vec<(DVec3, u32)> = self.verts().filter(|v| held.contains(&v.0)).map(|(i, p)| (p, i)).collect();
         at.sort_by(|a, b| a.0.x.total_cmp(&b.0.x).then(a.1.cmp(&b.1)));
+        let spots = Spots::new(EPS, at.iter().map(|a| a.0));
         for (k, &(p, i)) in at.iter().enumerate() {
             if remap.contains_key(&i) {
                 continue;
             }
-            for &(q, j) in at[k + 1..].iter().take_while(|x| x.0.x - p.x < EPS) {
-                if q.distance_squared(p) < EPS * EPS {
-                    remap.entry(j).or_insert(i);
+            spots.around(p, |l| {
+                if l > k as u32 {
+                    remap.entry(at[l as usize].1).or_insert(i);
                 }
-            }
+            });
         }
     }
     pub fn translate(&mut self, ids: &HashSet<u32>, delta: DVec3) {
@@ -750,46 +865,100 @@ impl Model {
     /// `transform` without the joining, for previews: what the pointer snaps to must not
     /// come and go with the result. Returns the vertices others were welded to.
     pub fn drag(&mut self, ids: &HashSet<u32>, xf: &DAffine3) -> HashSet<u32> {
-        for &i in ids {
-            if let Some(Some(p)) = self.verts.get_mut(i as usize) {
-                *p = xf.transform_point3(*p);
-            }
-        }
-        for f in self.faces.iter_mut().flatten().filter(|f| f.color.is_some_and(|c| c.uv().is_some())) {
-            if f.loops.iter().flatten().all(|v| ids.contains(v)) {
-                f.color = f.color.map(|c| c.moved(xf));
-            }
-        }
+        let held = Marks::of(self.verts.len(), ids);
+        self.verts.change(|i, _| held.contains(&i), |_, p| *p = xf.transform_point3(*p));
+        let whole = |f: &Face| f.loops.iter().flatten().all(|v| held.contains(v));
+        self.faces.change(|_, f| f.color.is_some_and(|c| c.uv().is_some()) && whole(f), |_, f| f.color = f.color.map(|c| c.moved(xf)));
         if mirrored(xf) {
             // Contours run around the outward normal; mirroring turns them the other way.
-            for f in self.faces.iter_mut().flatten().filter(|f| f.loops.iter().flatten().all(|v| ids.contains(v))) {
-                f.loops.iter_mut().for_each(|l| l.reverse());
-            }
+            self.faces.change(|_, f| whole(f), |_, f| f.loops.iter_mut().for_each(|l| l.reverse()));
         }
         // Weld.
-        let still: Vec<(u32, DVec3)> = self.verts().filter(|(i, _)| !ids.contains(i)).collect();
-        let mut remap: HashMap<u32, u32> = HashMap::new();
-        for &i in ids {
-            let Some(Some(p)) = self.verts.get(i as usize).copied() else { continue };
-            if let Some((j, _)) = still.iter().find(|(_, q)| q.distance_squared(p) < EPS * EPS) {
-                remap.insert(i, *j);
+        let (lo, hi) = held.iter().filter_map(|i| self.verts.get(i as usize)).fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |b, p| (b.0.min(*p), b.1.max(*p)));
+        let (lo, hi) = (lo - EPS, hi + EPS);
+        let still: Vec<(u32, DVec3)> =
+            self.verts().filter(|(i, p)| p.cmpge(lo).all() && p.cmple(hi).all() && !held.contains(i)).collect();
+        let mut remap: Map<u32, u32> = Map::default();
+        if !still.is_empty() {
+            let spots = Spots::new(EPS, still.iter().map(|s| s.1));
+            for i in held.iter() {
+                let Some(p) = self.verts.get(i as usize) else { continue };
+                let mut first = u32::MAX;
+                spots.around(*p, |k| first = first.min(k));
+                if let Some(s) = still.get(first as usize) {
+                    remap.insert(i, s.0);
+                }
             }
         }
         if !xf.matrix3.abs_diff_eq(DMat3::IDENTITY, 0.0) {
-            self.weld_shrunk(ids, &mut remap);
+            self.weld_shrunk(&held, &mut remap);
         }
         if !remap.is_empty() {
-            let r = |v: u32| remap.get(&v).copied().unwrap_or(v);
-            let old = std::mem::take(&mut self.edges);
-            self.lookup.clear();
-            for e in old.into_iter().flatten() {
-                let (a, b) = (r(e.a), r(e.b));
-                if a != b {
-                    self.add_edge_like(a, b, e);
-                }
+            self.merge(&remap);
+        }
+        // Refresh normals; fold what is no longer planar.
+        let met = Marks::of(self.verts.len(), remap.values());
+        for i in 0..self.faces.len() {
+            let Some(f) = self.faces.get(i) else { continue };
+            if !f.loops.iter().flatten().any(|v| held.contains(v) || met.contains(v)) {
+                continue;
             }
-            for slot in &mut self.faces {
-                let Some(f) = slot else { continue };
+            let n = self.newell(&f.loops[0]);
+            if n.length() < 1e-10 {
+                self.faces[i] = None;
+                continue;
+            }
+            let n = n.normalize();
+            let pl = Plane::new(self.v(f.loops[0][0]), n);
+            if f.loops.iter().flatten().all(|&v| pl.contains(self.v(v))) {
+                if f.n != n {
+                    self.faces[i].as_mut().unwrap().n = n;
+                }
+                continue;
+            }
+            let Some(f) = self.faces.take(i) else { continue };
+            for t in self.triangles(&Face { n, ..f.clone() }) {
+                let m = self.newell(&t);
+                if m.length() < 1e-10 {
+                    continue;
+                }
+                for k in 0..3 {
+                    self.add_edge(t[k], t[(k + 1) % 3], false, false);
+                }
+                self.faces.push(Face { loops: vec![t.to_vec()], n: m.normalize(), color: f.color, hidden: f.hidden, tag: f.tag });
+            }
+        }
+        self.sweep_orphans();
+        self.welded.extend(&remap);
+        remap.into_values().collect()
+    }
+    /// `geom::newell` of a contour.
+    fn newell(&self, l: &[u32]) -> DVec3 {
+        let o = self.v(l[0]);
+        let mut a = o;
+        let mut sum = DVec3::ZERO;
+        for &v in &l[1..] {
+            let b = self.v(v);
+            sum += (a - o).cross(b - o);
+            a = b;
+        }
+        sum + (a - o).cross(o - o)
+    }
+    /// Puts other vertices in the place of some, with all that this joins or makes vanish.
+    fn merge(&mut self, remap: &Map<u32, u32>) {
+        let r = |v: u32| remap.get(&v).copied().unwrap_or(v);
+        let old = std::mem::take(&mut self.edges);
+        self.lookup = Arc::new(Map::with_capacity_and_hasher(old.len(), Default::default()));
+        for (_, e) in old.live() {
+            let (a, b) = (r(e.a), r(e.b));
+            if a != b {
+                self.add_edge_like(a, b, *e);
+            }
+        }
+        let gone = Marks::of(self.verts.len(), remap.keys());
+        self.faces.change(
+            |_, f| f.loops.iter().flatten().any(|v| gone.contains(v)),
+            |_, f| {
                 for l in &mut f.loops {
                     l.iter_mut().for_each(|v| *v = r(*v));
                     l.dedup();
@@ -797,48 +966,15 @@ impl Model {
                         l.pop();
                     }
                 }
-                if f.loops[0].len() < 3 {
-                    *slot = None;
-                } else {
-                    f.loops.retain(|l| l.len() > 2);
-                }
-            }
+            },
+        );
+        let flat: Vec<u32> = self.faces().filter(|(_, f)| f.loops[0].len() < 3).map(|f| f.0).collect();
+        for i in flat {
+            self.faces.take(i as usize);
         }
-        // Refresh normals; fold what is no longer planar.
-        for i in 0..self.faces.len() {
-            let Some(f) = self.faces[i].clone() else { continue };
-            if !f.loops.iter().flatten().any(|v| ids.contains(v) || remap.values().any(|w| w == v)) {
-                continue;
-            }
-            let pts = self.loops3(&f);
-            let n = newell(&pts[0]);
-            if n.length() < 1e-10 {
-                self.faces[i] = None;
-                continue;
-            }
-            let n = n.normalize();
-            let pl = Plane::new(pts[0][0], n);
-            if pts.iter().flatten().all(|&p| pl.contains(p)) {
-                self.faces[i].as_mut().unwrap().n = n;
-                continue;
-            }
-            self.faces[i] = None;
-            for t in self.triangles(&Face { n, ..f.clone() }) {
-                let q = t.map(|v| self.v(v));
-                let m = newell(&q);
-                if m.length() < 1e-10 {
-                    continue;
-                }
-                for k in 0..3 {
-                    self.add_edge(t[k], t[(k + 1) % 3], false, false);
-                }
-                self.faces.push(Some(Face { loops: vec![t.to_vec()], n: m.normalize(), color: f.color, hidden: f.hidden, tag: f.tag }));
-            }
-        }
-        self.sweep_orphans();
-        self.welded.extend(&remap);
-        remap.into_values().collect()
+        self.faces.change(|_, f| f.loops.iter().any(|l| l.len() < 3), |_, f| f.loops.retain(|l| l.len() > 2));
     }
+
 }
 
 fn on_segment(p: DVec3, a: DVec3, b: DVec3) -> bool {
@@ -857,11 +993,12 @@ pub fn trace(segs: &[(u32, u32)], pos: impl Fn(u32) -> DVec2) -> Vec<Vec<Vec<u32
     let mut ids: Vec<u32> = segs.iter().flat_map(|s| [s.0, s.1]).collect();
     ids.sort_unstable();
     ids.dedup();
-    let ix = |v: u32| ids.binary_search(&v).unwrap();
+    let mut ix = vec![0; ids.last().map_or(0, |v| *v as usize + 1)];
+    ids.iter().enumerate().for_each(|(i, v)| ix[*v as usize] = i);
     let pts: Vec<DVec2> = ids.iter().map(|&v| pos(v)).collect();
     let mut adj: Vec<Vec<usize>> = vec![vec![]; ids.len()];
     for &(a, b) in segs {
-        let (a, b) = (ix(a), ix(b));
+        let (a, b) = (ix[a as usize], ix[b as usize]);
         adj[a].push(b);
         adj[b].push(a);
     }
@@ -888,19 +1025,22 @@ pub fn trace(segs: &[(u32, u32)], pos: impl Fn(u32) -> DVec2) -> Vec<Vec<Vec<u32
         }
     }
     // Walk every half-edge once, always taking the leftmost turn.
-    let mut seen: HashSet<(usize, usize)> = HashSet::new();
+    let mut first = vec![0; ids.len() + 1];
+    (0..ids.len()).for_each(|a| first[a + 1] = first[a] + adj[a].len());
+    let mut seen = vec![false; first[ids.len()]];
     let (mut solid, mut voids) = (vec![], vec![]);
     for a in 0..ids.len() {
-        for &b in &adj[a] {
-            if seen.contains(&(a, b)) {
+        for i in 0..adj[a].len() {
+            if seen[first[a] + i] {
                 continue;
             }
-            let (mut u, mut v, mut cyc) = (a, b, vec![]);
-            while seen.insert((u, v)) {
+            let (mut u, mut i, mut cyc) = (a, i, vec![]);
+            while !std::mem::replace(&mut seen[first[u] + i], true) {
                 cyc.push(u);
+                let v = adj[u][i];
                 let l = &adj[v];
                 let k = l.iter().position(|&w| w == u).unwrap();
-                (u, v) = (v, l[(k + l.len() - 1) % l.len()]);
+                (u, i) = (v, (k + l.len() - 1) % l.len());
             }
             let p: Vec<DVec2> = cyc.iter().map(|&i| pts[i]).collect();
             let area = area2(&p);
@@ -911,14 +1051,18 @@ pub fn trace(segs: &[(u32, u32)], pos: impl Fn(u32) -> DVec2) -> Vec<Vec<Vec<u32
             }
         }
     }
+    let around = |l: &[DVec2]| {
+        let (lo, hi) = l.iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |b, p| (b.0.min(*p), b.1.max(*p)));
+        (lo.extend(0.0) - EPS, hi.extend(0.0) + EPS)
+    };
+    let at = Boxes::new(solid.iter().map(|s: &(f64, usize, Vec<DVec2>, Vec<Vec<usize>>)| around(&s.2)).collect());
+    let mut found = vec![];
     for (c, cyc) in voids {
         let p = pts[cyc[0]];
-        let host = solid
-            .iter_mut()
-            .filter(|s| s.1 != c && inside(p, [&s.2[..]]))
-            .min_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some(h) = host {
-            h.3.push(cyc);
+        at.touching(p.extend(0.0), p.extend(0.0), &mut found);
+        let hosts = found.iter().map(|i| *i as usize).filter(|&i| solid[i].1 != c && inside(p, [&solid[i].2[..]]));
+        if let Some(h) = hosts.min_by(|&a, &b| solid[a].0.total_cmp(&solid[b].0)) {
+            solid[h].3.push(cyc);
         }
     }
     solid

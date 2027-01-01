@@ -224,7 +224,7 @@ fn flaws() {
     b.edges().for_each(|(_, e)| _ = two.add_edge_like(e.a + base, e.b + base, *e));
     for (_, f) in b.faces() {
         let loops = f.loops.iter().map(|l| l.iter().map(|v| v + base).collect()).collect();
-        two.faces.push(Some(Face { loops, ..f.clone() }));
+        two.faces.push(Face { loops, ..f.clone() });
     }
     assert!(matches!(two.flaw(), Some(Flaw::Crossing(f)) if f.len() == 6));
 }

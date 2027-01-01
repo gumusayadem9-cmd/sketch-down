@@ -1,6 +1,6 @@
 //! Painting faces with pictures: where the picture lies on each.
 
-use super::Model;
+use super::{Face, Model};
 use crate::material::{Paint, Uv};
 #[cfg(test)]
 use glam::DVec3;
@@ -74,19 +74,14 @@ impl Model {
     }
     /// Keeps the pictures chosen by `which` where they are now, whatever happens to the axes.
     pub fn pin(&mut self, which: impl Fn(Paint) -> bool) {
-        for f in self.faces.iter_mut().flatten() {
-            f.color = f.color.map(|c| if c.uv().is_none() && which(c) { c.placed(Uv::aligned(f.n)) } else { c });
-        }
+        let loose = |f: &Face| f.color.filter(|c| c.uv().is_none() && which(*c));
+        self.faces.change(|_, f| loose(f).is_some(), |_, f| f.color = loose(f).map(|c| c.placed(Uv::aligned(f.n))));
     }
     /// Changes every paint; returns whether there was anything to change.
     pub fn repaint(&mut self, f: impl Fn(Paint) -> Option<Paint>) -> bool {
-        let mut any = false;
-        for face in self.faces.iter_mut().flatten() {
-            let Some(old) = face.color else { continue };
-            face.color = f(old);
-            any |= face.color != Some(old);
-        }
-        any
+        let before = self.faces.stamp();
+        self.faces.change(|_, x| x.color.is_some_and(|c| f(c) != Some(c)), |_, x| x.color = x.color.and_then(&f));
+        before != self.faces.stamp()
     }
     /// Distance from the picture on one face to that on another along their common edge, for tests.
     #[cfg(test)]
@@ -145,7 +140,7 @@ mod tests {
         let sides: Vec<u32> = c.faces().filter(|f| f.1.n.z.abs() < 0.1).map(|f| f.0).collect();
         c.paper(&sides.iter().copied().collect(), paint, None);
         let ef = c.edge_faces();
-        let joins: Vec<_> = ef.values().filter(|f| f.iter().all(|f| sides.contains(f))).collect();
+        let joins: Vec<_> = ef.iter().map(|x| x.1).filter(|f| f.iter().all(|f| sides.contains(f))).collect();
         assert_eq!(joins.len(), 12);
         assert!(joins.iter().filter(|f| c.seam(f[0], f[1]) > 1e-9).count() <= 1);
     }

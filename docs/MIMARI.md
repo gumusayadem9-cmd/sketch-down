@@ -10,6 +10,9 @@
 | `src/doc/intersect.rs`, `solids.rs`, `inspect.rs` | Yüzeyleri kesiştirme, gruplar üzerinde katı işlemleri, katı denetimi. |
 | `src/section.rs`, `src/doc/sections.rs` | Kesit düzlemi, kesit çizgisi ve dolgusu; düzlemlerin belgedeki yeri. |
 | `src/render/cut.rs` | `Scene`'i kesit düzlemlerinde kesmek, düzlemleri çizmek. |
+| `src/note.rs`, `src/doc/notes.rs` | `Note`: kılavuz, ölçü, metin. Uçları (`Anchor`) modelin köşelerine tutunur; `Doc::relink` her işlemden sonra günceller. |
+| `src/tags.rs`, `src/doc/organise.rs` | Etiketler ve klasörleri; ağaçta taşıma, kilit, eksenler, ölçekleme, sahnelerin gizlediklerini saklaması. |
+| `src/fonts.rs`, `src/model/letters.rs` | Yazı tiplerini bulmak ve harflerin çizgileri; onlardan delikli, kapalı gövde. |
 | `src/offset.rs` | 2B öteleme: `region` (delikli bölge) ve `chain` (açık zincir). Modeli bilmez. |
 | `src/fold.rs` | Taşınan köşelerin, komşu yüzeyleri katlamadan gidebileceği yönler. |
 | `src/frame.rs` | `Frame`: düzenlenen grubun koordinatları ile dünya arasındaki dönüşüm. |
@@ -37,6 +40,7 @@
 | `src/app/grab.rs` | Taşı, döndür, ölçekle gibi araçların tuttuğu geometri; canlı önizleme ve kopyalama. |
 | `src/app/cage.rs` | `Cage`: seçimin kutusu; ölçekleme, aynalama ve taşımanın tutamaçları. |
 | `src/app/cutting.rs`, `sections.rs`, `inspector.rs` | Kesiştirme ve katı menüleri; kesit komutları ve adlandırma; katı denetimi penceresi. |
+| `src/app/notes.rs`, `organise.rs` | Ölçü ve metinlerin çizimi, seçilmesi, yazılması; etiket, ağaç ve birim komutları. |
 | `src/app/clipboard.rs` | Kes, kopyala, yapıştır, yerine yapıştır komutları. |
 | `src/app/tools/shape.rs`, `still.rs` | Çizim araçlarının ortak başlangıcı, `Arc` ve ölçü çözümleme; önizleme sürerken işlemden önceki belge. |
 | `src/app/tools/entry.rs` | Yazılan diziler (`5x`, `/5`), açılar ve oranlar. |
@@ -122,6 +126,20 @@ tuşlarıyla çakışmamalı; bunu bir test denetler. Kısayol `enabled` koşulu
 - Gölge haritası yalnızca gölge açıkken ve sahne ya da güneş değişince çizilir; kapatılınca dokusu bırakılır.
 - Yeni bir stil ayarı: `look.rs` içinde `Style` alanı (eksik ya da bozuk değer varsayılana döner), `panels/styles.rs`
   içinde bir satır, `gl.rs` içinde kullanımı. Stil hem dosyada hem ayarlarda saklanır; sürüm artırmak gerekmez.
+
+## Ölçüler, kılavuzlar, metinler
+
+- Bir `Anchor` son bilinen yerini (`p`) ve neye tutunduğunu (`Hold`: gruplardan geçen yol + köşeler) saklar. Belgedeki `p`
+  eski olabilir; göstermeden önce `doc.note_placed(tanım, &not)` ile güncelini al.
+- Bir köşeyi başka köşeye dönüştüren çekirdek işlemi bunu `Model::welded` içine yazmalı, yoksa ölçü bağını yitirir.
+- Yazı ekranda çizilir (`Scene::signs` → `paint_signs`), çizgiler modelle birlikte. Kesilip atılana tutunan ölçü gösterilmez.
+
+## Etiketler ve eksenler
+
+- Bir şeyin görünüp görünmediğini `app.sees_face`, `sees_inst`, `sees_note`, `sees_section` söyler: gizleme ve etiket birlikte.
+  Belgede gezerken `look.hidden` yanında `look.off`'a da bak.
+- Eksenleri değiştirmek dünyada hiçbir şeyi oynatmaz: düzenlenen tanım yeni koordinatlarda yazılır, `Doc::root` (ya da
+  örneklerin `xf`'i) karşılığını alır. Dünyaya geçişte `DAffine3::IDENTITY` değil `doc.xf()` / `doc.root()` ile başla.
 
 ## Kesitler
 

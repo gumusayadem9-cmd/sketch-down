@@ -24,8 +24,11 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup default stable
-      - run: cargo test --locked --test skp_process
       - run: cargo build --release --locked
+      - name: Test the release binary with SKP fixtures
+        run: |
+          env "CARGO_MANIFEST_DIR=$PWD" "CARGO_BIN_EXE_sketch-down=$PWD/target/release/sketch-down" rustc --edition 2024 --test tests/skp_process.rs -o target/test-skp
+          target/test-skp
       - run: python3 installer/notices.py
       - run: bash installer/mac.sh
       - uses: actions/upload-artifact@v4

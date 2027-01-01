@@ -29,7 +29,7 @@ cat > "$contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$contents/Info.plist"
-lipo -verify_arch "$(uname -m)" "$contents/MacOS/sketch-down"
+lipo "$contents/MacOS/sketch-down" -verify_arch "$(uname -m)"
 codesign --force --sign - "$stage/SketchDown.app"
 codesign --verify --strict "$stage/SketchDown.app"
 dmg="dist/SketchDown-$arch.dmg"

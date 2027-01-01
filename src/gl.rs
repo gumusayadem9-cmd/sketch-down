@@ -1,6 +1,8 @@
 //! Drawing with OpenGL 3.3 core or OpenGL ES 3. Buffers are uploaded only when a scene
 //! changes, and whatever is switched off (shadows, X-ray) has no programs, textures or passes.
 
+mod shot;
+
 use crate::camera::corners;
 use crate::look::{FaceStyle, Rgb, Style};
 use crate::material::{Id, Materials, Picture, Texture};
@@ -30,6 +32,8 @@ pub struct View {
     pub extent: [f32; 2],
     pub grid: bool,
     pub axes: bool,
+    /// Sky, ground and background; without them the picture is transparent there.
+    pub backdrop: bool,
     pub style: Style,
     /// Depths where fog begins and is complete, and its colour.
     pub fog: Option<([f32; 2], Rgb)>,
@@ -590,7 +594,9 @@ impl Renderer {
             }
 
             gl.disable(glow::DEPTH_TEST);
-            self.backdrop(gl, view);
+            if view.backdrop {
+                self.backdrop(gl, view);
+            }
             gl.enable(glow::DEPTH_TEST);
             gl.depth_func(glow::LEQUAL);
             gl.depth_mask(true);

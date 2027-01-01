@@ -3,7 +3,6 @@
 use super::App;
 use super::pages::Tabs;
 use crate::doc::Doc;
-use crate::export;
 use crate::look::Look;
 use eframe::egui;
 use std::path::PathBuf;
@@ -73,25 +72,6 @@ impl App {
                 false
             }
         }
-    }
-    pub fn export(&mut self, ext: &'static str) {
-        self.cancel();
-        let name = format!("model.{ext}");
-        let Some(p) = rfd::FileDialog::new().add_filter(ext, &[ext]).set_file_name(name).save_file() else { return };
-        let res = if ext == "stl" {
-            std::fs::write(&p, export::stl(&self.doc.flat()))
-        } else {
-            let mtl = p.with_extension("mtl");
-            let name = mtl.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let painted = self.doc.painted();
-            let parts: Vec<_> = painted.iter().map(|(m, xf)| (&**m, *xf)).collect();
-            let (o, m) = export::obj(&parts, &name, &self.doc.materials);
-            std::fs::write(&p, o).and_then(|()| std::fs::write(mtl, m))
-        };
-        self.note = match res {
-            Ok(()) => format!("{}: {}", self.t("Dışa aktarıldı", "Exported"), p.display()),
-            Err(e) => format!("{}: {e}", self.t("Dışa aktarılamadı", "Could not export")),
-        };
     }
     /// Asks about unsaved changes first.
     pub fn request(&mut self, p: Pending, ctx: &egui::Context) {

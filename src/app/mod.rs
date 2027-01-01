@@ -8,6 +8,7 @@ mod clipboard;
 mod commands;
 #[cfg(test)]
 mod draw_tests;
+mod exports;
 mod files;
 mod grab;
 mod groups;
@@ -108,6 +109,7 @@ pub struct App {
     path: Option<PathBuf>,
     dirty: bool,
     pending: Option<Pending>,
+    exports: exports::Exports,
     quitting: bool,
     /// Message shown instead of the tool's hint.
     note: String,
@@ -174,6 +176,7 @@ impl App {
             path: None,
             dirty: false,
             pending: None,
+            exports: exports::Exports::default(),
             quitting: false,
             note: String::new(),
             title: String::new(),

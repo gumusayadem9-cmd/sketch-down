@@ -6,6 +6,10 @@ use crate::app::tools::TOOLS;
 use eframe::egui::{Context, Grid, Id, Modal, ScrollArea, Ui};
 
 impl App {
+    /// A dialog keeps the viewport from being used.
+    pub fn modal(&self) -> bool {
+        self.pending.is_some() || self.help || self.exports.image.open
+    }
     pub fn dialogs(&mut self, ctx: &Context) {
         if let Some(p) = self.pending {
             let r = Modal::new(Id::unique("unsaved")).show(ctx, |ui| self.unsaved(ui, p));
@@ -13,6 +17,7 @@ impl App {
                 self.pending = None;
             }
         }
+        self.image_dialog(ctx);
         if self.help {
             let r = Modal::new(Id::unique("help")).show(ctx, |ui| self.shortcuts(ui));
             if r.should_close() {

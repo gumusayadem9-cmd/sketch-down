@@ -79,7 +79,7 @@ impl App {
         let ctx = ui.ctx().clone();
         self.advance_play(&ctx);
         self.advance_view(&ctx);
-        let blocked = self.pending.is_some() || self.help;
+        let blocked = self.modal();
         let (pos, mods) = ui.input(|i| (i.pointer.latest_pos().unwrap_or(rect.center()), i.modifiers));
         // Inference costs time on large models and means nothing while the view turns.
         let moving = self.nav.dragging || self.flying();
@@ -129,6 +129,7 @@ impl App {
 
         let p = ui.painter_at(rect);
         self.paint_model(&p, ctx.pixels_per_point());
+        self.take_shot(&p, &ctx);
         if (inside && !moving) || self.tool().busy() {
             self.tool().overlay(self, &p, &e);
         }
@@ -167,7 +168,11 @@ impl App {
 
     /// Everything the renderer needs to know about the camera and the look.
     pub fn gl_view(&self, scale: f32) -> View {
-        let (c, rect, guides, bounds) = (&self.camera, self.rect, self.frame().guides(), self.bounds());
+        self.gl_view_in(self.rect, scale)
+    }
+    /// The same for a picture of another size.
+    pub fn gl_view_in(&self, rect: Rect, scale: f32) -> View {
+        let (c, guides, bounds) = (&self.camera, self.frame().guides(), self.bounds());
         let (near, far) = c.depth_range(bounds);
         let aspect = (rect.width() / rect.height().max(1.0)) as f64;
         let mvp = c.matrix(aspect, near, far);
@@ -213,6 +218,7 @@ impl App {
             extent,
             grid: self.grid,
             axes: self.axes,
+            backdrop: true,
             style: look.style,
             fog,
             sun,

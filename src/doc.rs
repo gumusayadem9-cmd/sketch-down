@@ -7,8 +7,10 @@
 
 mod clip;
 mod paint;
+mod tree;
 
 pub use clip::Clip;
+pub use tree::{NewDef, Node, Tree};
 
 use crate::frame::usable;
 use crate::geom::EPS;
@@ -297,6 +299,7 @@ impl Doc {
         }
     }
     /// Like `flat`, with colours of instances given to the faces that show them.
+    #[cfg(test)]
     pub fn painted(&self) -> Vec<(Cow<'_, Model>, DAffine3)> {
         let mut v = vec![];
         self.visit_looks(0, DAffine3::IDENTITY, Look::default(), &mut |m, xf, look| {
@@ -862,7 +865,7 @@ mod tests {
     #[test]
     fn export_winds_outward() {
         let (d, v) = nested();
-        let stl = crate::export::stl(&d.flat());
+        let stl = crate::export::stl::write(&d.tree());
         let num = |b: &[u8]| f32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64;
         let tris: Vec<[DVec3; 4]> = stl[84..]
             .as_chunks::<50>()
@@ -876,11 +879,12 @@ mod tests {
         let vol = signed(tris.iter().map(|t| [t[1], t[2], t[3]])) * 1e-9;
         assert!((vol - v).abs() < 1e-3, "{vol}");
 
-        let (o, _) = crate::export::obj(&d.flat(), "a.mtl", &Default::default());
+        let o = String::from_utf8(crate::export::obj::write(&d.tree(), "a").main).unwrap();
         let nums = |l: &str| l.split(' ').skip(1).map(|x| x.parse::<f64>().unwrap()).collect::<Vec<_>>();
         let verts: Vec<DVec3> = o.lines().filter(|l| l.starts_with("v ")).map(|l| DVec3::from_slice(&nums(l))).collect();
         let faces = o.lines().filter(|l| l.starts_with("f ")).map(nums);
-        near(signed(faces.map(|f| [0, 1, 2].map(|i| verts[f[i] as usize - 1]))), v);
+        let fan = |f: Vec<f64>| (2..f.len()).map(|i| [0, i - 1, i].map(|i| verts[f[i] as usize - 1])).collect::<Vec<_>>();
+        near(signed(faces.flat_map(fan)), v);
     }
 
     #[test]

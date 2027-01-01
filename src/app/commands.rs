@@ -5,6 +5,7 @@
 
 use super::App;
 use super::clipboard::{COPY, CUT, PASTE, PASTE_IN_PLACE};
+use super::exports;
 use super::files::Pending;
 use super::tools::{ToolInfo, lasso, skin};
 use super::{ui, views};
@@ -46,7 +47,7 @@ pub static MENUS: &[Menu] = &[
         entries: &[
             Cmd(&NEW), Cmd(&OPEN), Line,
             Cmd(&SAVE), Cmd(&SAVE_AS), Line,
-            Cmd(&EXPORT_STL), Cmd(&EXPORT_OBJ),
+            Sub(&exports::MENU),
         ],
     },
     Menu {
@@ -122,8 +123,6 @@ command!(SAVE, "Kaydet", "Save", &[(CTRL, Key::S)], always, |a, _| {
 command!(SAVE_AS, "Farklı kaydet…", "Save as…", &[(CTRL_SHIFT, Key::S)], always, |a, _| {
     a.save(true);
 });
-command!(EXPORT_STL, "STL olarak aktar…", "Export STL…", &[], not_empty, |a, _| a.export("stl"));
-command!(EXPORT_OBJ, "OBJ olarak aktar…", "Export OBJ…", &[], not_empty, |a, _| a.export("obj"));
 
 command!(UNDO, "Geri al", "Undo", &[(CTRL, Key::Z)], |a| !a.undo.is_empty(), |a, _| a.step(true));
 command!(REDO, "Yinele", "Redo", &[(CTRL, Key::Y), (CTRL_SHIFT, Key::Z)], |a| !a.redo.is_empty(), |a, _| a.step(false));

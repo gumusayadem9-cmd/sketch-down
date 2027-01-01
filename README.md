@@ -1,5 +1,9 @@
 # sketch-down
 
+[![Windows için indir — x64](https://img.shields.io/badge/Windows_i%C3%A7in_indir-x64-0969da?style=for-the-badge)](https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/SketchDown-Setup-x64.exe)  ·  [Taşınabilir sürüm](https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/SketchDown-Portable.exe)  ·  [Tüm sürümler](https://github.com/gumusayadem9-cmd/sketch-down/releases)
+
+Windows kurulum sihirbazı Türkçedir. EXE dosyaları dijital olarak imzalanmamıştır.
+
 SketchUp tarzı, Rust ile yazılmış hızlı ve hafif bir 3B modelleme programı.
 Çiz, yüzey kendiliğinden oluşsun; it/çek, hacme dönüşsün.
 

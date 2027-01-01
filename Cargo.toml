@@ -24,7 +24,8 @@ opt-level = 2
 
 [profile.release]
 opt-level = 3
-lto = "thin"
+# 7% smaller than with "thin".
+lto = true
 codegen-units = 1
 strip = true
 panic = "abort"

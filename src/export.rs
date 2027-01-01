@@ -13,7 +13,7 @@ use crate::look::Rgb;
 use crate::material::{Id, Materials, Paint, Texture, Uv};
 use crate::model::{Face, Model};
 use glam::{DAffine3, DVec2, DVec3};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// A written document: its own content and the pictures that go beside it.
 pub struct Files {
@@ -190,6 +190,7 @@ pub fn encoded(l: f64) -> u8 {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use std::collections::HashSet;
     use crate::doc::{Doc, Inst};
     use crate::material::{Material, stock};
     use glam::{DQuat, dvec3};

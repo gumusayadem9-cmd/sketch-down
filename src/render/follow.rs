@@ -3,7 +3,7 @@
 //! nothing changes but its own piece of the buffers.
 
 use super::cut::Ends;
-use super::{Item, LINE_WORDS, Scene, TRI_WORDS};
+use super::{Item, Scene};
 use crate::doc::Look;
 use crate::geom::Plane;
 use crate::model::Model;
@@ -263,6 +263,7 @@ impl Scene {
 mod tests {
     use super::*;
     use crate::model::same::{Dice, work};
+    use crate::render::{LINE_WORDS, TRI_WORDS};
     use crate::section::SectionLook;
     use glam::dvec3;
 

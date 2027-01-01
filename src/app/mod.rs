@@ -13,6 +13,8 @@ mod cutting;
 mod draw_tests;
 mod exports;
 mod files;
+#[cfg(test)]
+mod fuzz_tests;
 mod grab;
 mod groups;
 mod history;

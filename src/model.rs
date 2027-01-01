@@ -27,6 +27,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 mod entity;
+#[cfg(test)]
+pub mod fuzz;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Edge {

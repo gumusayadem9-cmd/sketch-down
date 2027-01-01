@@ -92,6 +92,9 @@ impl Tool for Line {
     fn cancel(&mut self, _: &mut App) {
         self.from = None;
     }
+    fn measure(&self) -> (&'static str, &'static str) {
+        ("Uzunluk", "Length")
+    }
     fn busy(&self) -> bool {
         self.from.is_some()
     }

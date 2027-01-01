@@ -486,6 +486,13 @@ impl Tool for Arc2 {
     fn cancel(&mut self, _: &mut App) {
         self.state = State::Idle;
     }
+    fn measure(&self) -> (&'static str, &'static str) {
+        match self.state {
+            State::Idle => ("Kenar", "Segments"),
+            State::Chord { .. } => ("Uzunluk", "Length"),
+            State::Bulge { .. } => ("Kabarma", "Bulge"),
+        }
+    }
     fn busy(&self) -> bool {
         !matches!(self.state, State::Idle)
     }
@@ -524,7 +531,7 @@ impl Tool for Arc2 {
             }
             text += s.look.name(app);
         }
-        app.tip(p, e, &text);
+        app.measured(p, e, &text);
         app.mark_snap(p, e);
     }
 }

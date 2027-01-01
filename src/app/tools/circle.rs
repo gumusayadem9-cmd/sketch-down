@@ -151,6 +151,9 @@ impl Tool for Circle {
     fn cancel(&mut self, _: &mut App) {
         self.start = None;
     }
+    fn measure(&self) -> (&'static str, &'static str) {
+        if self.busy() { ("Yarıçap", "Radius") } else { ("Kenar", "Sides") }
+    }
     fn busy(&self) -> bool {
         self.start.is_some()
     }
@@ -162,7 +165,7 @@ impl Tool for Circle {
             let d = self.towards(app, &s, e);
             outline(app, p, &self.points(app, &d));
             app.seg(p, s.from, d.rim, Stroke::new(1.0, axis_color(s.from, d.rim).unwrap_or(Color32::GRAY)));
-            app.tip(p, e, &format!("r {} · {}", app.unit.fmt(app.dist(s.from, d.rim)), self.sides));
+            app.measured(p, e, &format!("r {} · {}", app.unit.fmt(app.dist(s.from, d.rim)), self.sides));
         }
         app.mark_snap(p, e);
     }

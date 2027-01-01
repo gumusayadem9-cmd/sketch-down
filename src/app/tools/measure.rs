@@ -201,6 +201,9 @@ impl Tool for Tape {
     fn cancel(&mut self, _: &mut App) {
         *self = Self { mode: self.mode, ..Self::default() };
     }
+    fn measure(&self) -> (&'static str, &'static str) {
+        ("Uzunluk", "Length")
+    }
     fn busy(&self) -> bool {
         self.start.is_some()
     }
@@ -215,7 +218,7 @@ impl Tool for Tape {
                     let d = app.frame().along(d, 1000.0).unwrap_or(d);
                     app.seg(p, s.from + by - d, s.from + by + d, Stroke::new(1.5, PURPLE));
                     app.seg(p, s.from, s.from + by, Stroke::new(1.5, e.snap.line_color()));
-                    app.tip(p, e, &app.unit.fmt(app.frame().len(by)));
+                    app.measured(p, e, &app.unit.fmt(app.frame().len(by)));
                 } else {
                     app.rubber_band(p, s.from, e);
                 }
@@ -223,7 +226,7 @@ impl Tool for Tape {
             None => {
                 let sign = ["", "+", ""][self.mode as usize];
                 let text = [sign.to_owned(), Self::about(app, e).unwrap_or_default()].into_iter().filter(|t| !t.is_empty());
-                app.tip(p, e, &text.collect::<Vec<_>>().join(" "));
+                app.measured(p, e, &text.collect::<Vec<_>>().join(" "));
             }
         }
         app.mark_snap(p, e);

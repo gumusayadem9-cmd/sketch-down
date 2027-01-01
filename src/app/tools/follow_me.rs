@@ -339,6 +339,9 @@ impl Tool for FollowMe {
             app.restore(d.still.doc);
         }
     }
+    fn measure(&self) -> (&'static str, &'static str) {
+        ("Uzunluk", "Length")
+    }
     fn busy(&self) -> bool {
         self.drag.is_some()
     }
@@ -352,7 +355,7 @@ impl Tool for FollowMe {
         if let Some(path) = &d.path {
             draw_path(app, p, path);
             match d.result {
-                Ok(()) => app.tip(p, e, &app.unit.fmt(length(app, path))),
+                Ok(()) => app.measured(p, e, &app.unit.fmt(length(app, path))),
                 Err(err) => app.tip(p, e, explain(app, err)),
             }
         }

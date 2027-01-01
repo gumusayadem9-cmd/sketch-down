@@ -6,6 +6,7 @@
 
 mod build;
 mod corner;
+mod edges;
 pub mod cross;
 mod letters;
 mod push;

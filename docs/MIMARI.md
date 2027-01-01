@@ -31,6 +31,8 @@
 | `src/app/mod.rs` | `App`: bütün durum. |
 | `src/app/tools/` | Her araç bir dosya. `mod.rs`: `Tool` arayüzü ve `TOOLS` tablosu. |
 | `src/app/commands.rs` | Araç dışındaki her komut: menüler, sağ tık menüsü, kısayollar. |
+| `src/app/shortcuts.rs`, `ui/keys.rs` | `Keymap`: hangi tuş ne yapar, kullanıcının değiştirdikleri; kısayol listesi ve penceresi. |
+| `src/app/entities.rs`, `model/edges.rs` | Sağ tık menüsünün kenar, yüzey ve grup komutları; kenar bölme, kaynatma, yüzey yönlendirme. |
 | `src/app/nav.rs`, `views.rs` | Kamerayı hareket ettirmek; Görünüm ve Kamera menüleri. |
 | `src/app/ui/` | Menü çubuğu, araç çubuğu, yan panel (`panels/`), durum çubuğu, iletişim kutuları. |
 | `src/model/push.rs` | İt/çek: `push(yüzey, mesafe, Pull::{Move, Keep, Stretch})`; kapalı kabuklar, engeller, `tidy`. |
@@ -99,6 +101,9 @@ Araç çubuğu, kısayol, yardım penceresi ve ipucu satırı kendiliğinden gel
   (`app.lock_normal()`) ya da Shift (`e.snap.n`) belirler.
 - Üzerine tıklanan şey `app.unit_at(e.pos)` ile bütün olarak alınır (eğri, yumuşak yüzey) ve `tint_unit` ile boyanır.
   `m.draw(segs, true)` çağrısı her seferinde bir eğri yapar; ayrı eğriler ayrı çağrılmalıdır.
+- `m.draw_polygon(segs)` köşeli ama tek parça bir şekil çizer: `group > 0`, `curve` ise `false`. İtilince kenarları keskin kalır.
+- Ölçüyü `app.measured(p, e, metin)` ile göster: işaretçinin yanına ve ölçü kutusuna yazılır. `measure()` kutunun adını verir.
+- Seçili yüzey ve gruplar aynı yerdeki başka yüzeylerin önünde çizilir (`render::HELD`); taşırken şerit görünmez.
 - Yazılan `[x;y;z]` ve `<x;y;z>` için `app.coordinates(text, from)` kullanılır.
 
 ### Bitmiş işlemin değerini yeniden yazmak
@@ -125,8 +130,13 @@ Pencere menüsündeki açma/kapama kendiliğinden gelir; başta katlı dursun is
 
 `commands.rs` içinde bir `command!(…)` satırı yaz (adlar, kısayollar, ne zaman etkin, ne yapar) ve
 `MENUS` ya da `CONTEXT` içine `Cmd(&ADI)` ekle. Açık/kapalı durumu olan komutlar `toggle!(…)` ile yazılır ve
-menüde işaretlenir; `Entry::Sub(&Menu { … })` alt menü, `Entry::Tool(&INFO)` bir aracı koyar. Kısayol kendiliğinden çalışır. `Ctrl`'süz harfler araç
-tuşlarıyla çakışmamalı; bunu bir test denetler. Kısayol `enabled` koşuluna bakmaz, işlev boş seçime dayanmalı.
+menüde işaretlenir; `Entry::Sub(&Menu { … })` alt menü, `Entry::Tool(&INFO)` bir aracı koyar. Kısayol kendiliğinden çalışır. Tuşlar
+çakışmamalı, aynı menüde iki komut aynı İngilizce adı taşımamalı; bunu bir test denetler. Varsayılan kısayolu olan komutta `enabled`
+koşuluna bakılmaz, işlev boş seçime dayanmalı.
+
+`keys` ve `key` yalnızca varsayılandır. O anki tuşu `app.key_of(Action::Cmd(&ADI))` verir; kullanıcının değiştirdikleri
+ayarlarda "Menü/İngilizce ad" ile durur, bu yüzden adı değişen komut kısayolunu yitirir. Menü çubuğunda olmayan
+komutlar kısayol alabilsin diye `ELSEWHERE` içine yazılır.
 
 ## Görünüş
 
@@ -166,13 +176,18 @@ tuşlarıyla çakışmamalı; bunu bir test denetler. Kısayol `enabled` koşulu
 - Eksenleri değiştirmek dünyada hiçbir şeyi oynatmaz: düzenlenen tanım yeni koordinatlarda yazılır, `Doc::root` (ya da
   örneklerin `xf`'i) karşılığını alır. Dünyaya geçişte `DAffine3::IDENTITY` değil `doc.xf()` / `doc.root()` ile başla.
 
+- Yeni çizilenlerin etiketi `app.current_tag()`'dir. Kenar ve yüzeylere `Model::ink` ile kendiliğinden geçer
+  (`App::touch` günceller); örnek, not ve kesit ekleyen kod kendisi verir. Yapıştırılan ve dağıtılan kendi etiketini korur.
+- Küçük parçalar hâlinde gelen değişiklik (ad yazmak, renk seçmek) `app.edit_on(Ongoing::…, |d| …)` ile tek geri alma adımı olur.
+- `Page::axes` sahnenin eksenleridir; sahneye geçince `Doc::set_root` ile yerine konur.
+
 ## Kesitler
 
 - Her `Def`'in kendi `Sections`'ı vardır; düzenlenen tanımınki `doc.sections`'tadır. En çok biri keser (`active`).
   Bir düzlem kendi grubunu ve içindekileri keser: `Look::cuts` yukarıdan aşağı biriken dünya düzlemleridir.
 - Kesme gölgelendiricide değil `Scene::add` içinde yapılır. Böylece seçme, yakalama, gölge ve çizim aynı şeyi görür.
   Modelin kendisine bakan kod (`app.doc.model`) kesilen kısmı da görür; gerekirse `app.cut_away(dünya noktası)` ile ele.
-- Dolgu yalnızca kapanan çizgiler içindir ve seçilemez. Her model ayrı ayrı doldurulur.
+- Dolgu yalnızca kapanan çizgiler içindir. Arkasını örter ve yakalanır ama kendisi seçilmez (`Item::Outside`; kapalı grupta grubun kendisi). Her model ayrı ayrı doldurulur.
   Dosya biçimleri kesite bakmadan bütün modeli yazar; PNG ekranda görüneni.
 - `Page::cuts` kesen düzlemlerin numaralarıdır (`Section::id`, belgede tektir; kopyalanan grup yenilerini alır).
 

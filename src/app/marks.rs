@@ -39,7 +39,7 @@ impl App {
         let guided = matches!(e.snap.kind, Kind::Axis(_) | Kind::Along(_));
         let w = if e.snap.via.locked { 3.8 } else if guided { 2.2 } else { 1.8 };
         self.seg(p, from, e.snap.p, Stroke::new(w, e.snap.line_color()));
-        self.tip(p, e, &self.unit.fmt(self.dist(from, e.snap.p)));
+        self.measured(p, e, &self.unit.fmt(self.dist(from, e.snap.p)));
     }
 
     fn dotted(&self, p: &Painter, a: DVec3, b: DVec3, c: Color32) {

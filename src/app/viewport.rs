@@ -5,6 +5,7 @@ use super::tools::Pointer;
 use super::{App, ui};
 use crate::doc::{Look, Place};
 use crate::gl::{Casting, Sunlight, View};
+use crate::icons::Icon;
 use crate::render::{Item, Scene};
 use crate::section::clip_seg;
 use eframe::egui::{self, Color32, Event, Painter, Pos2, Rect, Sense, Stroke, vec2};
@@ -51,9 +52,8 @@ impl App {
             (rest.outlines, rest.show_hidden, rest.sections) = (outlines, show_hidden, self.look.sections);
             rest.materials = self.doc.materials.clone();
             (rest.off, rest.tag_colors) = (self.doc.tags.off(), self.tag_colors());
-            let none = HashSet::new();
             self.doc.visit_rest(&mut |m, xf, place, look| {
-                if look.hidden && !show_hidden || look.off {
+                if look.hidden && !show_hidden || look.off || self.hide_rest && matches!(place, Place::Outside) {
                     return;
                 }
                 rest.look = look;
@@ -61,7 +61,7 @@ impl App {
                     Place::Inst(i) => Item::Inst(i as u32),
                     Place::Outside => Item::Outside,
                 };
-                rest.add(m, &xf, Some(owner), &none);
+                rest.add(m, &xf, Some(owner), &self.sel);
             });
             self.show_notes(&mut rest, false);
             if self.look.sections.planes {
@@ -153,7 +153,12 @@ impl App {
         self.draw_faults(&p);
         self.take_shot(&p, &ctx);
         if (inside && !moving) || self.tool().busy() {
+            let before = self.reading.borrow().clone();
             self.tool().overlay(self, &p, &e);
+            // The box for it is drawn already.
+            if *self.reading.borrow() != before {
+                ctx.request_repaint();
+            }
         }
         self.tool().annotate(self, &p);
         if self.doc.depth() > 0 {
@@ -163,6 +168,7 @@ impl App {
         }
         if inside {
             ctx.set_cursor_icon(self.tool().cursor());
+            self.sign_cursor(&p, e.pos);
         }
     }
 
@@ -307,6 +313,19 @@ impl App {
             Item::Section(i) => self.tint_section(p, i, blue),
             Item::Outside => {}
         }
+    }
+    /// The picture of the tool beside a cross that looks the same for all of them.
+    fn sign_cursor(&self, p: &Painter, at: Pos2) {
+        if self.tool().cursor() == egui::CursorIcon::Crosshair {
+            let r = Rect::from_center_size(at + vec2(18.0, -18.0), vec2(18.0, 18.0));
+            p.circle_filled(r.center(), 12.0, Color32::from_white_alpha(170));
+            (self.tools[self.active].0.icon)(&Icon::new(p, r, Color32::from_rgb(45, 52, 64)));
+        }
+    }
+    /// A measurement next to the pointer, and in its box.
+    pub fn measured(&self, p: &Painter, e: &Pointer, text: &str) {
+        self.reading.replace(text.into());
+        self.tip(p, e, text);
     }
     /// Text next to the pointer.
     pub fn tip(&self, p: &Painter, e: &Pointer, text: &str) {

@@ -2,26 +2,18 @@
 
 use super::App;
 use super::clipboard;
-use super::commands;
+use super::shortcuts::{is_text, types};
 use super::snap::AXES;
-use super::tools::{Pointer, TOOLS};
+use super::tools::Pointer;
 use crate::units::Coordinates;
 use eframe::egui::{self, Event, Key, Modifiers, Pos2};
 use glam::DVec3;
 
-/// Letters and the space bar arrive as text, so that they do not interfere with typing a measurement.
-fn is_text(m: Modifiers, k: Key) -> bool {
-    m.is_none() && (k == Key::Space || k.name().len() == 1)
-}
-fn is_modifier(k: Key) -> bool {
+pub fn is_modifier(k: Key) -> bool {
     use Key::{AltLeft, AltRight, ControlLeft, ControlRight, ShiftLeft, ShiftRight, SuperLeft, SuperRight};
     let sides = [AltLeft, AltRight, ControlLeft, ControlRight, ShiftLeft, ShiftRight, SuperLeft, SuperRight];
     sides.contains(&k)
 }
-fn types(k: Key, c: char) -> bool {
-    k == Key::Space && c == ' ' || k.name().eq_ignore_ascii_case(c.encode_utf8(&mut [0; 4]))
-}
-
 impl App {
     /// Ctrl + and Ctrl −: finer or coarser curves, also for the one just drawn.
     pub fn change_segments(&mut self, by: i32) -> bool {
@@ -56,11 +48,11 @@ impl App {
         });
         let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
         // egui ignores extra modifiers, so Ctrl+Shift+Z has to be tried before Ctrl+Z.
-        for shift in [true, false] {
-            for c in commands::all() {
-                let mut keys = c.keys.iter().filter(|(m, k)| m.shift == shift && !is_text(*m, *k));
-                if keys.any(|(m, k)| hit(*m, *k)) {
-                    (c.run)(self, ctx);
+        for (alt, shift) in [(true, true), (true, false), (false, true), (false, false)] {
+            for i in 0..self.keymap.0.len() {
+                let strokes = self.keymap.0[i].strokes.iter().filter(|s| (s.0.alt, s.0.shift) == (alt, shift) && !is_text(**s));
+                if strokes.copied().any(|(m, k)| hit(m, k)) {
+                    self.act(i, ctx);
                 }
             }
         }
@@ -153,12 +145,8 @@ impl App {
                 if (space || ".,;x*mcsr/:'\"[]<>-deg°".contains(c)) && self.typed.len() < 32 {
                     self.typed.push(c);
                 }
-            } else if let Some(k) =
-                commands::all().find(|k| k.keys.iter().any(|(m, k)| is_text(*m, *k) && types(*k, c)))
-            {
-                (k.run)(self, ctx);
-            } else if let Some(t) = TOOLS.iter().copied().flatten().find(|t| t.key.is_some_and(|k| types(k, c))) {
-                self.set_tool(t);
+            } else if let Some(i) = self.keymap.0.iter().position(|b| b.strokes.iter().any(|s| is_text(*s) && types(s.1, c))) {
+                self.act(i, ctx);
             }
         }
     }

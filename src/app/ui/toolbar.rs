@@ -1,10 +1,11 @@
 //! Tool buttons, generated from `TOOLS`.
 
 use crate::app::App;
+use crate::app::shortcuts::Action;
 use crate::app::tools::{TOOLS, ToolInfo};
 use crate::icons::Icon;
 use eframe::egui::scroll_area::ScrollBarVisibility;
-use eframe::egui::{Color32, Key, Rect, Role, ScrollArea, Sense, Separator, Ui, WidgetInfo, vec2};
+use eframe::egui::{Color32, Rect, Role, ScrollArea, Sense, Separator, Ui, WidgetInfo, vec2};
 
 const BUTTON: f32 = 33.0;
 const ROW: f32 = 32.0;
@@ -26,10 +27,6 @@ pub fn width(columns: usize) -> f32 {
 }
 
 impl App {
-    pub fn key_name(&self, k: Key) -> &'static str {
-        if k == Key::Space { self.t("Boşluk", "Space") } else { k.name() }
-    }
-
     /// Scrolls, with a bar that says so, when the window is too low even for the most columns.
     pub fn toolbar(&mut self, ui: &mut Ui, columns: usize) {
         ui.spacing_mut().item_spacing = vec2(GAP, GAP);
@@ -49,8 +46,9 @@ impl App {
 
     fn tool_button(&mut self, ui: &mut Ui, t: &'static ToolInfo) {
         let mut name = self.t(t.tr, t.en).to_owned();
-        if let Some(k) = t.key {
-            name += &format!(" ({})", self.key_name(k));
+        let key = self.key_of(Action::Tool(t));
+        if !key.is_empty() {
+            name += &format!(" ({key})");
         }
         let (rect, r) = ui.allocate_exact_size(vec2(BUTTON, ROW), Sense::click());
         let on = self.tool_is(t);

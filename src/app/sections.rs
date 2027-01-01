@@ -2,7 +2,7 @@
 
 use super::App;
 use super::history::Ongoing;
-use super::commands::{Command, Entry, Entry::Cmd, command, toggle};
+use super::commands::{Command, Entry, Entry::Cmd, Menu, command, toggle};
 use super::selection::{Parts, Pick};
 use super::snap::closest;
 use super::ui::menu;
@@ -49,7 +49,11 @@ toggle!(CUTTING, "Etkin kesit", "Active cut", &[], cuts, |a, _| {
     }
 });
 
-static MENU: &[Entry] = &[Cmd(&CUTTING), Cmd(&REVERSE), Cmd(&ALIGN), Cmd(&SLICE), Cmd(&RENAME), Entry::Line];
+pub static MENU: Menu = Menu {
+    tr: "Kesit düzlemi",
+    en: "Section plane",
+    entries: &[Cmd(&CUTTING), Cmd(&REVERSE), Cmd(&ALIGN), Cmd(&SLICE), Cmd(&RENAME), Entry::Line],
+};
 
 fn one(a: &App) -> bool {
     a.sole_section().is_some()
@@ -61,7 +65,7 @@ fn cuts(a: &App) -> bool {
 /// The part of the context menu for a selected plane.
 pub fn context(app: &mut App, ui: &mut Ui) {
     if one(app) {
-        menu::entries(app, ui, MENU);
+        menu::entries(app, ui, MENU.entries);
     }
 }
 
@@ -240,10 +244,7 @@ impl App {
     /// Looks straight at the cut, from the side that was taken away.
     pub fn face_section(&mut self) {
         let Some(i) = self.sole_section() else { return };
-        let d = -self.doc.sections.list[i].placed(&self.doc.xf()).n;
-        // Straight up or down the present heading is as good as any.
-        let yaw = if d.x.hypot(d.y) > 1e-6 { d.y.atan2(d.x) } else { self.camera.yaw };
-        self.view(yaw, d.z.clamp(-1.0, 1.0).asin());
+        self.look_onto(self.doc.sections.list[i].placed(&self.doc.xf()).n);
     }
     pub fn group_from_slice(&mut self) {
         self.cancel();

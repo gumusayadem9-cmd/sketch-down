@@ -153,6 +153,9 @@ impl Tool for RotatedRect {
         self.start = None;
         self.side = None;
     }
+    fn measure(&self) -> (&'static str, &'static str) {
+        ("Boyutlar", "Dimensions")
+    }
     fn busy(&self) -> bool {
         self.start.is_some()
     }
@@ -168,11 +171,11 @@ impl Tool for RotatedRect {
             // The level it is measured from.
             let level = s.corners(app, w.abs(), 0.0);
             app.seg(p, level[1], level[2], Stroke::new(1.0, Color32::GRAY));
-            app.tip(p, e, &format!("{} · {}", app.unit.fmt(w.abs()), app.unit.angle(slope)));
+            app.measured(p, e, &format!("{} · {}", app.unit.fmt(w.abs()), app.unit.angle(slope)));
         } else if let Some(s) = self.start {
             let b = s.aimed(app, e);
             app.seg(p, s.from, b, Stroke::new(2.0, axis_color(s.from, b).unwrap_or(PREVIEW)));
-            app.tip(p, e, &app.unit.fmt(app.dist(s.from, b)));
+            app.measured(p, e, &app.unit.fmt(app.dist(s.from, b)));
         }
         app.mark_snap(p, e);
     }

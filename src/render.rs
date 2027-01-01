@@ -27,6 +27,9 @@ pub enum Item {
     Outside,
 }
 
+/// Added to the flags of faces that are drawn before others in the same place.
+pub const HELD: f32 = 0.4;
+
 /// One batch of geometry in world coordinates: packed vertex streams plus data for picking and snapping.
 #[derive(Default)]
 pub struct Scene {
@@ -34,8 +37,8 @@ pub struct Scene {
     /// Work out the outlines of smooth surfaces and solids; costs time while building only.
     pub outlines: bool,
     /// position, normal, rgba, flags (1 painted, 2 selected, 4 outside the group being edited, 8 hidden,
-    /// 16 always in its own colour) plus 32 times the number of the picture, and the place on the picture,
-    /// one copy of which is 1 × 1
+    /// 16 always in its own colour) plus 32 times the number of the picture
+    /// and maybe `HELD`, and the place on the picture, one copy of which is 1 × 1
     pub tris: Vec<u32>,
     /// The same for what can be seen through.
     pub clear: Vec<u32>,
@@ -322,6 +325,9 @@ impl Scene {
             let skin = coat.as_ref().and_then(|c| c.skin.as_ref()).map(|k| k.on(m, f));
             let flags = coat.is_some() as u32 | (picked as u32) << 1 | (faded as u32) << 2 | (ghost as u32) << 3;
             let flags = flags + 32 * skin.as_ref().map_or(0, |k| k.0);
+            // What is selected, and so what is being moved, is seen where it lies in something else.
+            let held = owner.map_or(picked, |o| sel.contains(&o));
+            let flags = flags as f32 + if held { HELD } else { 0.0 };
             let clear = coat.is_some_and(|c| c.clear);
             if ghost && !picked {
                 for l in &f.loops {
@@ -554,5 +560,22 @@ mod tests {
         assert_eq!(m.faces().count(), 2);
         assert_eq!(outlines(&m, &DAffine3::IDENTITY, DVec3::Z), 4);
         assert_eq!(outlines(&m, &DAffine3::IDENTITY, -DVec3::Z), 4);
+    }
+
+    #[test]
+    fn what_is_selected_comes_before_others_in_the_same_place() {
+        let mut m = Model::default();
+        let p = [(0., 0.), (1., 0.), (1., 1.), (0., 1.)].map(|(x, y)| DVec3::new(x, y, 0.));
+        m.draw(&(0..4).map(|i| (p[i], p[(i + 1) % 4])).collect::<Vec<_>>(), false);
+        let face = Item::Face(m.faces().next().unwrap().0);
+        for (owner, sel, held) in [
+            (None, face, true), (None, Item::Inst(0), false), (Some(Item::Inst(0)), Item::Inst(0), true), (Some(Item::Inst(1)), Item::Inst(0), false),
+        ] {
+            let mut s = Scene::new(1);
+            s.add(&m, &DAffine3::IDENTITY, owner, &HashSet::from([sel]));
+            assert!(s.tris.len() == 6 * TRI_WORDS);
+            let part = if held { HELD } else { 0.0 };
+            assert!(s.tris.chunks(TRI_WORDS).all(|v| (f32::from_bits(v[7]).fract() - part).abs() < 1e-5));
+        }
     }
 }

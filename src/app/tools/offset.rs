@@ -348,6 +348,9 @@ impl Tool for Offset {
     fn cancel(&mut self, _: &mut App) {
         self.op = None;
     }
+    fn measure(&self) -> (&'static str, &'static str) {
+        ("Mesafe", "Distance")
+    }
     fn busy(&self) -> bool {
         self.op.is_some()
     }
@@ -359,7 +362,7 @@ impl Tool for Offset {
             for (a, b) in op.lines.iter().flat_map(|l| &l.0) {
                 app.seg(p, *a, *b, Stroke::new(1.8, PREVIEW));
             }
-            app.tip(p, e, &app.unit.fmt(op.d.abs()));
+            app.measured(p, e, &app.unit.fmt(op.d.abs()));
             app.mark_snap(p, e);
         } else if let Some(Source::Face(f, _)) = Source::at(app, e) {
             app.tint_item(p, Item::Face(f));

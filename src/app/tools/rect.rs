@@ -156,6 +156,9 @@ impl Tool for Rect {
         self.start = None;
         self.ratio = None;
     }
+    fn measure(&self) -> (&'static str, &'static str) {
+        ("Boyutlar", "Dimensions")
+    }
     fn busy(&self) -> bool {
         self.start.is_some()
     }
@@ -176,7 +179,7 @@ impl Tool for Rect {
                     p.extend(Shape::dashed_line(&[a, b], Stroke::new(1.5, blue), 2.0, 5.0));
                 }
             }
-            app.tip(p, e, &text);
+            app.measured(p, e, &text);
         }
         app.mark_snap(p, e);
     }

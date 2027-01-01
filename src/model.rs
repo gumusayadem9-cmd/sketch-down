@@ -236,7 +236,9 @@ impl Model {
     /// Checks a deserialised model and restores its index.
     pub fn validated(self) -> Result<Self, String> {
         let mut m = self;
-        let ok = |v: &u32| matches!(m.verts.get(*v as usize), Some(Some(p)) if p.is_finite());
+        // Far beyond what typing can reach, yet sums and products of such numbers stay finite.
+        let sound = |p: &DVec3| p.is_finite() && p.abs().max_element() < 1e60;
+        let ok = |v: &u32| matches!(m.verts.get(*v as usize), Some(Some(p)) if sound(p));
         for e in m.edges.iter().flatten() {
             if !ok(&e.a) || !ok(&e.b) || e.a == e.b {
                 return Err("invalid edge".into());

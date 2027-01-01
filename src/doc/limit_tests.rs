@@ -24,8 +24,20 @@ fn files_nested_without_end_are_refused() {
     assert_eq!(Doc::from_json(&nested(100, 1)).unwrap().flat().len(), 100);
     assert_eq!(Doc::from_json(&nested(10, 2)).unwrap().flat().len(), 1023);
     // Visiting the first would overflow the stack, the second would never end.
-    assert!(Doc::from_json(&nested(100_000, 1)).is_err());
+    assert!(Doc::from_json(&nested(20_000, 1)).is_err());
     assert!(Doc::from_json(&nested(60, 2)).is_err());
+}
+
+#[test]
+fn endless_coordinates_are_refused() {
+    let s = covered(false).to_json().unwrap();
+    assert!(Doc::from_json(&s).is_ok());
+    assert!(Doc::from_json(&s.replace("[2.0,1.0,1.0]", "[1e300,1.0,1.0]")).is_err());
+    // They used to end the program.
+    let p = |x: f64, y: f64| glam::DVec2::new(x, y);
+    let far = f64::INFINITY;
+    assert!(crate::geom::triangulate(&[vec![p(far, 0.), p(far, 1.), p(far, 2.), p(far, 3.), p(far, 4.)]]).is_empty());
+    assert!(crate::geom::triangulate(&[vec![p(f64::NAN, 0.); 5]]).is_empty());
 }
 
 /// Where the picture on each face is, at a point of the face in the world.

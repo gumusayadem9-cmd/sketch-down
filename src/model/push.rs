@@ -242,6 +242,7 @@ impl Model {
             ids.iter_mut().for_each(|l| l.reverse());
         }
         let ef = self.edge_faces();
+        let lines: Vec<(DVec3, DVec3)> = self.edges().filter(|(i, _)| !ef.contains_key(i)).map(|(_, e)| (self.v(e.a), self.v(e.b))).collect();
         // A line that divides a wall right up to the face goes on dividing it.
         let divided: HashSet<u32> = if grows {
             let own: HashSet<u32> = f.loops.iter().flatten().copied().collect();
@@ -341,6 +342,16 @@ impl Model {
             }
         }
         self.tidy(&touched, ends);
+        // What was drawn on a wall goes with the part of the wall that is gone.
+        let used = self.edge_faces();
+        let bare = self.edges().filter(|(i, e)| {
+            let m = (self.v(e.a) + self.v(e.b)) * 0.5;
+            !used.contains_key(i) && !lines.iter().any(|&(a, b)| on_segment(m, a, b))
+        });
+        let bare: HashSet<u32> = bare.map(|x| x.0).collect();
+        if !bare.is_empty() {
+            self.erase_edges(&bare);
+        }
         // To whatever holds on to them, corners that went with the face have moved.
         for (v, to) in corners {
             if let (false, Some(new)) = (self.has_vertex(v), self.vertex_at(to)) {
@@ -527,6 +538,17 @@ mod tests {
         let ef = m.edge_faces();
         assert!(m.edges().all(|(i, _)| ef.get(&i).is_some_and(|f| f.len() == 2)), "open, or with loose lines");
         solid(m, volume);
+    }
+
+    #[test]
+    fn what_was_drawn_on_a_wall_goes_with_it() {
+        let mut m = cube();
+        outline(&mut m, [p(2., 0.5, 0.2), p(2., 1., 0.2), p(2., 1., 1.), p(2., 0.5, 1.)]);
+        let bottom = look(&m, p(1., 1.5, -5.), p(1., 1.5, 0.));
+        m.push_pull(bottom, -0.5);
+        assert!(m.edges().all(|(_, e)| m.v(e.a).z > 0.49 && m.v(e.b).z > 0.49), "lines are left in the air");
+        let ef = m.edge_faces();
+        assert!(m.edges().all(|(i, _)| ef.contains_key(&i)));
     }
 
     #[test]

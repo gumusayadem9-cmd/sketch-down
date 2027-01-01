@@ -107,3 +107,7 @@ cargo test --release -- --ignored --nocapture speed   # hız ölçümü
 ## Henüz yok
 
 `.skp` içe aktarma.
+
+---
+
+SketchUp, Trimble Inc.'in ticari markasıdır. Bu proje Trimble ile bağlantılı değildir ve onun tarafından onaylanmamıştır.

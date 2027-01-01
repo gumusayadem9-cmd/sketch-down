@@ -83,6 +83,9 @@ impl Tool for Position {
     fn cancel(&mut self, _: &mut App) {
         self.from = None;
     }
+    fn measure(&self) -> (&'static str, &'static str) {
+        ("Göz yüksekliği", "Eye height")
+    }
     fn busy(&self) -> bool {
         self.from.is_some()
     }
@@ -99,7 +102,7 @@ impl Tool for Position {
             app.seg(p, eye, e.snap.p, s);
         }
         app.mark_snap(p, e);
-        app.tip(p, e, &format!("{}: {}", app.t("Göz yüksekliği", "Eye height"), app.unit.fmt(app.nav.eye_height)));
+        app.measured(p, e, &format!("{}: {}", app.t("Göz yüksekliği", "Eye height"), app.unit.fmt(app.nav.eye_height)));
     }
 }
 
@@ -139,6 +142,9 @@ impl Tool for Walk {
     fn cancel(&mut self, _: &mut App) {
         self.from = None;
     }
+    fn measure(&self) -> (&'static str, &'static str) {
+        ("Göz yüksekliği", "Eye height")
+    }
     fn busy(&self) -> bool {
         self.from.is_some()
     }
@@ -177,7 +183,7 @@ impl Tool for Walk {
             p.line_segment([from, e.pos], Stroke::new(1.0, s.color.gamma_multiply(0.5)));
         } else {
             let h = app.camera.eye.z - app.floor(app.camera.eye);
-            app.tip(p, e, &format!("{}: {}", app.t("Göz yüksekliği", "Eye height"), app.unit.fmt(h)));
+            app.measured(p, e, &format!("{}: {}", app.t("Göz yüksekliği", "Eye height"), app.unit.fmt(h)));
         }
     }
     fn cursor(&self) -> CursorIcon {

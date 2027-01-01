@@ -32,7 +32,7 @@ impl Path {
         Some(Self {
             points: l.iter().map(|&v| m.v(v)).collect(),
             closed: true,
-            curve: (0..l.len()).map(|i| curve(i).map_or(0, |e| e.group)).collect(),
+            curve: (0..l.len()).map(|i| curve(i).filter(|e| e.curve).map_or(0, |e| e.group)).collect(),
         })
     }
     /// Orders edges into a path.
@@ -40,8 +40,9 @@ impl Path {
         let mut at: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
         let mut left = 0;
         for (_, e) in m.edges().filter(|x| edges.contains(&x.0)) {
-            at.entry(e.a).or_default().push((e.b, e.group));
-            at.entry(e.b).or_default().push((e.a, e.group));
+            let curve = if e.curve { e.group } else { 0 };
+            at.entry(e.a).or_default().push((e.b, curve));
+            at.entry(e.b).or_default().push((e.a, curve));
             left += 1;
         }
         if at.values().any(|l| l.len() > 2) {
@@ -247,7 +248,7 @@ impl Model {
             .loops
             .iter()
             .map(|l| {
-                let curve = |i: usize| self.edge(self.lookup[&key(l[i], l[(i + 1) % l.len()])]).unwrap().group;
+                let curve = |i: usize| self.edge(self.lookup[&key(l[i], l[(i + 1) % l.len()])]).filter(|e| e.curve).map_or(0, |e| e.group);
                 (0..l.len()).map(|i| (xf.transform_point3(self.v(l[i])), curve(i))).collect()
             })
             .collect();
@@ -309,6 +310,7 @@ impl Model {
         touched.extend(tube.edges().filter(|(i, _)| !mitres.contains(i)).map(|(_, e)| (tube.v(e.a), tube.v(e.b))));
         // Its curves must not run into ours.
         tube.renumber_curves(self.next_group());
+        tube.tag_untagged(self.ink);
         self.graft(&tube, carve, &sheets);
         if self.face(profile).is_none() {
             touched.extend(around);

@@ -27,6 +27,9 @@ pub enum Item {
     Outside,
 }
 
+/// Added to the flags of faces that are drawn before others in the same place.
+pub const HELD: f32 = 0.4;
+
 /// One batch of geometry in world coordinates: packed vertex streams plus data for picking and snapping.
 #[derive(Default)]
 pub struct Scene {
@@ -35,7 +38,7 @@ pub struct Scene {
     pub outlines: bool,
     /// position, normal, rgba, flags (1 painted in front, 2 selected, 4 outside the group being edited, 8 hidden,
     /// 16 always in its own colour, 32 painted behind, 64 seen only from the painted side) plus 128
-    /// times the number of the picture, and the place on the picture,
+    /// times the number of the picture and maybe `HELD`, and the place on the picture,
     /// one copy of which is 1 × 1
     pub tris: Vec<u32>,
     /// The same for what can be seen through.
@@ -327,6 +330,8 @@ impl Scene {
             };
             let coats = Coat::both(color, &s.materials);
             let flags = (picked as u32) << 1 | (faded as u32) << 2 | (ghost as u32) << 3;
+            // What is selected, and so what is being moved, is seen where it lies in something else.
+            let held = if owner.map_or(picked, |o| sel.contains(&o)) { HELD } else { 0.0 };
             if ghost && !picked {
                 for l in &f.loops {
                     (0..l.len()).for_each(|i| line(&mut s.lines, at(l[i]), at(l[(i + 1) % l.len()]), GHOST));
@@ -350,7 +355,7 @@ impl Scene {
                         push3(out, at(v).as_vec3());
                         push3(out, smooth.get(&(i, v)).copied().unwrap_or(flat).as_vec3());
                         let uv = skin.as_ref().map_or(DVec2::ZERO, |k| k.1(m.v(v))).as_vec2();
-                        out.extend([rgba(c), (flags as f32).to_bits(), uv.x.to_bits(), uv.y.to_bits()]);
+                        out.extend([rgba(c), (flags as f32 + held).to_bits(), uv.x.to_bits(), uv.y.to_bits()]);
                     }
                 }
             }
@@ -400,7 +405,7 @@ impl Scene {
             let new: Vec<Plane> = cuts.iter().filter(|pl| !s.cut_by.contains(pl)).copied().collect();
             s.cut_by.extend(new);
             if !s.look.hidden {
-                s.show_cuts(m, xf, &cuts, faded);
+                s.show_cuts(m, xf, &cuts, owner);
             }
         }
         s.look.cuts = cuts;
@@ -563,5 +568,22 @@ mod tests {
         assert_eq!(m.faces().count(), 2);
         assert_eq!(outlines(&m, &DAffine3::IDENTITY, DVec3::Z), 4);
         assert_eq!(outlines(&m, &DAffine3::IDENTITY, -DVec3::Z), 4);
+    }
+
+    #[test]
+    fn what_is_selected_comes_before_others_in_the_same_place() {
+        let mut m = Model::default();
+        let p = [(0., 0.), (1., 0.), (1., 1.), (0., 1.)].map(|(x, y)| DVec3::new(x, y, 0.));
+        m.draw(&(0..4).map(|i| (p[i], p[(i + 1) % 4])).collect::<Vec<_>>(), false);
+        let face = Item::Face(m.faces().next().unwrap().0);
+        for (owner, sel, held) in [
+            (None, face, true), (None, Item::Inst(0), false), (Some(Item::Inst(0)), Item::Inst(0), true), (Some(Item::Inst(1)), Item::Inst(0), false),
+        ] {
+            let mut s = Scene::new(1);
+            s.add(&m, &DAffine3::IDENTITY, owner, &HashSet::from([sel]));
+            assert!(s.tris.len() == 6 * TRI_WORDS);
+            let part = if held { HELD } else { 0.0 };
+            assert!(s.tris.chunks(TRI_WORDS).all(|v| (f32::from_bits(v[7]).fract() - part).abs() < 1e-5));
+        }
     }
 }

@@ -263,6 +263,15 @@ impl Doc {
             }
         }
     }
+    /// Puts the scene's own axes elsewhere in the world, whatever is being edited.
+    pub fn set_root(&mut self, xf: DAffine3) {
+        let path = self.path.clone();
+        self.go(&[]);
+        self.set_axes(&(self.root.inverse() * xf));
+        // Without the rounding of going there and back.
+        self.root = xf;
+        self.go(&path);
+    }
     /// The scene's axes in the world.
     pub fn root(&self) -> DAffine3 {
         self.root

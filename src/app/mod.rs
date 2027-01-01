@@ -11,6 +11,7 @@ mod cut_tests;
 mod cutting;
 #[cfg(test)]
 mod draw_tests;
+mod entities;
 mod exports;
 mod files;
 #[cfg(test)]
@@ -33,8 +34,9 @@ mod recovery;
 mod section_tests;
 mod sections;
 mod selection;
-mod sketchup;
 mod sheets;
+mod shortcuts;
+mod sketchup;
 mod snap;
 #[cfg(test)]
 mod tests;
@@ -58,7 +60,7 @@ use eframe::egui::{self, Color32, Modifiers, Pos2, Rect, vec2};
 use eframe::glow;
 use files::Pending;
 use glam::DVec3;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -72,6 +74,8 @@ pub struct App {
     redo: Vec<Doc>,
     /// The newest undo step is a tool's operation whose value may still be retyped.
     retypable: bool,
+    /// What the newest undo step goes on with.
+    ongoing: Option<history::Ongoing>,
     sel: HashSet<Item>,
     /// What was cut or copied last, possibly from another file.
     clip: Option<Arc<Clip>>,
@@ -155,7 +159,14 @@ pub struct App {
     fonts: Option<egui::Context>,
     help: bool,
     /// The style for new documents, window and panels. `remember` adds language, unit, grid and axes.
+    /// The last measurement shown by a tool.
+    reading: RefCell<String>,
+    /// What is outside the group being edited is left out.
+    hide_rest: bool,
     settings: Settings,
+    keymap: shortcuts::Keymap,
+    /// The dialog about it.
+    keys_open: Option<ui::keys::Chooser>,
     /// As they are on disk.
     saved: Settings,
 }
@@ -181,6 +192,7 @@ impl App {
             undo: vec![],
             redo: vec![],
             retypable: false,
+            ongoing: None,
             sel: HashSet::new(),
             clip: None,
             tools: Self::all_tools(),
@@ -237,6 +249,10 @@ impl App {
             fonts: None,
             help: false,
             saved: settings.clone(),
+            keymap: shortcuts::Keymap::new(&settings.keys),
+            keys_open: None,
+            reading: RefCell::default(),
+            hide_rest: false,
             settings,
         };
         app.set_tool(&rect::INFO);

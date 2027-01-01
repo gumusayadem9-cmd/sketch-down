@@ -1,6 +1,7 @@
 //! Tags, units and axes: commands of the panels and dialogs about them.
 
 use super::App;
+use super::history::Ongoing;
 use super::selection::{Parts, Pick};
 use super::tools::select;
 use crate::render::Item;
@@ -17,6 +18,8 @@ pub struct Order {
     pub naming: Option<(Naming, String)>,
     /// Unfolded rows of the outliner.
     pub open: HashSet<Vec<usize>>,
+    /// The tag new things get; see `current_tag`.
+    tag: u32,
 }
 
 #[derive(Clone, PartialEq)]
@@ -55,6 +58,32 @@ impl App {
         self.color_by_tag.then(|| self.doc.tags.list.iter().map(|t| (t.id, t.color)).collect())
     }
 
+    // ---- the tag new things get -------------------------------------------------------------
+
+    pub fn current_tag(&self) -> u32 {
+        if self.doc.tags.get(self.order.tag).is_some() { self.order.tag } else { 0 }
+    }
+    /// New things get this tag from now on. It is shown, or they would vanish at once.
+    pub fn draw_on(&mut self, tag: u32) {
+        self.cancel();
+        if let Some(folder) = self.doc.tags.get(tag).map(|t| t.folder).filter(|_| !self.doc.tags.shows(tag)) {
+            self.edit_tags(|t| {
+                t.tag_mut(tag, |t| t.visible = true);
+                t.folder_mut(folder, |f| f.visible = true);
+            });
+        }
+        self.order.tag = tag;
+        self.touch();
+    }
+    /// Gives it up when it is not to be seen any more.
+    pub fn leave_hidden_tag(&mut self) {
+        if !self.doc.tags.shows(self.current_tag()) {
+            self.order.tag = 0;
+            self.touch();
+            self.note = self.t("Yeni çizilenler artık etiketsiz: etiketleri gizlendi", "New things are untagged again: their tag was hidden").into();
+        }
+    }
+
     // ---- tags ------------------------------------------------------------------------
 
     /// Nothing stays selected that is not to be seen.
@@ -67,6 +96,7 @@ impl App {
         self.cancel();
         self.edit_doc(|d| f(Arc::make_mut(&mut d.tags)));
         self.drop_unseen();
+        self.leave_hidden_tag();
     }
     pub fn add_tag(&mut self) {
         let stem = self.t("Etiket", "Tag");
@@ -85,11 +115,9 @@ impl App {
         self.edit_doc(|d| d.remove_tag(id));
         self.color_by_tag &= !self.doc.tags.list.is_empty();
     }
-    /// Without a step to undo, because a colour is mixed in many small ones.
+    /// One step to undo for all the shades on the way to a colour.
     pub fn colour_tag(&mut self, id: u32, c: [u8; 3]) {
-        Arc::make_mut(&mut self.doc.tags).tag_mut(id, |t| t.color = c);
-        self.unsaved_change();
-        (self.stale, self.stale_rest) = (self.stale || self.color_by_tag, self.stale_rest || self.color_by_tag);
+        self.edit_on(Ongoing::TagColour(id), |d| Arc::make_mut(&mut d.tags).tag_mut(id, |t| t.color = c));
     }
     pub fn show_by_tag(&mut self, on: bool) {
         self.color_by_tag = on;

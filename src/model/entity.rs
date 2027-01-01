@@ -12,7 +12,7 @@ impl Model {
     pub(super) fn next_group(&self) -> u32 {
         self.edges().map(|(_, e)| e.group).max().unwrap_or(0) + 1
     }
-    /// Runs something that adds edges; those added as curve segments join curve `group`.
+    /// Runs something that adds edges, which join curve `group` unless that is 0.
     pub(super) fn with_pen<R>(&mut self, group: u32, f: impl FnOnce(&mut Self) -> R) -> R {
         let old = std::mem::replace(&mut self.pen, group);
         let r = f(self);
@@ -24,9 +24,7 @@ impl Model {
     pub(super) fn renumber_curves(&mut self, first: u32) {
         let mut new: HashMap<u32, u32> = HashMap::new();
         for e in self.edges.iter_mut().flatten() {
-            if !e.curve {
-                e.group = 0;
-            } else if e.group > 0 {
+            if e.group > 0 {
                 let next = first + new.len() as u32;
                 e.group = *new.entry(e.group).or_insert(next);
             }
@@ -317,5 +315,34 @@ mod tests {
         assert_eq!(m.same_colour_around(side[0], false).len(), 24);
         let top = m.faces().find(|(_, f)| f.n.z > 0.5).unwrap().0;
         assert_eq!(m.same_colour_around(top, false), HashSet::from([top]));
+    }
+
+    #[test]
+    fn a_polygon_is_one_entity_with_sharp_corners() {
+        let mut m = Model::default();
+        m.draw_polygon(&ring(DVec3::ZERO, 1.0, 6));
+        let one = m.edges().next().unwrap().0;
+        assert_eq!(m.curve_of(one).len(), 6);
+        // A curve of its own, next to it, does not join.
+        m.draw(&ring(dvec3(5., 0., 0.), 1.0, 8), true);
+        let f = m.edge_faces()[&one][0];
+        m.push_pull(f, 2.0).unwrap();
+        assert!(m.surfaces().is_empty());
+        let m = Model::from_json(&serde_json::to_string(&m).unwrap()).unwrap();
+        let groups = |m: &Model| {
+            let mut n: HashMap<u32, usize> = HashMap::new();
+            m.edges().filter(|(_, e)| e.group > 0).for_each(|(_, e)| *n.entry(e.group).or_default() += 1);
+            let mut v: Vec<usize> = n.into_values().collect();
+            v.sort_unstable();
+            v
+        };
+        assert_eq!(groups(&m), [6, 6, 8]);
+        // Standing apart, and joined to what is there.
+        for by in [20.0, 1.0] {
+            let mut n = m.clone();
+            n.append(&m, &DAffine3::from_translation(dvec3(0., by, 0.)));
+            assert!(groups(&n).len() == 6, "{by}: {:?}", groups(&n));
+        }
+        assert_eq!(m.edges().filter(|(_, e)| !e.curve && e.group == 0 && !e.soft).count(), 6);
     }
 }

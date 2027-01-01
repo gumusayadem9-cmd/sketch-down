@@ -39,7 +39,7 @@ impl App {
             t.list.iter().filter(|t| !t.visible).map(|t| t.id).collect(),
             t.folders.iter().filter(|f| !f.visible).map(|f| f.id).collect(),
         ];
-        Page { off: Some(off), hidden: Some(self.doc.hidden()), ..self.present_view(name) }
+        Page { off: Some(off), hidden: Some(self.doc.hidden()), axes: Some(self.doc.root()), ..self.present_view(name) }
     }
     /// Hides and shows things as a scene wants it. Like its camera this is no step to undo.
     fn show_as(&mut self, p: &Page) {
@@ -51,13 +51,16 @@ impl App {
         let retagged = tags != *self.doc.tags;
         let lists = p.hidden.as_deref().unwrap_or_default();
         let cuts = p.cuts.as_ref().filter(|c| **c != self.doc.cuts());
-        if retagged || cuts.is_some() || self.doc.clone().set_hidden(lists) {
+        let axes = p.axes.filter(|a| !a.abs_diff_eq(self.doc.root(), 1e-12));
+        if retagged || cuts.is_some() || axes.is_some() || self.doc.clone().set_hidden(lists) {
             self.cancel();
             self.doc.tags = Arc::new(tags);
             self.doc.set_hidden(lists);
             cuts.into_iter().for_each(|c| self.doc.set_cuts(c));
+            axes.into_iter().for_each(|a| self.doc.set_root(a));
             self.touch();
             self.drop_unseen();
+            self.leave_hidden_tag();
         }
     }
     fn edit_pages(&mut self, f: impl FnOnce(&mut Vec<Page>)) {

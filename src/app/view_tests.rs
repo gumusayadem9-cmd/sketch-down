@@ -254,6 +254,27 @@ fn the_style_travels_with_the_file_and_the_settings() {
 }
 
 #[test]
+fn going_back_to_the_file_can_be_undone() {
+    let dir = std::env::temp_dir().join(format!("sketch-down-revert-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut app = room();
+    app.path = Some(dir.join("a.skd"));
+    assert!(app.save(false));
+    let (edges, camera) = (app.doc.model.edges().count(), app.camera);
+    app.edit(|m| m.draw(&[(dvec3(9., 9., 0.), dvec3(9., 9., 5.))], false));
+    assert!(app.dirty);
+    app.revert();
+    assert_eq!((app.doc.model.edges().count(), app.dirty), (edges, false));
+    assert!(app.camera.eye == camera.eye && app.path.is_some());
+    app.step(true);
+    assert_eq!((app.doc.model.edges().count(), app.dirty), (edges + 1, true));
+    // A file that is gone changes nothing.
+    std::fs::remove_dir_all(&dir).unwrap();
+    app.revert();
+    assert!(app.doc.model.edges().count() == edges + 1 && app.dirty && !app.note.is_empty());
+}
+
+#[test]
 fn shift_letters_are_not_shortcuts() {
     use egui::{Event, Key, RawInput};
     let mut app = room();

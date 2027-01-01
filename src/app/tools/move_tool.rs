@@ -258,7 +258,8 @@ impl Tool for Move {
             }
             State::Place { what: Thing::Def(def), .. } => {
                 if app.doc.can_place(def) {
-                    app.edit_doc(|d| d.insts.push(Inst::new(def, DAffine3::from_translation(e.snap.p))));
+                    let tag = app.current_tag();
+                    app.edit_doc(|d| d.insts.push(Inst { tag, ..Inst::new(def, DAffine3::from_translation(e.snap.p)) }));
                     app.sel = HashSet::from([Item::Inst(app.doc.insts.len() as u32 - 1)]);
                 }
             }
@@ -374,6 +375,9 @@ impl Tool for Move {
             grab.abandon(app);
         }
     }
+    fn measure(&self) -> (&'static str, &'static str) {
+        ("Uzunluk", "Length")
+    }
     fn busy(&self) -> bool {
         !matches!(self.state, State::Idle)
     }
@@ -394,7 +398,7 @@ impl Tool for Move {
                 app.seg(p, *from, *from + d, Stroke::new(if on && e.snap.via.locked { 3.8 } else { 1.8 }, c));
                 grab.draw_ghost(app, p);
                 let plus = if !grab.copying() { "" } else if self.copy == Copying::Stamp { "++ " } else { "+ " };
-                app.tip(p, e, &format!("{plus}{}", app.unit.fmt(app.frame().len(d))));
+                app.measured(p, e, &format!("{plus}{}", app.unit.fmt(app.frame().len(d))));
             }
             State::Turn(t) => {
                 t.overlay(app, p, e);

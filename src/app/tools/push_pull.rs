@@ -274,6 +274,9 @@ impl Tool for PushPull {
             app.restore(op.base);
         }
     }
+    fn measure(&self) -> (&'static str, &'static str) {
+        ("Mesafe", "Distance")
+    }
     fn busy(&self) -> bool {
         self.op.is_some()
     }
@@ -301,6 +304,6 @@ impl Tool for PushPull {
         if op.pull.limited {
             text += app.t(" · sınır", " · limit");
         }
-        app.tip(p, e, &text);
+        app.measured(p, e, &text);
     }
 }

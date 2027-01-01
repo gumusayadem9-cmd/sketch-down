@@ -69,6 +69,7 @@ pub fn add(doc: &mut Doc, m: &SkpModel, b: &Builder, version: u32, report: &mut 
         let fits = room.checked_sub(size);
         room = fits.unwrap_or(room);
         pages.push(Page {
+            axes: None,
             name: if name.is_empty() { free_name(&pages, "Sahne") } else { name },
             camera: own.map(|c| c.0).or(last).unwrap_or_default(),
             look,

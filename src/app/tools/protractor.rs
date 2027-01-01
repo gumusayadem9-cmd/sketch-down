@@ -162,6 +162,9 @@ impl Tool for Protractor {
     fn cancel(&mut self, _: &mut App) {
         (self.state, self.last) = (State::Idle, None);
     }
+    fn measure(&self) -> (&'static str, &'static str) {
+        ("Açı", "Angle")
+    }
     fn busy(&self) -> bool {
         !matches!(self.state, State::Idle)
     }
@@ -181,7 +184,7 @@ impl Tool for Protractor {
             }
             State::Turn(s) => {
                 s.draw(app, p);
-                app.tip(p, e, &app.unit.angle(s.angle.abs()));
+                app.measured(p, e, &app.unit.angle(s.angle.abs()));
             }
         }
         app.mark_snap(p, e);

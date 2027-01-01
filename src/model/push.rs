@@ -269,7 +269,7 @@ impl Model {
         for l in &ids {
             let n = l.len();
             let side: Vec<Option<u32>> = (0..n).map(|i| self.lookup.get(&key(l[i], l[(i + 1) % n])).copied()).collect();
-            let curved: Vec<u32> = side.iter().map(|e| e.and_then(|e| self.edge(e)).map_or(0, |e| e.group)).collect();
+            let curved: Vec<(u32, bool)> = side.iter().map(|e| e.and_then(|e| self.edge(e)).map_or((0, false), |e| (e.group, e.curve))).collect();
             for i in 0..n {
                 let (a, b) = (self.v(l[i]), self.v(l[(i + 1) % n]));
                 let across = (b - a).cross(out).normalize();
@@ -293,10 +293,11 @@ impl Model {
                     Some(w) => w.1.push(wall),
                     None => walls.push((pl, vec![wall])),
                 }
-                edges.push((a, a + shift, curved[i] > 0 && curved[i] == curved[(i + n - 1) % n], 0));
+                let (curve, round) = curved[i];
+                edges.push((a, a + shift, round && curve > 0 && curved[i] == curved[(i + n - 1) % n], 0, false));
                 let next = first + copies.len() as u32;
-                let group = if curved[i] > 0 { *copies.entry(curved[i]).or_insert(next) } else { 0 };
-                edges.push((a + shift, b + shift, false, group));
+                let group = if curve > 0 { *copies.entry(curve).or_insert(next) } else { 0 };
+                edges.push((a + shift, b + shift, false, group, round));
                 if !keep {
                     touched.push((a, b));
                 }
@@ -323,8 +324,8 @@ impl Model {
             self.turn(id);
         }
         let mut rim = vec![];
-        for (a, b, soft, group) in edges {
-            let made = self.with_pen(group, |m| m.insert_segment(a, b, soft, group > 0));
+        for (a, b, soft, group, round) in edges {
+            let made = self.with_pen(group, |m| m.insert_segment(a, b, soft, round));
             ends.extend(made.iter().filter_map(|&e| self.edge(e)).flat_map(|e| [e.a, e.b]));
             if !soft {
                 rim.extend(made);

@@ -1,15 +1,15 @@
 //! Everything reachable from a menu or a shortcut other than the tools.
 //!
 //! A new command is one `static` here (or next to its implementation) and one
-//! `Entry::Cmd` line in a menu below; its shortcut then works by itself.
+//! `Entry::Cmd` line in a menu below; its shortcut then works by itself, and can be changed.
 
 use super::App;
-use super::cutting;
+use super::{cutting, entities};
 use super::clipboard::{COPY, CUT, PASTE, PASTE_IN_PLACE};
 use super::exports;
 use super::files::{self, Pending};
 use super::imports;
-use super::tools::{ToolInfo, lasso, skin};
+use super::tools::*;
 use super::{inspector, notes, sections, sheets, ui, views};
 use eframe::egui::{Context, Key, Modifiers, Ui};
 
@@ -40,7 +40,7 @@ pub struct Menu {
     pub entries: &'static [Entry],
 }
 
-use Entry::{Cmd, Custom, Line, Sub};
+use Entry::{Cmd, Custom, Line, Sub, Tool};
 
 pub static MENUS: &[Menu] = &[
     Menu {
@@ -48,7 +48,7 @@ pub static MENUS: &[Menu] = &[
         en: "File",
         entries: &[
             Cmd(&NEW), Cmd(&OPEN), Custom(files::recent), Line,
-            Cmd(&SAVE), Cmd(&SAVE_AS), Line,
+            Cmd(&SAVE), Cmd(&SAVE_AS), Cmd(&files::SAVE_COPY), Cmd(&files::REVERT), Line,
             Cmd(&imports::IMPORT), Sub(&exports::MENU), Cmd(&sheets::PRINT),
         ],
     },
@@ -59,19 +59,41 @@ pub static MENUS: &[Menu] = &[
             Cmd(&UNDO), Cmd(&REDO), Line,
             Cmd(&CUT), Cmd(&COPY), Cmd(&PASTE), Cmd(&PASTE_IN_PLACE), Line,
             Cmd(&SELECT_ALL), Cmd(&SELECT_NONE), Cmd(&INVERT), Cmd(&LASSO), Line,
-            Cmd(&DELETE), Cmd(&notes::DELETE_GUIDES), Cmd(&HIDE), Custom(ui::menu::unhide), Cmd(&LOCK), Cmd(&UNLOCK), Line,
-            Cmd(&SOFTEN), Cmd(&UNSOFTEN), Cmd(&REVERSE), Sub(&cutting::INTERSECT),
+            Cmd(&DELETE), Cmd(&notes::DELETE_GUIDES), Cmd(&HIDE), Sub(&UNHIDE), Cmd(&LOCK), Cmd(&UNLOCK), Line,
+            Sub(&entities::SELECT), Cmd(&SOFTEN), Cmd(&UNSOFTEN), Cmd(&entities::DIVIDE), Cmd(&entities::WELD), Cmd(&entities::EXPLODE_CURVE),
+            Cmd(&REVERSE), Cmd(&entities::ORIENT), Sub(&cutting::INTERSECT),
         ],
     },
-    Menu { tr: "Grup", en: "Group", entries: &[Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Line, Sub(&cutting::SOLIDS), Cmd(&inspector::INSPECT)] },
+    Menu { tr: "Grup", en: "Group", entries: &[Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&CLOSE_GROUP), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Line, Sub(&entities::FLIP), Cmd(&entities::RESET_SCALE), Cmd(&entities::RESET_SKEW), Line, Sub(&cutting::SOLIDS), Cmd(&inspector::INSPECT)] },
     Menu {
         tr: "Görünüm",
         en: "View",
         entries: views::VIEW,
     },
     Menu { tr: "Kamera", en: "Camera", entries: views::CAMERA },
+    Menu {
+        tr: "Çizim",
+        en: "Draw",
+        entries: &[
+            Tool(&line::INFO), Tool(&freehand::INFO), Line,
+            Tool(&arc2::INFO), Tool(&arc::CENTRE), Tool(&arc::THREE), Tool(&arc::PIE), Line,
+            Tool(&rect::INFO), Tool(&rotated_rect::INFO), Tool(&circle::INFO), Tool(&circle::POLYGON), Line,
+            Tool(&letters::INFO),
+        ],
+    },
+    Menu {
+        tr: "Araçlar",
+        en: "Tools",
+        entries: &[
+            Tool(&select::INFO), Tool(&lasso::INFO), Tool(&erase::INFO), Tool(&paint::INFO), Tool(&skin::INFO), Line,
+            Tool(&move_tool::INFO), Tool(&rotate::INFO), Tool(&scale::INFO), Tool(&flip::INFO), Line,
+            Tool(&push_pull::INFO), Tool(&follow_me::INFO), Tool(&offset::INFO), Sub(&cutting::SOLIDS), Line,
+            Tool(&measure::INFO), Tool(&protractor::INFO), Tool(&axes::INFO), Line,
+            Tool(&dimension::INFO), Tool(&text::INFO), Tool(&section::INFO),
+        ],
+    },
     Menu { tr: "Ayarlar", en: "Settings", entries: &[Custom(ui::menu::settings)] },
-    Menu { tr: "Pencere", en: "Window", entries: &[Custom(ui::side::panel_switches)] },
+    Menu { tr: "Pencere", en: "Window", entries: &[Custom(ui::side::panel_switches), Line, Cmd(&ui::keys::PREFERENCES)] },
 ];
 
 /// Right click in the viewport.
@@ -80,20 +102,30 @@ pub static CONTEXT: &[Entry] = &[
     Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Cmd(&inspector::INSPECT), Line,
     Cmd(&LOCK), Cmd(&UNLOCK), Line,
     Custom(ui::menu::particular),
-    Cmd(&CONNECTED), Cmd(&REVERSE), Sub(&skin::MENU), Sub(&cutting::INTERSECT), Line,
-    Cmd(&HIDE), Custom(ui::menu::unhide), Cmd(&SOFTEN), Cmd(&UNSOFTEN), Line,
+    Sub(&entities::SELECT), Cmd(&REVERSE), Cmd(&entities::ORIENT), Sub(&entities::FLIP), Sub(&skin::MENU), Sub(&cutting::INTERSECT), Line,
+    Cmd(&HIDE), Sub(&UNHIDE), Cmd(&SOFTEN), Cmd(&UNSOFTEN), Line,
     Cmd(&views::ZOOM_SELECTION), Line,
     Cmd(&DELETE),
 ];
 
-pub static UNHIDE: &[Entry] = &[Cmd(&UNHIDE_SELECTED), Cmd(&UNHIDE_LAST), Cmd(&UNHIDE_ALL)];
+pub static UNHIDE: Menu = Menu { tr: "Göster", en: "Unhide", entries: &[Cmd(&UNHIDE_SELECTED), Cmd(&UNHIDE_LAST), Cmd(&UNHIDE_ALL)] };
+
+/// What no menu of the menu bar has but can be given a shortcut.
+pub static ELSEWHERE: Menu = Menu {
+    tr: "Sağ tık menüsü",
+    en: "Context menu",
+    entries: &[
+        Cmd(&entities::FACE_IT), Cmd(&axes::ALIGN), Cmd(&notes::EDIT_TEXT), Cmd(&notes::MEASURED), Cmd(&notes::ROUND_KIND),
+        Sub(&skin::MENU), Sub(&sections::MENU),
+    ],
+};
 
 const NONE: Modifiers = Modifiers::NONE;
 const SHIFT: Modifiers = Modifiers::SHIFT;
 const CTRL: Modifiers = Modifiers::COMMAND;
 const CTRL_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
 
-fn always(_: &App) -> bool {
+pub fn always(_: &App) -> bool {
     true
 }
 fn not_empty(app: &App) -> bool {
@@ -125,6 +157,9 @@ command!(OPEN, "Aç…", "Open…", &[(CTRL, Key::O)], always, |a, ctx| a.reques
 command!(SAVE, "Kaydet", "Save", &[(CTRL, Key::S)], always, |a, _| {
     a.save(false);
 });
+command!(CLOSE_GROUP, "Grubu kapat", "Close group", &[], |a| a.doc.depth() > 0, |a, _| {
+    a.exit_group();
+});
 command!(SAVE_AS, "Farklı kaydet…", "Save as…", &[(CTRL_SHIFT, Key::S)], always, |a, _| {
     a.save(true);
 });
@@ -152,29 +187,3 @@ command!(GROUP, "Grup yap", "Make group", &[(CTRL, Key::G)], selected, |a, _| a.
 command!(COMPONENT, "Bileşen yap", "Make component", &[(NONE, Key::G)], selected, |a, _| a.make_group(true));
 command!(EXPLODE, "Dağıt", "Explode", &[(CTRL_SHIFT, Key::G)], inst_selected, |a, _| a.explode());
 command!(MAKE_UNIQUE, "Bağımsız yap", "Make unique", &[], App::shared_selected, |a, _| a.make_unique());
-
-/// Every command that appears in the menu bar.
-pub fn all() -> impl Iterator<Item = &'static Command> {
-    fn within(entries: &'static [Entry]) -> Box<dyn Iterator<Item = &'static Command>> {
-        Box::new(entries.iter().flat_map(|e| match e {
-            Cmd(c) => Box::new(std::iter::once(*c)),
-            Sub(m) => within(m.entries),
-            _ => Box::new(std::iter::empty()) as Box<dyn Iterator<Item = _>>,
-        }))
-    }
-    MENUS.iter().flat_map(|m| within(m.entries))
-}
-
-impl Command {
-    /// "Ctrl+Shift+G"
-    pub fn shortcut(&self) -> String {
-        let Some((m, k)) = self.keys.first() else { return String::new() };
-        let key = match k {
-            Key::Delete => "Del",
-            Key::PageUp => "Page Up",
-            Key::PageDown => "Page Down",
-            k => k.name(),
-        };
-        format!("{}{}{key}", if m.command { "Ctrl+" } else { "" }, if m.shift { "Shift+" } else { "" })
-    }
-}

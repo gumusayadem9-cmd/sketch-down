@@ -25,7 +25,7 @@ fn commands() -> Vec<&'static Command> {
     let mut v = vec![];
     commands::MENUS.iter().for_each(|m| of(m.entries, &mut v));
     of(commands::CONTEXT, &mut v);
-    of(commands::UNHIDE, &mut v);
+    of(commands::UNHIDE.entries, &mut v);
     v.retain(|c| !LEFT_OUT.contains(&c.en));
     v
 }

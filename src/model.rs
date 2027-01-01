@@ -6,6 +6,7 @@
 
 mod build;
 mod corner;
+mod edges;
 pub mod cross;
 mod letters;
 mod push;
@@ -41,7 +42,8 @@ pub struct Edge {
     /// Segment of a curve; extruding it yields soft edges.
     #[serde(default)]
     pub curve: bool,
-    /// Segments with the same number are one curve; 0 for edges that are on their own.
+    /// Edges with the same number are one entity, a curve or, without `curve`, a polygon;
+    /// 0 for edges that are on their own.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub group: u32,
     /// 0 while visible, else when it was hidden: later ones have higher numbers.
@@ -85,9 +87,12 @@ pub struct Model {
     faces: Vec<Option<Face>>,
     #[serde(skip)]
     lookup: HashMap<(u32, u32), u32>,
-    /// Curve that edges added with `curve` set belong to, see `with_pen`.
+    /// The curve that added edges belong to, see `with_pen`.
     #[serde(skip)]
     pen: u32,
+    /// Tag that new edges and faces get.
+    #[serde(skip)]
+    pub ink: u32,
     /// What vertices that vanished by welding have become, for the dimensions that hold on to them.
     #[serde(skip)]
     welded: HashMap<u32, u32>,
@@ -294,7 +299,7 @@ impl Model {
             return e;
         }
         let i = self.edges.len() as u32;
-        self.edges.push(Some(Edge { a, b, soft, curve, group: if curve { self.pen } else { 0 }, hidden: 0, tag: 0 }));
+        self.edges.push(Some(Edge { a, b, soft, curve, group: self.pen, hidden: 0, tag: self.ink }));
         self.lookup.insert(key(a, b), i);
         i
     }
@@ -442,7 +447,7 @@ impl Model {
                         continue;
                     }
                     let old = self.face(o.id).unwrap();
-                    (p.n, p.color.or(if old.n.dot(p.n) < 0.0 { old.color.turned() } else { old.color }), 0, 0)
+                    (p.n, p.color.or(if old.n.dot(p.n) < 0.0 { old.color.turned() } else { old.color }), 0, self.ink)
                 }
                 (Some(o), _) => {
                     if !keep.contains(&o.id) && o.key == loop_key(&loops) {
@@ -452,7 +457,7 @@ impl Model {
                     let f = self.face(o.id).unwrap();
                     (f.n, f.color, f.hidden, f.tag)
                 }
-                (None, Some((p, _))) => (p.n, p.color, 0, 0),
+                (None, Some((p, _))) => (p.n, p.color, 0, self.ink),
                 (None, None) => {
                     let l = &loops[0];
                     let touches = (0..l.len()).any(|i| fresh.contains(&self.lookup[&key(l[i], l[(i + 1) % l.len()])]));
@@ -461,7 +466,7 @@ impl Model {
                     }
                     // Fresh faces look up when they can.
                     let up = if plane.n.z.abs() > 1e-6 { plane.n.z } else { -plane.n.y - plane.n.x * 1e-3 };
-                    (if up < 0.0 { -plane.n } else { plane.n }, Paints::default(), 0, 0)
+                    (if up < 0.0 { -plane.n } else { plane.n }, Paints::default(), 0, self.ink)
                 }
             };
             let mut loops = loops;
@@ -539,6 +544,12 @@ impl Model {
 
     /// Merges a transformed copy of another model in, splitting and joining wherever the two touch.
     pub fn append(&mut self, other: &Model, xf: &DAffine3) {
+        // What it brings has tags of its own, or none.
+        let ink = std::mem::take(&mut self.ink);
+        self.add_all(other, xf);
+        self.ink = ink;
+    }
+    fn add_all(&mut self, other: &Model, xf: &DAffine3) {
         let mut other = other.clone();
         let all: HashSet<u32> = other.verts().map(|v| v.0).collect();
         other.transform(&all, xf);
@@ -649,6 +660,12 @@ impl Model {
         for pl in planes {
             self.replan(&pl, &fresh, &[]);
         }
+    }
+
+    /// Draws a closed outline that is one entity like a curve, but whose corners stay sharp.
+    pub fn draw_polygon(&mut self, segs: &[(DVec3, DVec3)]) {
+        let g = self.next_group();
+        self.with_pen(g, |m| m.draw(segs, false));
     }
 
     /// Removes edges. Coplanar neighbours merge, other adjacent faces disappear.

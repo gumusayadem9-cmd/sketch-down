@@ -722,7 +722,7 @@ const MOST_DEPTH: usize = 500;
 const MOST_COPIES: f64 = 1e7;
 
 /// Turns and shifts only.
-fn rigid(xf: &DAffine3) -> bool {
+pub fn rigid(xf: &DAffine3) -> bool {
     let m = &xf.matrix3;
     xf.is_finite() && (m.transpose() * *m).abs_diff_eq(glam::DMat3::IDENTITY, 1e-9) && m.determinant() > 0.0
 }

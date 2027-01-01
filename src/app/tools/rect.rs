@@ -1,6 +1,6 @@
 //! Rectangles by two corners or typed sides.
 
-use super::shape::{NEAR, Start, finish, near, on_point, outline};
+use super::shape::{NEAR, Outline, Start, finish, near, on_point, outline};
 use super::{Pointer, Tool, ToolInfo};
 use crate::app::App;
 use crate::app::snap::Snapping;
@@ -64,7 +64,7 @@ impl Drawn {
 
 impl Rect {
     fn finish(&mut self, app: &mut App, d: Drawn) -> bool {
-        let done = finish(app, &d.corners(), false);
+        let done = finish(app, &d.corners(), Outline::Lines);
         if done {
             self.last = Some(d);
         }
@@ -156,6 +156,9 @@ impl Tool for Rect {
         self.start = None;
         self.ratio = None;
     }
+    fn measure(&self) -> (&'static str, &'static str) {
+        ("Boyutlar", "Dimensions")
+    }
     fn busy(&self) -> bool {
         self.start.is_some()
     }
@@ -176,7 +179,7 @@ impl Tool for Rect {
                     p.extend(Shape::dashed_line(&[a, b], Stroke::new(1.5, blue), 2.0, 5.0));
                 }
             }
-            app.tip(p, e, &text);
+            app.measured(p, e, &text);
         }
         app.mark_snap(p, e);
     }

@@ -179,8 +179,13 @@ void main(){
 
 const MESH_VS: &str = "
 layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec4 c; layout(location=3) in float f;
-layout(location=4) in vec2 t; uniform mat4 mvp; out vec3 vp; out vec3 vn; out vec4 vc; out vec2 vt; flat out float vf;
-void main(){ gl_Position = mvp*vec4(p,1.0); vp=p; vn=n; vc=c; vt=t; vf=f; }";
+layout(location=4) in vec2 t; uniform mat4 mvp; uniform float pull; out vec3 vp; out vec3 vn; out vec4 vc; out vec2 vt; flat out float vf;
+void main(){
+  gl_Position = mvp*vec4(p,1.0);
+  // Before other faces in the same place, but still behind lines.
+  if (fract(f) > 0.2) gl_Position.z -= 0.5*(pull + 5e-7*gl_Position.w);
+  vp=p; vn=n; vc=c; vt=t; vf=f;
+}";
 
 /// Share of sunlight reaching a point: 3 × 3 samples, each filtered by the hardware.
 const SHADOW_GLSL: &str = "
@@ -719,6 +724,7 @@ impl Renderer {
             p.set(gl, "sunk", &sun.map_or([0.0; 3], |s| [s.light, s.dark, 1.0]));
             p.set(gl, "alpha", &[if s.xray { 0.6 } else { 1.0 }]);
             p.set(gl, "dots", &[scale.round().max(1.0)]);
+            p.set(gl, "pull", &[view.pull]);
             p.fog(gl, view.fog, view.depth);
             let mode = match s.face {
                 FaceStyle::HiddenLine => 1,

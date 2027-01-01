@@ -202,10 +202,11 @@ void main(){
   int f = int(vf + 0.5);
   vec3 n = normalize(gl_FrontFacing ? vn : -vn);
   vec3 base = gl_FrontFacing ? front : back;
-  if (mode == 1) base = paper;
+  if ((f & 16) != 0) base = vc.rgb;
+  else if (mode == 1) base = paper;
   else if (mode == 0 && (f & 1) != 0) base = vc.rgb;
   float a = mode == 0 && (f & 1) != 0 ? alpha*vc.a : alpha;
-  float layer = floor(vf/16.0 + 0.01);
+  float layer = floor(vf/32.0 + 0.01);
   // Asked for everywhere, since the size of a pixel on the picture is only known where all neighbours ask.
   vec4 seen = texture(skin, vec3(vt, layer - 1.0));
   if (mode == 0 && layer > 0.5 && layer < skins + 0.5) { base = seen.rgb; a *= seen.a; }

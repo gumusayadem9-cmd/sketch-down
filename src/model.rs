@@ -6,9 +6,11 @@
 
 mod build;
 mod corner;
+pub mod cross;
 mod push;
 mod settle;
 mod skin;
+pub mod solid;
 mod sweep;
 
 pub use build::{NewEdge, NewFace};

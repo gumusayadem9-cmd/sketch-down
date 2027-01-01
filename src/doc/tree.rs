@@ -1,7 +1,7 @@
 //! The document as a tree of definitions, for writing it in other formats and for
 //! building one from what was read.
 
-use super::{Def, Doc, Id, Inst, Look};
+use super::{Def, Doc, Inst, Look};
 use crate::frame::usable;
 use crate::material::{Materials, Paint};
 use crate::model::{Face, Model};
@@ -43,8 +43,8 @@ impl Doc {
         let mut node = |d: usize, look: Look, nodes: &mut Vec<Node<'a>>, todo: &mut Vec<(usize, usize, Look)>| {
             // Equal paints have equal text, and a paint cannot be hashed as it is.
             *known.entry((d, format!("{:?}", look.color))).or_insert_with(|| {
-                todo.push((nodes.len(), d, look));
                 nodes.push(Node { name: self.name(d), model: self.parts(d).0, base: look.color, children: vec![] });
+                todo.push((nodes.len() - 1, d, look));
                 nodes.len() - 1
             })
         };
@@ -68,7 +68,7 @@ impl Doc {
         let mut defs: Vec<Arc<Def>> = vec![];
         for (p, insts) in parts.into_iter().zip(kept) {
             let insts = insts.into_iter().map(|(d, xf)| Inst::new(d, xf)).collect();
-            defs.push(Arc::new(Def { name: p.name, component: p.component, model: p.model, insts, id: Id::default() }));
+            defs.push(Arc::new(Def { name: p.name, component: p.component, model: p.model, insts, ..Def::default() }));
         }
         let mut doc = Self { defs, materials: Arc::new(materials), ..Self::default() };
         if doc.defs.is_empty() {
@@ -86,7 +86,7 @@ impl Doc {
             let (model, insts) = from.parts(i);
             let stem = if i == 0 { name } else { &from.defs[i].name[..] };
             let insts = insts.iter().map(|x| Inst { def: x.def + first, ..*x }).collect();
-            let def = Def { name: free(stem, &mut taken), component: from.defs[i].component, model: model.clone(), insts, id: Id::default() };
+            let def = Def { name: free(stem, &mut taken), component: from.defs[i].component, model: model.clone(), insts, ..Def::default() };
             self.defs.push(Arc::new(def));
         }
         self.insts.push(Inst::new(first, DAffine3::IDENTITY));

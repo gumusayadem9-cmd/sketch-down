@@ -16,6 +16,7 @@ mod model;
 mod offset;
 mod page;
 mod render;
+mod section;
 mod settings;
 mod sun;
 mod units;

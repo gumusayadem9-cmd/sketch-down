@@ -37,6 +37,7 @@ impl Doc {
         content.model = self.model.extract(faces, edges);
         let held = self.insts.iter().enumerate().filter(|(i, _)| insts.contains(&(*i as u32)));
         content.insts = held.map(|(_, x)| *x).collect();
+        content.sections = Default::default();
         Clip { content, xf: self.xf() }
     }
     /// Adds a clip to the active definition and returns its instances. Refuses, changing
@@ -78,7 +79,8 @@ impl Doc {
             let taken = self.defs.iter().zip(refs).any(|(d, r)| r > 0 && d.name == src.name);
             let name = if taken { self.next_name(&src.name) } else { src.name.clone() };
             let id = if src.component { src.id } else { Id::default() };
-            self.defs.push(Arc::new(Def { name, id, insts, ..(**src).clone() }));
+            let sections = self.renumbered(&src.sections);
+            self.defs.push(Arc::new(Def { name, id, insts, sections, ..(**src).clone() }));
             self.defs.len() - 1
         });
         known.insert(def, k);

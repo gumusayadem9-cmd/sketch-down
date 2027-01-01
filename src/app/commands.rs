@@ -4,12 +4,13 @@
 //! `Entry::Cmd` line in a menu below; its shortcut then works by itself.
 
 use super::App;
+use super::cutting;
 use super::clipboard::{COPY, CUT, PASTE, PASTE_IN_PLACE};
 use super::exports;
 use super::files::{self, Pending};
 use super::imports;
 use super::tools::{ToolInfo, lasso, skin};
-use super::{ui, views};
+use super::{inspector, sections, ui, views};
 use eframe::egui::{Context, Key, Modifiers, Ui};
 
 pub struct Command {
@@ -58,10 +59,11 @@ pub static MENUS: &[Menu] = &[
             Cmd(&UNDO), Cmd(&REDO), Line,
             Cmd(&CUT), Cmd(&COPY), Cmd(&PASTE), Cmd(&PASTE_IN_PLACE), Line,
             Cmd(&SELECT_ALL), Cmd(&SELECT_NONE), Cmd(&INVERT), Cmd(&LASSO), Line,
-            Cmd(&DELETE), Cmd(&HIDE), Custom(ui::menu::unhide), Cmd(&SOFTEN), Cmd(&UNSOFTEN), Cmd(&REVERSE),
+            Cmd(&DELETE), Cmd(&HIDE), Custom(ui::menu::unhide), Cmd(&SOFTEN), Cmd(&UNSOFTEN), Cmd(&REVERSE), Line,
+            Sub(&cutting::INTERSECT),
         ],
     },
-    Menu { tr: "Grup", en: "Group", entries: &[Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE)] },
+    Menu { tr: "Grup", en: "Group", entries: &[Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Line, Sub(&cutting::SOLIDS), Cmd(&inspector::INSPECT)] },
     Menu {
         tr: "Görünüm",
         en: "View",
@@ -74,9 +76,9 @@ pub static MENUS: &[Menu] = &[
 
 /// Right click in the viewport.
 pub static CONTEXT: &[Entry] = &[
-    Custom(ui::menu::edit_inside),
-    Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Line,
-    Cmd(&CONNECTED), Cmd(&REVERSE), Sub(&skin::MENU), Line,
+    Custom(ui::menu::edit_inside), Custom(sections::context),
+    Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Cmd(&inspector::INSPECT), Line,
+    Cmd(&CONNECTED), Cmd(&REVERSE), Sub(&skin::MENU), Sub(&cutting::INTERSECT), Line,
     Cmd(&HIDE), Custom(ui::menu::unhide), Cmd(&SOFTEN), Cmd(&UNSOFTEN), Line,
     Cmd(&views::ZOOM_SELECTION), Line,
     Cmd(&DELETE),

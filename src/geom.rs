@@ -5,7 +5,7 @@ use glam::{DVec2, DVec3};
 /// Points closer than this (in metres) are the same point.
 pub const EPS: f64 = 1e-5;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Plane {
     pub n: DVec3,
     pub d: f64,

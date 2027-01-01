@@ -13,9 +13,14 @@ pub struct Parts {
     pub faces: HashSet<u32>,
     pub edges: HashSet<u32>,
     pub insts: HashSet<u32>,
+    pub sections: HashSet<u32>,
 }
 
 impl Parts {
+    /// Nothing but section planes at most, which stay in the group they are in.
+    pub fn no_geometry(&self) -> bool {
+        self.faces.is_empty() && self.edges.is_empty() && self.insts.is_empty()
+    }
     pub fn of<'a>(items: impl IntoIterator<Item = &'a Item>) -> Self {
         let mut p = Self::default();
         for i in items {
@@ -23,6 +28,7 @@ impl Parts {
                 Item::Face(f) => p.faces.insert(f),
                 Item::Edge(e) => p.edges.insert(e),
                 Item::Inst(i) => p.insts.insert(i),
+                Item::Section(i) => p.sections.insert(i),
                 Item::Outside => false,
             };
         }
@@ -120,7 +126,10 @@ impl App {
         let edges = m.edges().filter(|(_, e)| self.show_hidden || e.hidden == 0).map(|x| Item::Edge(x.0));
         let faces = m.faces().filter(|(_, f)| self.sees_face(f)).map(|x| Item::Face(x.0));
         let insts = self.doc.insts.iter().enumerate().filter(|(_, i)| self.show_hidden || i.hidden == 0);
-        edges.chain(faces).chain(insts.map(|x| Item::Inst(x.0 as u32))).collect()
+        let planes = self.doc.sections.list.iter().enumerate();
+        let planes = planes.filter(|(_, s)| self.look.sections.planes && (self.show_hidden || s.hidden == 0));
+        let insts = insts.map(|x| Item::Inst(x.0 as u32)).chain(planes.map(|x| Item::Section(x.0 as u32)));
+        edges.chain(faces).chain(insts).collect()
     }
     pub fn invert_selection(&mut self) {
         self.set_tool(&select::INFO);
@@ -152,7 +161,7 @@ impl App {
             match *i {
                 Item::Edge(e) => v.extend(self.doc.model.edge(e).map(|e| [e.a, e.b]).into_iter().flatten()),
                 Item::Face(f) => v.extend(self.doc.model.face(f).into_iter().flat_map(|f| f.loops.iter().flatten())),
-                Item::Inst(_) | Item::Outside => {}
+                Item::Inst(_) | Item::Section(_) | Item::Outside => {}
             }
         }
         v
@@ -179,13 +188,14 @@ impl App {
     pub fn delete(&mut self) {
         self.cancel();
         let p = Parts::of(&std::mem::take(&mut self.sel));
-        if p.faces.is_empty() && p.edges.is_empty() && p.insts.is_empty() {
+        if p.no_geometry() && p.sections.is_empty() {
             return;
         }
         self.edit_doc(|d| {
             d.model.erase_faces(p.faces);
             d.model.erase_edges(&p.edges);
             d.remove_insts(&p.insts);
+            d.remove_sections(&p.sections);
         });
     }
     pub fn reverse(&mut self) {

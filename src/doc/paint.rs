@@ -11,7 +11,7 @@ impl Doc {
     pub fn material(&self, id: Id) -> Option<&Arc<Material>> {
         self.materials.get(id).or_else(|| stock::get(id))
     }
-    fn textured(&self, p: Paint) -> bool {
+    pub(super) fn textured(&self, p: Paint) -> bool {
         p.id().and_then(|id| self.material(id)).is_some_and(|m| m.texture.is_some())
     }
     /// Adds a material that is about to be used.

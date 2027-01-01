@@ -7,6 +7,9 @@ mod cage;
 mod clipboard;
 mod commands;
 #[cfg(test)]
+mod cut_tests;
+mod cutting;
+#[cfg(test)]
 mod draw_tests;
 mod exports;
 mod files;
@@ -16,11 +19,15 @@ mod history;
 mod imports;
 mod infer;
 mod input;
+mod inspector;
 mod marks;
 mod materials;
 mod nav;
 mod pages;
 mod recovery;
+#[cfg(test)]
+mod section_tests;
+mod sections;
 mod selection;
 mod snap;
 #[cfg(test)]
@@ -114,6 +121,8 @@ pub struct App {
     exports: exports::Exports,
     imports: imports::Imports,
     recovery: recovery::Recovery,
+    naming: Option<sections::Naming>,
+    inspector: Option<inspector::Inspector>,
     quitting: bool,
     /// Message shown instead of the tool's hint.
     note: String,
@@ -186,6 +195,8 @@ impl App {
             imports: imports::Imports::default(),
             recovery: recovery::Recovery::default(),
             exports: exports::Exports::default(),
+            naming: None,
+            inspector: None,
             quitting: false,
             note: String::new(),
             title: String::new(),

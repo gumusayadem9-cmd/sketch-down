@@ -2,6 +2,7 @@
 
 use crate::sun::{Sun, day_of_year, month_day};
 use glam::DVec3;
+use crate::section::SectionLook;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub type Rgb = [u8; 3];
@@ -231,6 +232,8 @@ pub struct Look {
     pub shadows: Shadows,
     #[serde(deserialize_with = "lenient")]
     pub fog: Fog,
+    #[serde(deserialize_with = "lenient")]
+    pub sections: SectionLook,
 }
 
 /// Reads anything, giving the default for what does not fit.

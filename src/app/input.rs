@@ -168,7 +168,9 @@ impl App {
             return self.play(false);
         }
         if !self.tool().busy() && self.typed.is_empty() {
-            if !self.sel.is_empty() {
+            if self.inspector.is_some() {
+                self.inspector = None;
+            } else if !self.sel.is_empty() {
                 self.sel.clear();
                 self.stale = true;
             } else {

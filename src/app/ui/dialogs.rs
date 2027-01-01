@@ -8,7 +8,7 @@ use eframe::egui::{Context, Grid, Id, Modal, ScrollArea, Ui};
 impl App {
     /// A dialog keeps the viewport from being used.
     pub fn modal(&self) -> bool {
-        self.pending.is_some() || self.help || self.exports.image.open || self.imports.open() || !self.recovery.left.is_empty()
+        self.pending.is_some() || self.help || self.naming.is_some() || self.exports.image.open || self.imports.open() || !self.recovery.left.is_empty()
     }
     pub fn dialogs(&mut self, ctx: &Context) {
         if let Some(p) = self.pending.clone() {
@@ -20,6 +20,8 @@ impl App {
         self.image_dialog(ctx);
         self.import_dialog(ctx);
         self.recovery_dialog(ctx);
+        self.section_dialog(ctx);
+        self.inspector_window(ctx);
         if self.help {
             let r = Modal::new(Id::unique("help")).show(ctx, |ui| self.shortcuts(ui));
             if r.should_close() {

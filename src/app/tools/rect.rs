@@ -75,7 +75,11 @@ impl Rect {
         let n = s.normal_to(app, e);
         let (b, d) = (Basis::new(s.from, n), s.to(app, e, n) - s.from);
         let d = if self.centred { d * 2.0 } else { d };
-        let sides = [b.u * d.dot(b.u), b.v * d.dot(b.v)];
+        let round = |v: DVec3| {
+            let f = app.frame();
+            if on_point(e) { v } else { f.along(v, app.unit.round(f.len(v))).unwrap_or(v) }
+        };
+        let sides = [b.u * d.dot(b.u), b.v * d.dot(b.v)].map(round);
         let now = Drawn { from: s.from, sides, centred: self.centred };
         let [w, h] = sides.map(|v| app.frame().len(v));
         if w < 1e-9 || h < 1e-9 {

@@ -239,6 +239,16 @@ impl App {
         base.n = self.held_normal(ctx).or(base.n);
         let mut s = self.decide(pos, ctx, &probe, &base);
         s.via.under = base.edge.and_then(|e| e.via.edge);
+        // In steps of a length, unless the pointer is on something.
+        if let Some(a) = ctx.anchor.filter(|_| ctx.axes && self.unit.snap_length)
+            && !s.kind.exact()
+            && s.via.under.is_none()
+            && s.via.foot.is_none()
+            && (s.kind != Kind::Face || s.n.is_some_and(|n| (s.p - a).dot(n).abs() < EPS))
+        {
+            let (f, d) = (self.frame(), s.p - a);
+            s.p = f.along(d, self.unit.round(f.len(d))).map_or(s.p, |d| a + d);
+        }
         s
     }
     fn decide(&self, pos: Pos2, ctx: &Snapping, probe: &Probe, base: &Base) -> Snap {

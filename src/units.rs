@@ -89,6 +89,26 @@ impl Default for Units {
 pub const MOST_DIGITS: u8 = 6;
 
 impl Units {
+    /// The usual precision and step of a format.
+    pub fn settle(mut self) -> Self {
+        self.digits = match self.format {
+            Format::Decimal => self.unit.usual_digits(),
+            Format::Engineering => 2,
+            Format::Architectural | Format::Fractional => 4,
+        };
+        if !self.snap_length {
+            self.length_step = match self.base() {
+                Unit::M | Unit::Cm => 0.01,
+                Unit::Mm => 0.001,
+                Unit::Ft | Unit::In => Unit::In.scale() / 4.0,
+            };
+        }
+        self
+    }
+    /// What a number of `base` units is in metres.
+    pub fn metres(self, v: f64) -> f64 {
+        v * self.base().scale()
+    }
     pub fn of(unit: Unit) -> Self {
         Self {
             unit,

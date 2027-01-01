@@ -124,7 +124,8 @@ impl Model {
             }
         }
         for (i, mut at) in cuts {
-            let e = *self.edge(i).unwrap();
+            // Already split as the rest of a longer edge it lay on.
+            let Some(&e) = self.edge(i) else { continue };
             let from = self.v(e.a);
             at.sort_by(|&v, &w| self.v(v).distance(from).total_cmp(&self.v(w).distance(from)));
             at.dedup();

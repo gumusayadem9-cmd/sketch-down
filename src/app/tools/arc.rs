@@ -1,7 +1,7 @@
 //! Arcs and pies around a centre, and arcs through three points.
 
 use super::shape::{
-    Arc, Start, axis_color, degrees, finish_open, on_point, parse_angle, parse_radius, parse_segments, polyline,
+    Arc, Start, axis_color, finish_open, on_point, parse_angle, parse_radius, parse_segments, polyline,
     unwind,
 };
 use super::{Pointer, Tool, ToolInfo};
@@ -241,7 +241,7 @@ impl Tool for Arcs {
                         app.seg(p, c, pts[0], edge);
                         app.seg(p, c, pts[self.segs], edge);
                     }
-                    app.tip(p, e, &format!("{} · r {}", degrees(arc.sweep.abs()), app.unit.fmt(arc.radius())));
+                    app.tip(p, e, &format!("{} · r {}", app.unit.angle(arc.sweep.abs()), app.unit.fmt(arc.radius())));
                 } else {
                     app.seg(p, s.from, b, grey);
                 }

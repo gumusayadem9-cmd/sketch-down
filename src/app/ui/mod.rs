@@ -8,3 +8,4 @@ pub mod side;
 mod status;
 mod tabs;
 mod toolbar;
+mod units;

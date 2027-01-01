@@ -223,7 +223,10 @@ impl Tool for PushPull {
         let found = level(app, op, e);
         op.level = found.map(|x| x.1);
         let Pull { from, n, grip, .. } = op.pull;
-        if let Some(d) = found.map(|x| x.0).or_else(|| Some(app.along_line(e.pos, from, n)? - grip)) {
+        if let Some(d) = found.map(|x| x.0).or_else(|| {
+            let k = app.frame().len(n);
+            Some(app.unit.round((app.along_line(e.pos, from, n)? - grip) * k) / k)
+        }) {
             op.set(app, d);
         }
     }

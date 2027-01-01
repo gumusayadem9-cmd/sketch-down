@@ -123,6 +123,8 @@ pub struct App {
     order: organise::Order,
     /// A factor to scale everything by, waiting for confirmation.
     rescale: Option<f64>,
+    /// The dialog about units is open.
+    units_open: bool,
     sights: notes::Sights,
     /// For measuring text outside of drawing; absent in tests.
     fonts: Option<egui::Context>,
@@ -194,6 +196,7 @@ impl App {
             writing: None,
             order: organise::Order::default(),
             rescale: None,
+            units_open: false,
             sights: notes::Sights::default(),
             fonts: None,
             help: false,

@@ -20,6 +20,12 @@ impl App {
                 self.rescale = None;
             }
         }
+        if self.units_open {
+            let r = Modal::new(Id::unique("units")).show(ctx, |ui| self.unit_choices(ui));
+            if r.should_close() {
+                self.units_open = false;
+            }
+        }
         if self.help {
             let r = Modal::new(Id::unique("help")).show(ctx, |ui| self.shortcuts(ui));
             if r.should_close() {

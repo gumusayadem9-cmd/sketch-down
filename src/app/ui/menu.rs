@@ -79,8 +79,12 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
     ui.label(app.t("Birim", "Units"));
     for u in Unit::ALL {
         if ui.radio(app.unit.format == Format::Decimal && app.unit.unit == u, u.name()).clicked() {
-            app.set_units(Units { unit: u, format: Format::Decimal, digits: u.usual_digits(), ..app.unit });
+            app.set_units(Units { unit: u, format: Format::Decimal, ..app.unit }.settle());
         }
+    }
+    if ui.button(app.t("Birimler ve adımlar…", "Units and steps…")).clicked() {
+        app.units_open = true;
+        ui.close();
     }
     ui.separator();
     ui.radio_value(&mut app.turkish, true, "Türkçe");

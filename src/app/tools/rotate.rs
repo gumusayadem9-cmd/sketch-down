@@ -32,7 +32,6 @@ pub static INFO: ToolInfo = ToolInfo {
 
 /// Radius of the protractor in screen points.
 const RADIUS: f32 = 62.0;
-const TICK: f64 = PI / 12.0;
 
 /// A protractor in the world.
 #[derive(Clone, Copy)]
@@ -97,9 +96,13 @@ impl Dial {
         }
         ring(1.0, 2.0);
         ring(0.62, 1.0);
-        for i in 0..24 {
-            let v = self.turned(zero, i as f64 * TICK) * r;
-            let inner = if i % 6 == 0 { 0.62 } else { 0.86 };
+        // Where the angle settles near the dial, unless those places are too close together.
+        let u = app.unit;
+        let step = if u.snap_angle && u.angle_step >= 5.0 { u.angle_step } else { 15.0 };
+        for i in 0..(360.0 / step).ceil() as u32 {
+            let a = i as f64 * step;
+            let v = self.turned(zero, a.to_radians()) * r;
+            let inner = if a % 90.0 == 0.0 { 0.62 } else { 0.86 };
             if let (Some(a), Some(b)) = (at(v * inner), at(v)) {
                 p.line_segment([a, b], Stroke::new(1.0, color));
             }

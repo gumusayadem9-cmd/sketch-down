@@ -17,6 +17,7 @@ use crate::geom::EPS;
 use crate::model::Model;
 use crate::note::Note;
 use crate::page::Page;
+use crate::units::Units;
 use crate::tags::Tags;
 use glam::{DAffine3, DVec3};
 use serde::{Deserialize, Serialize};
@@ -148,6 +149,8 @@ pub struct Doc {
     pub tags: Arc<Tags>,
     /// Saved views, shown as tabs.
     pub pages: Arc<Vec<Page>>,
+    /// How lengths are shown; not kept up to date in between either.
+    pub units: Option<Units>,
     /// The view when the file was saved; not kept up to date in between.
     pub last_view: Option<Arc<Page>>,
 }
@@ -174,6 +177,8 @@ struct File {
     axes: Option<DAffine3>,
     #[serde(default, skip_serializing_if = "Tags::is_empty")]
     tags: Tags,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::look::lenient")]
+    units: Option<Units>,
 }
 
 impl Default for Doc {
@@ -192,6 +197,7 @@ impl Doc {
             insts: vec![],
             notes: vec![],
             tags: Arc::default(),
+            units: None,
             pages: Arc::default(),
             last_view: None,
         }
@@ -604,7 +610,7 @@ impl Doc {
         }
         let (pages, view) = (pages, d.last_view.as_deref().cloned());
         let axes = Some(d.root).filter(|r| *r != DAffine3::IDENTITY);
-        serde_json::to_string(&File { version: 3, defs, pages, view, axes, tags: (*d.tags).clone() })
+        serde_json::to_string(&File { version: 3, defs, pages, view, axes, tags: (*d.tags).clone(), units: d.units })
     }
 
     pub fn from_json(s: &str) -> Result<Self, String> {
@@ -650,6 +656,7 @@ impl Doc {
             pages: Arc::new(file.pages.into_iter().map(Page::checked).collect()),
             last_view: file.view.map(|v| Arc::new(v.checked())),
             tags: Arc::new(file.tags.checked()),
+            units: file.units.map(Units::checked),
             root: file.axes.filter(rigid).unwrap_or(DAffine3::IDENTITY),
             ..Self::default()
         };

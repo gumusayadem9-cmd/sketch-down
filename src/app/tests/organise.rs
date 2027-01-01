@@ -241,3 +241,35 @@ fn tags_travel_with_the_clipboard() {
     assert_eq!(other.tags.list.iter().map(|t| &t.name[..]).collect::<Vec<_>>(), ["Duvar", "Kapılar"]);
     assert_eq!(other.insts[0].tag, 2);
 }
+
+#[test]
+fn steps_of_length_and_angle() {
+    use crate::units::{Format, Unit, Units};
+    let mut app = cube();
+    app.unit = Units { snap_length: true, length_step: 0.25, angle_step: 10.0, ..app.unit };
+    app.keys_typed("l");
+    app.click(DVec3::ZERO);
+    let s = app.at(dvec3(-0.61, 0., 0.)).snap;
+    near(s.p.x, -0.5);
+    // What is there comes first: the corner is not at a multiple of 0.75.
+    app.unit.length_step = 0.75;
+    near(app.at(dvec3(2., 0., 0.)).snap.p.x, 2.0);
+    app.cancel();
+    app.keys_typed("p");
+    app.click(dvec3(0.9, 1.2, 2.));
+    app.hover(dvec3(0.9, 1.2, 2.66));
+    app.click(dvec3(0.9, 1.2, 2.66));
+    sized(&app, 2., 2., 2.75);
+    app.keys_typed("r");
+    app.click(dvec3(-1., -1., 0.));
+    app.click(dvec3(-2.6, -3.1, 0.));
+    let low = app.doc.model.bounds().unwrap().0;
+    near(low.distance(dvec3(-2.5, -3.25, 0.)), 0.0);
+    // Units belong to the document.
+    app.set_units(Units { format: Format::Architectural, ..app.unit }.settle());
+    assert_eq!(app.unit.fmt(0.3048 * 2.5), "2' 6\"");
+    app.doc.units = Some(app.unit);
+    let back = Doc::from_json(&app.doc.to_json().unwrap()).unwrap();
+    assert_eq!(back.units.map(|u| u.format), Some(Format::Architectural));
+    assert_eq!(Units::of(Unit::Mm).settle().fmt(1.5), "1500 mm");
+}

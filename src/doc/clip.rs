@@ -42,7 +42,6 @@ impl Clip {
 }
 
 impl Doc {
-    #[cfg(test)]
     pub fn copy(&self, faces: &HashSet<u32>, edges: &HashSet<u32>, insts: &HashSet<u32>) -> Clip {
         self.copy_with(faces, edges, insts, &HashSet::new())
     }

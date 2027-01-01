@@ -1,0 +1,35 @@
+name: macOS DMG
+on:
+  workflow_dispatch:
+  push:
+    branches: ['release/0.1.1-mac*']
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: Intel
+          - runner: macos-15
+            arch: AppleSilicon
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup default stable
+      - run: cargo test --locked --test skp_process
+      - run: cargo build --release --locked
+      - run: python3 installer/notices.py
+      - run: bash installer/mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SketchDown-${{ matrix.arch }}
+          path: dist/SketchDown-${{ matrix.arch }}.dmg
+          if-no-files-found: error

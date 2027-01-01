@@ -2,7 +2,7 @@ name: Windows Build
 on:
   workflow_dispatch:
   push:
-    branches: ['release/0.1.1*']
+    branches: ['release/0.1.1', 'release/0.1.1-win*']
 
 permissions:
   contents: read

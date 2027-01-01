@@ -17,6 +17,7 @@ use crate::frame::{mirrored, normal_matrix};
 use crate::look::Rgb;
 use crate::material::{Id, Materials, Paint, Paints, Texture, Uv};
 use crate::model::{Face, Model};
+use crate::render::Sides;
 use glam::{DAffine3, DVec2, DVec3};
 use std::collections::{HashMap, HashSet};
 
@@ -125,23 +126,13 @@ pub fn convex(m: &Model, f: &Face) -> bool {
     })
 }
 
-/// Normals at corners of faces beside soft edges, by face and vertex. The others have the face's own.
+/// See `Model::smooth_normals`.
 pub fn smooth_normals(m: &Model) -> HashMap<(u32, u32), DVec3> {
-    let mut out: HashMap<(u32, u32), DVec3> = HashMap::new();
     if !m.edges().any(|(_, e)| e.soft) {
-        return out;
+        return HashMap::new();
     }
-    for (e, fs) in m.edge_faces() {
-        let (Some(e), &[f, g]) = (m.edge(e).filter(|e| e.soft), &fs[..]) else { continue };
-        let [nf, ng] = [f, g].map(|x| m.face(x).unwrap().n);
-        for (x, nx, ny) in [(f, nf, ng), (g, ng, nf)] {
-            for v in [e.a, e.b] {
-                *out.entry((x, v)).or_insert(nx) += ny * nx.dot(ny).signum();
-            }
-        }
-    }
-    out.iter_mut().for_each(|(k, n)| *n = n.normalize_or(m.face(k.0).unwrap().n));
-    out
+    let sides = Sides::new(m);
+    m.smooth_normals(|_, e| sides.of(e.a, e.b), |n| n)
 }
 
 /// Where the corners of a face lie on its picture, one copy of which is 1 × 1.

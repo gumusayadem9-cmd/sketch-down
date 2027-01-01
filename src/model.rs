@@ -11,6 +11,7 @@ mod letters;
 mod push;
 mod settle;
 mod skin;
+mod smooth;
 pub mod solid;
 mod tagged;
 mod sweep;

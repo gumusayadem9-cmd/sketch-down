@@ -170,7 +170,7 @@ pub fn line(out: &mut Vec<u32>, a: DVec3, b: DVec3, l: LineLook) {
 }
 
 /// The faces beside each edge. Laid out in arrays, since it is rebuilt on every change.
-struct Sides {
+pub struct Sides {
     /// Where the entries of each vertex begin, a vertex holding those edges for which it is the lower one.
     start: Vec<u32>,
     /// Higher vertex, face, and whether the face's contour runs from the lower to the higher one.
@@ -178,7 +178,7 @@ struct Sides {
 }
 
 impl Sides {
-    fn new(m: &Model) -> Self {
+    pub fn new(m: &Model) -> Self {
         let around = |f: &mut dyn FnMut(u32, u32, u32, bool)| {
             for (i, face) in m.faces() {
                 for l in &face.loops {
@@ -204,7 +204,7 @@ impl Sides {
         Self { start, entries }
     }
     /// Faces using the edge, and whether their contours run from `a` to `b`.
-    fn of(&self, a: u32, b: u32) -> impl Iterator<Item = (u32, bool)> + '_ {
+    pub fn of(&self, a: u32, b: u32) -> impl Iterator<Item = (u32, bool)> + '_ {
         let (low, high) = (a.min(b), a.max(b));
         let r = self.start[low as usize] as usize..self.start[low as usize + 1] as usize;
         self.entries[r].iter().filter(move |e| e.0 == high).map(move |e| (e.1, e.2 == (a < b)))
@@ -310,21 +310,10 @@ impl Scene {
         }
         let soft = m.edges().any(|(_, e)| e.soft);
         let sides = (soft || s.outlines).then(|| Sides::new(m));
-        // Average normals across soft edges.
-        let mut smooth: HashMap<(u32, u32), DVec3> = HashMap::new();
-        if let (true, Some(sides)) = (soft, &sides) {
-            for (_, e) in m.edges().filter(|(_, e)| e.soft) {
-                let mut fs = sides.of(e.a, e.b).map(|x| x.0);
-                if let (Some(f), Some(g), None) = (fs.next(), fs.next(), fs.next()) {
-                    let [nf, ng] = [f, g].map(|x| normal(m.face(x).unwrap().n));
-                    for (x, nx, ny) in [(f, nf, ng), (g, ng, nf)] {
-                        for v in [e.a, e.b] {
-                            *smooth.entry((x, v)).or_insert(nx) += ny * nx.dot(ny).signum();
-                        }
-                    }
-                }
-            }
-        }
+        let smooth = match &sides {
+            Some(sides) if soft => m.smooth_normals(|_, e| sides.of(e.a, e.b), normal),
+            _ => HashMap::new(),
+        };
         for (i, f) in m.faces() {
             let picked = owner.is_none() && sel.contains(&Item::Face(i));
             // Of hidden faces only the outline is shown, and the face itself while it is selected.
@@ -359,7 +348,7 @@ impl Scene {
                     let flags = flags + sides + 128 * skin.as_ref().map_or(0, |k| k.0);
                     for v in t {
                         push3(out, at(v).as_vec3());
-                        push3(out, smooth.get(&(i, v)).map_or(flat, |n| n.normalize_or(flat)).as_vec3());
+                        push3(out, smooth.get(&(i, v)).copied().unwrap_or(flat).as_vec3());
                         let uv = skin.as_ref().map_or(DVec2::ZERO, |k| k.1(m.v(v))).as_vec2();
                         out.extend([rgba(c), (flags as f32).to_bits(), uv.x.to_bits(), uv.y.to_bits()]);
                     }

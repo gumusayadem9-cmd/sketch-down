@@ -202,16 +202,18 @@ uniform vec3 sun; uniform vec3 sunk;
 uniform vec4 depth; uniform vec2 fog; uniform vec3 haze;
 void main(){
   int f = int(vf + 0.5);
+  bool coated = (f & (gl_FrontFacing ? 1 : 32)) != 0;
   vec3 n = normalize(gl_FrontFacing ? vn : -vn);
   vec3 base = gl_FrontFacing ? front : back;
   if ((f & 16) != 0) base = vc.rgb;
   else if (mode == 1) base = paper;
-  else if (mode == 0 && (f & 1) != 0) base = vc.rgb;
-  float a = mode == 0 && (f & 1) != 0 ? alpha*vc.a : alpha;
-  float layer = floor(vf/32.0 + 0.01);
+  else if (mode == 0 && coated) base = vc.rgb;
+  float a = mode == 0 && coated ? alpha*vc.a : alpha;
+  float layer = floor(vf/128.0 + 0.004);
   // Asked for everywhere, since the size of a pixel on the picture is only known where all neighbours ask.
   vec4 seen = texture(skin, vec3(vt, layer - 1.0));
-  if (mode == 0 && layer > 0.5 && layer < skins + 0.5) { base = seen.rgb; a *= seen.a; }
+  if ((f & 64) != 0 && !coated) discard;
+  if (mode == 0 && coated && layer > 0.5 && layer < skins + 0.5) { base = seen.rgb; a *= seen.a; }
   if ((f & 4) != 0) base = mix(base, paper, 0.6);
   float lamp = max(dot(n, light), 0.0);
   float k = 0.75 + 0.27*lamp;

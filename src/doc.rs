@@ -1065,7 +1065,7 @@ pub mod tests {
         assert_eq!(looks(&d), [(red, false), (blue, true)]);
         let mut d = Doc::from_json(&d.to_json().unwrap()).unwrap();
         assert_eq!(looks(&d), [(red, false), (blue, true)]);
-        let colours: Vec<_> = d.painted().iter().filter_map(|(m, _)| Some(m.faces().next()?.1.color)).collect();
+        let colours: Vec<_> = d.painted().iter().filter_map(|(m, _)| Some(m.faces().next()?.1.color.front)).collect();
         assert_eq!(colours, [red, blue]);
         d.enter(0);
         assert_eq!(d.look(), Look { color: red, ..Look::default() });
@@ -1077,8 +1077,8 @@ pub mod tests {
         d.explode(&set([0]));
         assert_eq!([d.insts[0].color, d.insts[1].color], [red, blue]);
         d.explode(&set([0, 1]));
-        assert_eq!(d.model.faces().filter(|(_, f)| f.color == red).count(), 6);
-        assert_eq!(d.model.faces().filter(|(_, f)| f.color == blue).count(), 6);
+        assert_eq!(d.model.faces().filter(|(_, f)| f.color.front == red).count(), 6);
+        assert_eq!(d.model.faces().filter(|(_, f)| f.color.front == blue).count(), 6);
     }
 
     #[test]

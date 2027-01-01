@@ -103,9 +103,10 @@ impl Skin {
     fn lay(&self, app: &mut App, world: [DVec3; 3]) -> bool {
         let Some(f) = self.live(app) else { return false };
         let fr = app.frame();
-        let (Some((old, size)), Some(c)) = (spread(app, f), app.doc.model.face(f).and_then(|f| f.color)) else { return false };
+        let (Some((old, size)), Some(c)) = (spread(app, f), app.doc.model.face(f).and_then(|x| x.color.on(app.sees_back(f)))) else { return false };
         let Some(uv) = Uv::through(world.map(|p| fr.local(p)), self.places(size)) else { return false };
-        app.doc.model.paint(f, Some(c.placed(Uv { projected: old.projected, ..uv })));
+        let back = app.sees_back(f);
+        app.doc.model.paint_side(f, back, Some(c.placed(Uv { projected: old.projected, ..uv })));
         app.touch_model();
         true
     }
@@ -114,10 +115,11 @@ impl Skin {
     }
 }
 
-/// How the picture on a face lies, and its size.
+/// How the picture on the side of a face in view lies, and its size.
 fn spread(app: &App, f: u32) -> Option<(Uv, DVec2)> {
-    let id = app.doc.model.face(f)?.color?.id()?;
-    Some((app.doc.model.uv_of(f)?, app.doc.materials.get(id)?.texture.as_ref()?.size.into()))
+    let back = app.sees_back(f);
+    let id = app.doc.model.face(f)?.color.on(back)?.id()?;
+    Some((app.doc.model.uv_of(f, back)?, app.doc.materials.get(id)?.texture.as_ref()?.size.into()))
 }
 
 /// `from` with one pin moved to `to`. The others keep the picture square unless it is the last.
@@ -272,14 +274,14 @@ mod tests {
         app.set_tool(&INFO);
         app.click(top);
         let at = |app: &App, p: DVec3| {
-            let (uv, size) = spread(app, app.doc.model.faces().find(|f| f.1.color.is_some()).unwrap().0).unwrap();
+            let (uv, size) = spread(app, app.doc.model.faces().find(|f| f.1.color.front.is_some()).unwrap().0).unwrap();
             uv.at(p) / size
         };
         near(at(&app, top).x, 0.9);
         // Turned by typing, about the red pin.
         app.measure("90", top);
-        let f = app.doc.model.faces().find(|f| f.1.color.is_some()).unwrap().0;
-        let uv = app.doc.model.uv_of(f).unwrap();
+        let f = app.doc.model.faces().find(|f| f.1.color.front.is_some()).unwrap().0;
+        let uv = app.doc.model.uv_of(f, false).unwrap();
         assert!((uv.u[0].abs() < 1e-9) && (uv.u[1].abs() - 1.0).abs() < 1e-9, "{uv:?}");
         let steps = app.undo.len();
         // The picture follows the pointer, in one undo step.

@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::app::selection::Parts;
 use crate::app::ui::side::Section;
-use super::tags;
+use super::{materials, tags};
 use crate::note::What;
 use crate::render::Item;
 use eframe::egui::{TextEdit, Ui};
@@ -19,6 +19,9 @@ fn show(app: &mut App, ui: &mut Ui) {
         }
         names(app, ui);
         sizes(app, ui);
+        if !app.selected_faces().is_empty() {
+            materials::sides(app, ui);
+        }
         ui.horizontal(|ui| {
             ui.label(app.t("Etiket", "Tag"));
             tags::choose(app, ui);

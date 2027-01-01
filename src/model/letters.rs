@@ -31,7 +31,7 @@ impl Model {
             }
             at.push(ids);
         }
-        let face = |loops: Vec<Vec<u32>>, n| Some(Face { loops, n, color: None, hidden: 0, tag: 0 });
+        let face = |loops: Vec<Vec<u32>>, n| Some(Face { loops, n, color: Default::default(), hidden: 0, tag: 0 });
         for (_, f) in flat.faces() {
             let on = |level: &HashMap<u32, u32>| f.loops.iter().map(|l| l.iter().map(|v| level[v]).collect()).collect::<Vec<Vec<u32>>>();
             self.faces.push(face(on(&at[at.len() - 1]), DVec3::Z));

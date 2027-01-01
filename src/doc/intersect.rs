@@ -220,7 +220,7 @@ mod tests {
         let uv = Uv { u: [1., 0.2, 0.1, 0.3], v: [-0.2, 1., 0.4, 0.6], projected: false };
         let (faces, _) = every(&d.model);
         d.paint_faces(&faces, Some(Paint::of(1)), Some((0, uv)));
-        let top = |d: &Doc| d.model.faces().filter(|f| f.1.n.z > 0.9).map(|f| d.model.uv_of(f.0)).collect::<Vec<_>>();
+        let top = |d: &Doc| d.model.faces().filter(|f| f.1.n.z > 0.9).map(|f| d.model.uv_of(f.0, false)).collect::<Vec<_>>();
         let before = top(&d);
         assert_eq!(before.len(), 1);
         d.intersect(&faces, &HashSet::new(), With::Model);

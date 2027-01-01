@@ -317,7 +317,7 @@ impl Model {
             }
         } else if f.n.dot(cap_n) > 0.0 {
             // What stays behind closes the new solid.
-            self.reverse(id);
+            self.turn(id);
         }
         let mut rim = vec![];
         for (a, b, soft, group) in edges {
@@ -371,7 +371,7 @@ impl Model {
                 &[x, y] if x != y => {
                     let (x, y) = (self.face(x).unwrap(), self.face(y).unwrap());
                     let p = self.plane(x);
-                    Paint::joins(x.color, y.color, x.n) && x.n.dot(y.n) > 0.0 && y.loops[0].iter().all(|&v| p.contains(self.v(v)))
+                    Paints::joins(x.color, y.color, x.n) && x.n.dot(y.n) > 0.0 && y.loops[0].iter().all(|&v| p.contains(self.v(v)))
                 }
                 _ => false,
             };
@@ -645,8 +645,8 @@ mod tests {
         m.paint(t, blue);
         m.push(t, 1.0, Pull::Move).unwrap();
         assert_eq!(count(&m), (8, 12, 6));
-        let colours: Vec<_> = m.faces().filter_map(|(_, f)| f.color).collect();
-        assert!(colours.len() == 2 && m.faces().any(|(_, f)| f.color == red && (m.area(f) - 6.).abs() < 1e-9));
+        let colours: Vec<_> = m.faces().filter_map(|(_, f)| f.color.front).collect();
+        assert!(colours.len() == 2 && m.faces().any(|(_, f)| f.color.front == red && (m.area(f) - 6.).abs() < 1e-9));
     }
 
     #[test]

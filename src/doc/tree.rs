@@ -3,7 +3,7 @@
 
 use super::{Def, Doc, Inst, Look};
 use crate::frame::usable;
-use crate::material::{Materials, Paint};
+use crate::material::{Materials, Paint, Paints};
 use crate::model::{Edge, Face, Model};
 use crate::tags::Tags;
 use glam::DAffine3;
@@ -23,7 +23,7 @@ pub struct Node<'a> {
 
 impl<'a> Node<'a> {
     /// Visible faces with their number and what they are painted with.
-    pub fn faces(&self) -> impl Iterator<Item = (u32, &'a Face, Option<Paint>)> + use<'a> {
+    pub fn faces(&self) -> impl Iterator<Item = (u32, &'a Face, Paints)> + use<'a> {
         let (base, tags) = (self.base, self.tags);
         self.model.faces().filter(|(_, f)| f.hidden == 0 && tags.shows(f.tag)).map(move |(i, f)| (i, f, f.color.or(base)))
     }

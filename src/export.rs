@@ -15,7 +15,7 @@ pub mod svg;
 use crate::doc::{Node, Tree};
 use crate::frame::{mirrored, normal_matrix};
 use crate::look::Rgb;
-use crate::material::{Id, Materials, Paint, Texture, Uv};
+use crate::material::{Id, Materials, Paint, Paints, Texture, Uv};
 use crate::model::{Face, Model};
 use glam::{DAffine3, DVec2, DVec3};
 use std::collections::{HashMap, HashSet};
@@ -98,6 +98,12 @@ pub fn ascii(s: &str) -> String {
 }
 fn unique(stem: &str, taken: impl Fn(&str) -> bool) -> String {
     std::iter::once(stem.to_owned()).chain((2..).map(|k| format!("{stem}_{k}"))).find(|n| !taken(n)).unwrap_or_default()
+}
+
+/// The sides of a face to write: one that stands for both, which every format knows, or each
+/// by itself where they look different. Tells how a side is painted and whether it is the back.
+pub fn sides(p: Paints) -> impl Iterator<Item = (Option<Paint>, bool)> {
+    std::iter::once((p.front, false)).chain((p.back != p.front && p.back.is_some()).then_some((p.back, true)))
 }
 
 /// A face's triangles, wound around its outward normal once `flip` tells that it is placed mirrored.

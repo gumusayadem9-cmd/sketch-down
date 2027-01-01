@@ -25,7 +25,7 @@ impl App {
     fn at_with(&mut self, p: DVec3, m: Modifiers) -> Pointer {
         Pointer { mods: m, ..self.at(p) }
     }
-    fn click_with(&mut self, p: DVec3, m: Modifiers) {
+    pub fn click_with(&mut self, p: DVec3, m: Modifiers) {
         self.stroke(&[p], m);
     }
     /// Presses at the first point, moves through all, and lets go.
@@ -684,7 +684,7 @@ fn paint_modes() {
     // A second box that does not touch the first.
     app.edit(|m| m.append(&m.clone(), &DAffine3::from_translation(dvec3(3., 0., 0.))));
     app.fit();
-    let count = |app: &App, c| app.doc.model.faces().filter(|(_, f)| f.color == c).count();
+    let count = |app: &App, c| app.doc.model.faces().filter(|(_, f)| f.color.front == c).count();
     app.color = red;
     app.keys_typed("b");
     let (top, front, other) = (dvec3(0.9, 1.2, 2.), dvec3(0.9, 0., 0.8), dvec3(3.9, 1.2, 2.));
@@ -717,7 +717,7 @@ fn paint_modes() {
     app.click(top);
     assert_eq!((app.doc.insts[0].color, app.doc.insts[1].color, app.doc.depth()), (red, None, 0));
     let colours = |d: &Doc| {
-        let mut v: Vec<_> = d.painted().iter().flat_map(|(m, _)| m.faces().map(|f| f.1.color).collect::<Vec<_>>()).collect();
+        let mut v: Vec<_> = d.painted().iter().flat_map(|(m, _)| m.faces().map(|f| f.1.color.front).collect::<Vec<_>>()).collect();
         v.sort_by_key(|c| format!("{c:?}"));
         v
     };

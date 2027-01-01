@@ -1,6 +1,6 @@
 //! Binary glTF 2.0: one file with meshes, colours and pictures, for viewers, games and Blender.
 
-use super::{Coats, linear, places, smooth_normals};
+use super::{Coats, linear, places, sides, smooth_normals, triangles};
 use crate::doc::Tree;
 use glam::{DAffine3, DVec3};
 use serde_json::{Value, json};
@@ -72,16 +72,17 @@ pub fn write(t: &Tree) -> Vec<u8> {
         let centre = if centre.length() > 1000.0 { centre.round() } else { DVec3::ZERO };
         let soft = smooth_normals(m);
         let mut parts: BTreeMap<usize, Part> = BTreeMap::new();
-        for (i, f, p) in node.faces() {
+        for (i, f, p, back) in node.faces().flat_map(|(i, f, p)| sides(p).map(move |(p, back)| (i, f, p, back))) {
+            let out = if back { -1.0 } else { 1.0 };
             let c = coats.of(p);
             let place = coats.list[c].texture.as_ref().map(|(t, _)| places(f, p, t));
             let part = parts.entry(c).or_default();
             let mut at: HashMap<u32, u32> = HashMap::new();
-            for v in m.triangles(f).into_iter().flatten() {
+            for v in triangles(m, f, back).into_iter().flatten() {
                 let k = *at.entry(v).or_insert_with(|| {
                     let q = m.v(v);
                     part.pos.push((q - centre).as_vec3().to_array());
-                    part.normal.push(soft.get(&(i, v)).copied().unwrap_or(f.n).as_vec3().normalize().to_array());
+                    part.normal.push(soft.get(&(i, v)).copied().unwrap_or(f.n).as_vec3().normalize().map(|x| x * out).to_array());
                     if let Some(place) = &place {
                         let uv = place(q);
                         part.uv.push([uv.x as f32, 1.0 - uv.y as f32]);

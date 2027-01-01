@@ -90,7 +90,7 @@ mod tests {
         assert!(m.round_corner(DVec3::ZERO, &arc(0.)));
         assert_eq!(count(&m), (12, 12, 1));
         assert!((area(&m) - 1.0 + cut()).abs() < 1e-9);
-        assert_eq!(m.faces().next().unwrap().1.color, Some([1, 2, 3].into()));
+        assert_eq!(m.faces().next().unwrap().1.color.front, Some([1, 2, 3].into()));
         assert_eq!(m.edges().filter(|(_, e)| e.curve).count(), 8);
     }
 

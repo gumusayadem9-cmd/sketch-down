@@ -16,6 +16,7 @@ pub static CUT: Command = Command {
     en: "Cut",
     keys: &[(Modifiers::COMMAND, Key::X)],
     enabled: |a| !a.sel.is_empty(),
+    on: None,
     run: |a, ctx| {
         if a.copy(ctx) {
             a.delete();
@@ -27,6 +28,7 @@ pub static COPY: Command = Command {
     en: "Copy",
     keys: &[(Modifiers::COMMAND, Key::C)],
     enabled: |a| !a.sel.is_empty(),
+    on: None,
     run: |a, ctx| {
         a.copy(ctx);
     },
@@ -36,6 +38,7 @@ pub static PASTE: Command = Command {
     en: "Paste",
     keys: &[(Modifiers::COMMAND, Key::V)],
     enabled: |a| a.clip.is_some(),
+    on: None,
     run: |a, _| a.paste(),
 };
 pub static PASTE_IN_PLACE: Command = Command {
@@ -43,6 +46,7 @@ pub static PASTE_IN_PLACE: Command = Command {
     en: "Paste In Place",
     keys: &[],
     enabled: |a| a.clip.is_some(),
+    on: None,
     run: |a, _| a.paste_in_place(),
 };
 

@@ -3,13 +3,12 @@
 use super::selection::Parts;
 use super::tools::Pointer;
 use super::{App, ui};
-use crate::camera::Camera;
 use crate::doc::{Look, Place};
-use crate::geom::Plane;
-use crate::render::{Item, Scene, View};
-use eframe::egui::{self, Color32, Painter, Pos2, Rect, Sense, Stroke, vec2};
+use crate::gl::{Casting, Sunlight, View};
+use crate::render::{Item, Scene};
+use eframe::egui::{self, Color32, Event, Painter, Pos2, Rect, Sense, Stroke, vec2};
 use eframe::egui_glow;
-use glam::{DMat4, DVec3};
+use glam::{DMat4, DVec3, Vec4};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -18,9 +17,10 @@ impl App {
     pub fn rebuild(&mut self) {
         self.rev += 1;
         let xf = self.doc.xf();
-        let show_hidden = self.show_hidden;
+        let (show_hidden, outlines) = (self.show_hidden, self.look.style.profiles);
+        let look = Look { hidden: false, ..self.doc.look() };
         let mut scene = Scene::new(self.rev);
-        (scene.show_hidden, scene.look) = (show_hidden, Look { hidden: false, ..self.doc.look() });
+        (scene.outlines, scene.show_hidden, scene.look) = (outlines, show_hidden, look);
         scene.add(&self.doc.model, &xf, None, &self.sel);
         self.units.take();
         for &i in &Parts::of(&self.sel).insts {
@@ -36,7 +36,7 @@ impl App {
         self.scene = Arc::new(scene);
         if self.stale_rest {
             let mut rest = Scene::new(self.rev);
-            rest.show_hidden = show_hidden;
+            (rest.outlines, rest.show_hidden) = (outlines, show_hidden);
             let none = HashSet::new();
             self.doc.visit_rest(&mut |m, xf, place, look| {
                 if look.hidden && !show_hidden {
@@ -53,39 +53,42 @@ impl App {
         }
         self.stale = false;
         self.stale_rest = false;
-    }
-
-    pub fn fit(&mut self) {
-        if self.stale || self.stale_rest {
-            self.rebuild();
-        }
-        match self.bounds() {
-            Some((a, b)) => self.camera.fit(a, b),
-            None => self.camera = Camera::default(),
-        }
-    }
-    pub fn view(&mut self, yaw: f64, pitch: f64) {
-        (self.camera.yaw, self.camera.pitch) = (yaw, pitch);
-        self.fit();
-        if self.bounds().is_none() {
-            (self.camera.yaw, self.camera.pitch) = (yaw, pitch);
-            self.camera.fit(DVec3::splat(-2.0), DVec3::splat(3.0));
-        }
+        self.steady();
     }
 
     pub fn viewport(&mut self, ui: &mut egui::Ui) {
-        let (rect, r) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        let (id, rect) = ui.allocate_space(ui.available_size());
+        // The last few points belong to the side panel's edge, which can be dragged.
+        let r = ui.interact(rect.with_max_x(rect.max.x - 4.0), id, Sense::click_and_drag());
+        // The first frame, after a file given on the command line was loaded blindly.
+        let first = self.rect.width() <= 1.0;
         self.rect = rect;
+        if self.scene.outlines != self.look.style.profiles {
+            (self.stale, self.stale_rest) = (true, true);
+        }
         if self.stale {
             self.rebuild();
+        }
+        if first && self.doc.last_view.is_none() && self.bounds().is_some() {
+            self.fit();
         }
         self.navigate(ui, &r);
         self.pick_for_menu(&r);
 
         let ctx = ui.ctx().clone();
+        self.advance_play(&ctx);
+        self.advance_view(&ctx);
         let blocked = self.pending.is_some() || self.help;
         let (pos, mods) = ui.input(|i| (i.pointer.latest_pos().unwrap_or(rect.center()), i.modifiers));
-        let mut e = self.pointer(pos, mods);
+        // Inference costs time on large models and means nothing while the view turns.
+        let moving = self.nav.dragging || self.flying();
+        // What is pressed or typed on the way acts on what is seen right then, though.
+        let acting = ui.input(|i| i.events.iter().any(|e| !matches!(e, Event::PointerMoved(_) | Event::MouseMoved(_))));
+        let mut e = match self.nav.held.filter(|_| moving && !acting) {
+            Some(snap) => Pointer { pos, snap, mods, clicks: 1, dragged: false },
+            None => self.pointer(pos, mods),
+        };
+        self.nav.held = Some(e.snap);
         if !blocked && !ctx.egui_wants_keyboard_input() {
             let state = |a: &Self| (a.active, a.lock, a.infer.down(), a.infer.lines, a.tool().busy());
             let before = state(self);
@@ -101,16 +104,20 @@ impl App {
         let (pressed, released, moved) = ui.input(|i| {
             (i.pointer.primary_pressed(), i.pointer.primary_released(), i.pointer.delta() != egui::Vec2::ZERO)
         });
-        if inside && let Some(wait) = self.notice(&e, ctx.input(|i| i.time)) {
+        if inside && !moving && let Some(wait) = self.notice(&e, ctx.input(|i| i.time)) {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
         }
-        if (inside || r.dragged()) && moved {
+        if (inside || r.dragged()) && moved && !moving {
             self.pointer_moved(&e);
         }
         if pressed && inside {
             self.pointer_down(&e);
         } else if released {
             self.pointer_up(e, if r.triple_clicked() { 3 } else if r.double_clicked() { 2 } else { 1 });
+        }
+        if self.with_tool(|t, app| t.tick(app, &e, ctx.input(|i| i.stable_dt) as f64)) {
+            ctx.request_repaint();
+            self.steady();
         }
         if !self.tool().busy() {
             r.context_menu(|ui| self.context_menu(ui));
@@ -120,9 +127,8 @@ impl App {
         }
 
         let p = ui.painter_at(rect);
-        sky(&p, rect);
         self.paint_model(&p, ctx.pixels_per_point());
-        if inside || self.tool().busy() {
+        if (inside && !moving) || self.tool().busy() {
             self.tool().overlay(self, &p, &e);
         }
         self.tool().annotate(self, &p);
@@ -145,33 +151,71 @@ impl App {
 
     fn paint_model(&self, p: &Painter, scale: f32) {
         let Some(renderer) = self.renderer.clone() else { return };
-        let (c, rect, guides) = (&self.camera, self.rect, self.frame().guides());
-        let (mut near, mut far) = (0.05, 200.0f64);
-        if let Some((a, b)) = self.bounds() {
-            let (mid, rad) = ((a + b) * 0.5, a.distance(b) * 0.5);
-            let d = c.eye.distance(mid);
-            let grid = Plane::new(guides.translation, guides.matrix3.x_axis.cross(guides.matrix3.y_axis));
-            near = ((d - rad) * 0.5).clamp(0.005, 1.0).min(grid.dist(c.eye).abs().max(0.1) * 0.5);
-            far = far.max((d + rad) * 1.1);
-        }
-        let mvp = c.matrix((rect.width() / rect.height().max(1.0)) as f64, near, far);
-        let view = View {
-            mvp: mvp.as_mat4(),
-            guides: (mvp * DMat4::from(guides)).as_mat4(),
-            light: (-c.forward() + c.right() * -0.4 + c.up() * 0.6).normalize().as_vec3(),
-            size: [rect.width() * scale, rect.height() * scale],
-            grid: self.grid,
-            pull: Camera::depth_pull(near, far, (rect.height() * scale) as f64, 2.0),
-        };
-        let (scene, rest) = (self.scene.clone(), self.rest.clone());
+        let (view, scene, rest) = (self.gl_view(scale), self.scene.clone(), self.rest.clone());
         p.add(egui::PaintCallback {
-            rect,
+            rect: self.rect,
             callback: Arc::new(egui_glow::CallbackFn::new(move |info, painter| {
                 if let Ok(mut r) = renderer.lock() {
-                    r.paint(painter.gl(), [&scene, &rest], &view, info.pixels_per_point);
+                    let v = info.viewport_in_pixels();
+                    let area = [v.left_px, v.from_bottom_px, v.width_px, v.height_px];
+                    r.paint(painter.gl(), [&scene, &rest], &view, info.pixels_per_point, painter.intermediate_fbo(), area);
                 }
             })),
         });
+    }
+
+    /// Everything the renderer needs to know about the camera and the look.
+    pub fn gl_view(&self, scale: f32) -> View {
+        let (c, rect, guides, bounds) = (&self.camera, self.rect, self.frame().guides(), self.bounds());
+        let (near, far) = c.depth_range(bounds);
+        let aspect = (rect.width() / rect.height().max(1.0)) as f64;
+        let mvp = c.matrix(aspect, near, far);
+        let (f, r, u) = (c.forward(), c.right(), c.up());
+        let rays = if c.parallel() {
+            [f, DVec3::ZERO, DVec3::ZERO]
+        } else {
+            [f + r * c.shift.x + u * c.shift.y, r * c.half() * aspect, u * c.half()]
+        };
+        let (lo, hi) = bounds.unwrap_or_default();
+        let (mid, rad) = (c.depth((lo + hi) * 0.5), lo.distance(hi) * 0.5);
+        let nearest = if c.parallel() { mid - rad } else { (mid - rad).max(0.0) };
+        let extent = [nearest as f32, (mid + rad).max(nearest + 0.1) as f32];
+        let look = &self.look;
+        let fog = look.fog.on.then(|| {
+            let at = |t: f32| extent[0] + (extent[1] - extent[0]) * t;
+            let start = at(look.fog.start);
+            // A sudden wall of fog would flicker.
+            ([start, at(look.fog.end).max(start + (extent[1] - extent[0]) * 0.01)], look.fog.color.unwrap_or(look.style.background))
+        });
+        let sh = &look.shadows;
+        let sun = (sh.on || sh.sun_shading).then(|| {
+            let dir = sh.direction();
+            let casting = bounds.filter(|_| sh.on && (sh.on_faces || sh.on_ground));
+            Sunlight {
+                dir: dir.as_vec3(),
+                // At night there is only what the dark setting gives.
+                light: if dir.z > 0.0 { sh.light } else { 0.0 },
+                dark: sh.dark,
+                shadows: casting.and_then(|b| Casting::new(b, dir, sh.on_faces, sh.on_ground)),
+            }
+        });
+        let eye: Vec4 = if c.parallel() { (-f).extend(0.0).as_vec4() } else { c.eye.extend(1.0).as_vec4() };
+        View {
+            mvp: mvp.as_mat4(),
+            guides: (mvp * DMat4::from(guides)).as_mat4(),
+            eye,
+            depth: f.extend(-f.dot(c.eye)).as_vec4(),
+            rays: rays.map(|v| v.as_vec3()),
+            light: (-f + r * -0.4 + u * 0.6).normalize().as_vec3(),
+            size: [rect.width() * scale, rect.height() * scale],
+            pull: c.depth_pull(near, far, (rect.height() * scale) as f64, 2.0),
+            extent,
+            grid: self.grid,
+            axes: self.axes,
+            style: look.style,
+            fog,
+            sun,
+        }
     }
 
     // ---- drawing helpers for the tools; points are active ones ------------------------
@@ -242,15 +286,4 @@ impl App {
         p.rect_filled(r, 4.0, Color32::from_rgba_unmultiplied(30, 34, 42, 215));
         p.galley(at, g, Color32::WHITE);
     }
-}
-
-fn sky(p: &Painter, rect: Rect) {
-    let mut bg = egui::Mesh::default();
-    let (top, low) = (Color32::from_rgb(214, 226, 238), Color32::from_rgb(246, 247, 246));
-    for (q, c) in [(rect.left_top(), top), (rect.right_top(), top), (rect.right_bottom(), low), (rect.left_bottom(), low)] {
-        bg.colored_vertex(q, c);
-    }
-    bg.add_triangle(0, 1, 2);
-    bg.add_triangle(0, 2, 3);
-    p.add(bg);
 }

@@ -1,0 +1,28 @@
+//! A scene: a saved way of looking at the model. ("Scene" already names the geometry to draw.)
+
+use crate::camera::Camera;
+use crate::look::{Look, lenient};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Page {
+    pub name: String,
+    #[serde(deserialize_with = "lenient")]
+    pub camera: Camera,
+    #[serde(deserialize_with = "lenient")]
+    pub look: Look,
+}
+
+impl Page {
+    /// Makes a page read from a file safe to use.
+    pub fn checked(mut self) -> Self {
+        self.camera = self.camera.or_default();
+        self
+    }
+}
+
+/// "Sahne 3": the lowest number not taken.
+pub fn free_name(pages: &[Page], stem: &str) -> String {
+    (1..).map(|k| format!("{stem} {k}")).find(|n| pages.iter().all(|p| p.name != *n)).unwrap_or_default()
+}

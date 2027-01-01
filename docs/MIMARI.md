@@ -10,10 +10,16 @@
 | `src/offset.rs` | 2B öteleme: `region` (delikli bölge) ve `chain` (açık zincir). Modeli bilmez. |
 | `src/fold.rs` | Taşınan köşelerin, komşu yüzeyleri katlamadan gidebileceği yönler. |
 | `src/frame.rs` | `Frame`: düzenlenen grubun koordinatları ile dünya arasındaki dönüşüm. |
-| `src/render.rs` | `Scene` (dünya koordinatlarında üçgen ve çizgiler, seçim ışını) ve OpenGL çizimi. |
+| `src/render.rs` | `Scene`: dünya koordinatlarında üçgen ve çizgiler, seçim ışını. OpenGL bilmez. |
+| `src/gl.rs` | `Renderer` ve gölgelendiriciler. Bir karenin tamamı `View` içinde gelir; OpenGL 3.3 ve GLES 3. |
+| `src/camera.rs` | `Camera`: paralel, perspektif, iki noktalı izdüşüm; `project`, `ray`, `sight`. |
+| `src/look.rs`, `sun.rs` | `Look`: stil, gölge ve sis ayarları; güneşin konumu. |
+| `src/page.rs`, `src/app/pages.rs` | `Page`: arayüzdeki "sahne" (kamera + görünüş); sekmeler, geçiş, oynatma. |
+| `src/settings.rs` | Çalışmalar arasında hatırlananlar (dil, birim, stil, pencere). |
 | `src/app/mod.rs` | `App`: bütün durum. |
 | `src/app/tools/` | Her araç bir dosya. `mod.rs`: `Tool` arayüzü ve `TOOLS` tablosu. |
 | `src/app/commands.rs` | Araç dışındaki her komut: menüler, sağ tık menüsü, kısayollar. |
+| `src/app/nav.rs`, `views.rs` | Kamerayı hareket ettirmek; Görünüm ve Kamera menüleri. |
 | `src/app/ui/` | Menü çubuğu, araç çubuğu, yan panel (`panels/`), durum çubuğu, iletişim kutuları. |
 | `src/model/push.rs` | İt/çek: `push(yüzey, mesafe, Pull::{Move, Keep, Stretch})`; kapalı kabuklar, engeller, `tidy`. |
 | `src/model/sweep.rs` | Yol izleme: `Path` ve `follow(profil, yol, xf)`. |
@@ -30,7 +36,7 @@
 | `src/app/tools/entry.rs` | Yazılan diziler (`5x`, `/5`), açılar ve oranlar. |
 | `src/app/history.rs` | Belge değişikliği, geri alma, son değeri yeniden yazma. |
 | `src/app/input.rs`, `viewport.rs` | Klavye ve fare akışı; 3B görünüm ve çizim yardımcıları. |
-| `src/app/tests.rs` | Araçları penceresiz süren testler (`App::headless()`). |
+| `src/app/tests.rs`, `view_tests.rs` | Araçları penceresiz süren testler (`App::headless()`). |
 
 ## Koordinatlar
 
@@ -41,6 +47,8 @@
   göstermek için `app.dist(a, b)` ya da `frame.len(v)`, yazılanı uygulamak için `frame.along(yön, uzunluk)`.
 - Normaller matrisle değil `frame.normal` / `normal_matrix` ile taşınır (ters-devrik). Aynalı dönüşümde
   üçgen yönü ters döner: `Model::transform`, `Scene::add` ve `export` bunu düzeltir.
+- Paralel izdüşümde gözün **uzaklığı anlamsızdır** (`App::steady` onu modelin önüne çeker). Ekranda sabit boyda
+  bir şey için `camera.span(nokta, rect, piksel)`, görünürlük için `camera.sight(p)` kullan; `eye.distance(p)` kullanma.
 - `EPS` (köşe birleştirme) o anki modelin yerel birimindedir.
 
 ## Araç eklemek
@@ -64,6 +72,7 @@ Araç çubuğu, kısayol, yardım penceresi ve ipucu satırı kendiliğinden gel
   basılınca, işlem yokken Alt gibi bırakılınca. `arrow(app, eksen)` ok tuşunu araca verir; `false` dönerse eksen kilitlenir.
 - `chosen` araç her seçildiğinde çağrılır. `segments(±1)` Ctrl + / Ctrl − ile yeni kenar sayısını verir; biten işlem
   `24s` yazılmış gibi yenilenir.
+- `tick` her karede çağrılır; basılı tutulan fareyle sürekli hareket (yürüme) için `true` döndürüp yeni kare iste.
 - `snapping()` yakalamanın başlangıç noktasını, eksen önerisini ve yok sayılacak geometriyi bildirir.
   `axes: true` olan araçta eksen, paralel, dik, uzantı önerileri ve bütün kilitler kendiliğinden çalışır;
   `e.snap.p` zaten kilitli doğrunun üzerindedir.
@@ -91,12 +100,22 @@ ayrılmadıysa yazılan uzunluk da son parçaya uygulanır.
 
 `src/app/ui/panels/panelim.rs` içinde bir `pub static SECTION: Section` (ad, `visible`, `show`) tanımla;
 `panels/mod.rs` içine `pub mod panelim;`, `ui/side.rs` içindeki `SECTIONS` listesine bir satır ekle.
+Pencere menüsündeki açma/kapama kendiliğinden gelir; başta katlı dursun istiyorsan `FOLDED` listesine de yaz.
 
 ## Menü öğesi ya da kısayol eklemek
 
 `commands.rs` içinde bir `command!(…)` satırı yaz (adlar, kısayollar, ne zaman etkin, ne yapar) ve
-`MENUS` ya da `CONTEXT` içine `Cmd(&ADI)` ekle. Kısayol kendiliğinden çalışır. `Ctrl`'süz harfler araç
+`MENUS` ya da `CONTEXT` içine `Cmd(&ADI)` ekle. Açık/kapalı durumu olan komutlar `toggle!(…)` ile yazılır ve
+menüde işaretlenir; `Entry::Sub(&Menu { … })` alt menü, `Entry::Tool(&INFO)` bir aracı koyar. Kısayol kendiliğinden çalışır. `Ctrl`'süz harfler araç
 tuşlarıyla çakışmamalı; bunu bir test denetler. Kısayol `enabled` koşuluna bakmaz, işlev boş seçime dayanmalı.
+
+## Görünüş
+
+- `Scene` yalnızca model, seçim ya da dış hat ayarı değişince yeniden kurulur; kamera hareketi GPU'ya yalnızca
+  `View`'i yollar. Dış hatlar, kenar başına saklanan iki yüzey normalinden gölgelendiricide seçilir.
+- Gölge haritası yalnızca gölge açıkken ve sahne ya da güneş değişince çizilir; kapatılınca dokusu bırakılır.
+- Yeni bir stil ayarı: `look.rs` içinde `Style` alanı (eksik ya da bozuk değer varsayılana döner), `panels/styles.rs`
+  içinde bir satır, `gl.rs` içinde kullanımı. Stil hem dosyada hem ayarlarda saklanır; sürüm artırmak gerekmez.
 
 ## Çekirdek işlemi eklemek
 

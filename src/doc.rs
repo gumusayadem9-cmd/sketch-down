@@ -12,6 +12,7 @@ pub use clip::Clip;
 use crate::frame::usable;
 use crate::geom::EPS;
 use crate::model::Model;
+use crate::page::Page;
 use glam::{DAffine3, DVec3};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -108,6 +109,10 @@ pub struct Doc {
     path: Vec<usize>,
     pub model: Model,
     pub insts: Vec<Inst>,
+    /// Saved views, shown as tabs.
+    pub pages: Arc<Vec<Page>>,
+    /// The view when the file was saved; not kept up to date in between.
+    pub last_view: Option<Arc<Page>>,
 }
 
 /// Where a piece of geometry sits relative to the active definition.
@@ -123,6 +128,11 @@ pub enum Place {
 struct File {
     version: u32,
     defs: Vec<Def>,
+    /// Absent from older files, and ignored by older programs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pages: Vec<Page>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    view: Option<Page>,
 }
 
 impl Default for Doc {
@@ -133,7 +143,7 @@ impl Default for Doc {
 
 impl Doc {
     pub fn from_model(model: Model) -> Self {
-        Self { defs: vec![Arc::default()], path: vec![], model, insts: vec![] }
+        Self { defs: vec![Arc::default()], path: vec![], model, insts: vec![], pages: Arc::default(), last_view: None }
     }
 
     // ---- structure --------------------------------------------------------
@@ -514,7 +524,8 @@ impl Doc {
                 x
             })
             .collect();
-        serde_json::to_string(&File { version: 3, defs })
+        let (pages, view) = (d.pages.to_vec(), d.last_view.as_deref().cloned());
+        serde_json::to_string(&File { version: 3, defs, pages, view })
     }
 
     pub fn from_json(s: &str) -> Result<Self, String> {
@@ -555,7 +566,12 @@ impl Doc {
         if done.contains(&false) {
             return Err("definition contains itself".into());
         }
-        let mut doc = Self { defs, path: vec![], model: Model::default(), insts: vec![] };
+        let mut doc = Self {
+            defs,
+            pages: Arc::new(file.pages.into_iter().map(Page::checked).collect()),
+            last_view: file.view.map(|v| Arc::new(v.checked())),
+            ..Self::default()
+        };
         doc.check_out();
         Ok(doc)
     }
@@ -696,6 +712,29 @@ mod tests {
         d.model.erase_edges(&e);
         d.exit();
         assert!(d.is_empty());
+    }
+
+    #[test]
+    fn views_are_saved_and_old_files_still_load() {
+        let mut d = Doc::default();
+        let plain = d.to_json().unwrap();
+        assert!(!plain.contains("pages") && !plain.contains("view"), "nothing new without scenes");
+        assert!(Doc::from_json(&plain).unwrap().pages.is_empty());
+
+        let mut p = Page { name: "Giriş".into(), ..Page::default() };
+        p.camera.set_projection(crate::camera::Projection::Parallel, DVec3::ZERO);
+        p.look.shadows.on = true;
+        d.pages = Arc::new(vec![p.clone(), Page::default()]);
+        d.last_view = Some(Arc::new(p.clone()));
+        let r = Doc::from_json(&d.to_json().unwrap()).unwrap();
+        assert_eq!(*r.pages, *d.pages);
+        assert_eq!(r.last_view.as_deref(), Some(&p));
+
+        // Damaged or newer views do not keep the model from opening.
+        let odd = plain.replacen('{', r#"{"pages":[{"name":"a","camera":{"fov":-3},"look":5},{"camera":"x"}],"#, 1);
+        let r = Doc::from_json(&odd).unwrap();
+        assert_eq!(r.pages.len(), 2);
+        assert_eq!((r.pages[0].name.as_str(), r.pages[0].camera), ("a", Default::default()));
     }
 
     #[test]

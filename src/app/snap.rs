@@ -13,6 +13,7 @@ use super::infer::{Bound, Rail};
 use super::tools::Pointer;
 use crate::frame::Frame;
 use crate::geom::{EPS, Plane, Ray, segment_cross};
+use crate::look::FaceStyle;
 use crate::render::{Hit, Item};
 use eframe::egui::{Color32, Pos2, Rect, vec2};
 use glam::DVec3;
@@ -145,7 +146,7 @@ impl App {
         let (f, ray) = (self.frame(), self.ray(pos));
         let t = ray.plane(&Plane::new(f.world(pl.n * pl.d), f.normal(pl.n)))?;
         let p = f.local(ray.at(t));
-        (t > 0.0 && t < 1e4).then(|| p - pl.n * pl.dist(p))
+        (t > 0.0 && t < self.camera.farthest()).then(|| p - pl.n * pl.dist(p))
     }
     /// The pointer's place on a plane. Geometry it has snapped to is projected; a line it is
     /// guided by counts only where that keeps it near the pointer.
@@ -173,7 +174,7 @@ impl App {
 
     // ---- picking ------------------------------------------------------------------
 
-    fn raycast(&self, ray: &Ray, skip: impl Fn(Item) -> bool) -> Option<Hit> {
+    pub fn raycast(&self, ray: &Ray, skip: impl Fn(Item) -> bool) -> Option<Hit> {
         nearer(self.scene.raycast(ray, &skip), self.rest.raycast(ray, &skip))
     }
     /// The edge under the pointer: one of the active model, or its owner when it lies elsewhere.
@@ -184,6 +185,9 @@ impl App {
         near.find(|e| !probe.covered(e.at)).map(|e| e.owner.unwrap_or(Item::Edge(e.id)))
     }
     pub fn surface_at(&self, pos: Pos2) -> Option<Item> {
+        if self.look.style.face == FaceStyle::Wireframe {
+            return None;
+        }
         self.raycast(&self.ray(pos), |_| false).map(|h| h.item)
     }
     /// The active model's face under the pointer, unless something else covers it.
@@ -205,7 +209,7 @@ impl App {
     /// The group's ground plane, or a plane facing the camera when looking at the sky. All in the world.
     fn empty_space(&self, ray: &Ray, near: DVec3) -> DVec3 {
         let f = self.frame();
-        let reach = 50.0 * (1.0 + self.camera.eye.distance(near));
+        let reach = 50.0 * (1.0 + self.camera.depth(near).abs());
         let ground = Plane::new(f.world(DVec3::ZERO), f.normal(DVec3::Z));
         let facing = Plane::new(near, self.camera.forward());
         [ground, facing]
@@ -397,10 +401,11 @@ impl<'a> Probe<'a> {
     }
     /// Whether something lies in front of a point of the neighbourhood.
     fn covered(&self, world: DVec3) -> bool {
-        let v = world - self.app.camera.eye;
-        let len = v.length();
-        let hit = self.cast(&Ray { o: self.app.camera.eye, d: v / len });
-        hit.is_some_and(|h| h.t < len * (1.0 - 1e-4) - 1e-4)
+        if self.app.look.style.sees_through() {
+            return false;
+        }
+        let (ray, len, slack) = self.app.camera.sight(world);
+        self.cast(&ray).is_some_and(|h| h.t < len - slack)
     }
     /// Endpoints in active coordinates; those of the active model as they are, so that results weld exactly.
     fn local(&self, e: &Near) -> [DVec3; 2] {
@@ -518,7 +523,7 @@ struct Base {
 impl Base {
     fn new(q: &Probe) -> Self {
         let (app, f, m) = (q.app, &q.f, &q.app.doc.model);
-        let hit = q.cast(&q.ray);
+        let hit = q.cast(&q.ray).filter(|_| app.look.style.face != FaceStyle::Wireframe);
         let n = hit.map(|h| match h.item {
             Item::Face(i) => m.face(i).map_or(DVec3::Z, |f| f.n),
             _ => f.local_normal(h.n),

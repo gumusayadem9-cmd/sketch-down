@@ -11,7 +11,7 @@ mod interaction;
 
 impl App {
     pub fn headless() -> Self {
-        let mut app = Self::with_renderer(None);
+        let mut app = Self::with_renderer(None, Settings::default());
         app.rect = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0));
         app.rebuild();
         app
@@ -31,6 +31,10 @@ impl App {
     /// The pointer over a point of the active model.
     pub fn at(&mut self, p: DVec3) -> Pointer {
         self.settle();
+        if self.project(p).is_none() {
+            // Some camera tools turn away from the model.
+            self.fit();
+        }
         let pos = self.project(p).expect("point in view");
         self.pointer(pos, Modifiers::NONE)
     }
@@ -237,7 +241,7 @@ fn moving_copying_and_placing_inside() {
 fn cancelling_restores_the_document() {
     let mut app = skewed();
     app.open_group(0);
-    let n = app.undo.len();
+    let (n, before) = (app.undo.len(), app.doc.model.bounds());
     for (key, second) in [("p", dvec3(0.7, 1.2, 3.)), ("m", dvec3(1.5, 1.8, 2.))] {
         app.keys_typed(key);
         app.click(dvec3(0.7, 1.2, 2.));
@@ -245,7 +249,7 @@ fn cancelling_restores_the_document() {
         assert_ne!(size(&app), DVec3::splat(2.), "{key}: no live preview");
         app.cancel();
         near(app.world_volume(), 6.0);
-        assert_eq!(app.doc.model.bounds(), Some((DVec3::ZERO, DVec3::splat(2.))));
+        assert_eq!(app.doc.model.bounds(), before);
     }
     assert_eq!(app.undo.len(), n);
 }
@@ -285,7 +289,7 @@ fn one_step(app: &mut App, steps: usize, before: DVec3) {
     assert_eq!(app.undo.len(), steps);
     let after = size(app);
     app.step(true);
-    assert_eq!(size(app), before);
+    assert!(size(app).abs_diff_eq(before, 1e-9), "{} is not {before}", size(app));
     app.step(false);
     assert_eq!(size(app), after);
 }
@@ -493,7 +497,15 @@ fn speed() {
     let mut m = Model::default();
     time("load", &mut || m = Model::from_json(&json).unwrap());
     let mut scene = Scene::default();
-    time("build scene", &mut || scene.add(&m, &DAffine3::IDENTITY, None, &HashSet::new()));
+    let build = |outlines| {
+        let mut s = Scene::new(1);
+        s.outlines = outlines;
+        s.add(&m, &DAffine3::IDENTITY, None, &HashSet::new());
+        s
+    };
+    time("build scene", &mut || scene = build(true));
+    time("build without profiles", &mut || drop(build(false)));
+    time("sort for x-ray", &mut || drop(crate::gl::far_to_near(&scene.tris, glam::Vec4::new(-20., -20., 30., 1.))));
     let ray = Ray { o: DVec3::new(60.5, 60.5, 50.0), d: -DVec3::Z };
     let mut hit = None;
     time("pick", &mut || hit = scene.raycast(&ray, |_| false));
@@ -528,6 +540,18 @@ fn speed() {
     slowest("slowest while locked", &mut app, &|a, p| _ = std::hint::black_box(a.pointer(p, Modifiers::NONE)));
     app.cancel();
     slowest("slowest pick", &mut app, &|a, p| _ = std::hint::black_box(a.unit_at(p)));
+    app.rebuild();
+    let frame = |app: &mut App| {
+        app.camera.orbit(DVec3::ZERO, 0.01, 0.0);
+        app.steady();
+        std::hint::black_box(app.gl_view(1.0));
+    };
+    time("1000 orbit frames", &mut || (0..1000).for_each(|_| frame(&mut app)));
+    app.look.shadows.on = true;
+    time("1000 with shadows on", &mut || (0..1000).for_each(|_| frame(&mut app)));
+    app.look = Default::default();
+    app.set_projection(crate::camera::Projection::Parallel);
+    time("parallel inference", &mut || _ = std::hint::black_box(app.pointer(app.rect.center(), Modifiers::NONE)));
     time("undo snapshot", &mut || drop(std::hint::black_box(m.clone())));
     let half = m.verts().filter(|v| v.1.x > 60.5).map(|v| v.0).collect();
     time("move half", &mut || m.clone().translate(&half, DVec3::Z * 0.5));

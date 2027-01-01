@@ -15,18 +15,26 @@ mod history;
 mod infer;
 mod input;
 mod marks;
+mod nav;
+mod pages;
 mod selection;
 mod snap;
 #[cfg(test)]
 mod tests;
 mod tools;
 mod ui;
+#[cfg(test)]
+mod view_tests;
 mod viewport;
+mod views;
 mod visibility;
 
 use crate::camera::Camera;
 use crate::doc::{Clip, Doc};
-use crate::render::{Item, Renderer, Scene};
+use crate::gl::Renderer;
+use crate::look::{Look, Style};
+use crate::render::{Item, Scene};
+use crate::settings::{SIDE_WIDTH, Settings};
 use crate::units::Unit;
 use eframe::egui::{self, Color32, Modifiers, Pos2, Rect, vec2};
 use eframe::glow;
@@ -75,6 +83,9 @@ pub struct App {
     camera: Camera,
     /// World point the view turns around.
     pivot: DVec3,
+    nav: nav::Nav,
+    look: Look,
+    tabs: pages::Tabs,
     rect: Rect,
     /// The active model, and everything around it.
     scene: Arc<Scene>,
@@ -99,23 +110,28 @@ pub struct App {
     turkish: bool,
     unit: Unit,
     grid: bool,
+    axes: bool,
     /// Show hidden and soft geometry, so that it can be picked.
     show_hidden: bool,
     help: bool,
+    /// The style for new documents, window and panels. `remember` adds language, unit, grid and axes.
+    settings: Settings,
+    /// As they are on disk.
+    saved: Settings,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, path: Option<PathBuf>) -> Result<Self, String> {
+    pub fn new(cc: &eframe::CreationContext<'_>, path: Option<PathBuf>, settings: Settings) -> Result<Self, String> {
         let gl = cc.gl.as_ref().ok_or("OpenGL is not available")?;
         cc.egui_ctx.set_theme(egui::Theme::Light);
-        let mut app = Self::with_renderer(Some(Arc::new(Mutex::new(Renderer::new(gl)?))));
+        let mut app = Self::with_renderer(Some(Arc::new(Mutex::new(Renderer::new(gl)?))), settings);
         if let Some(p) = path {
             app.load(p);
         }
         Ok(app)
     }
 
-    fn with_renderer(renderer: Option<Arc<Mutex<Renderer>>>) -> Self {
+    fn with_renderer(renderer: Option<Arc<Mutex<Renderer>>>, settings: Settings) -> Self {
         let mut app = Self {
             doc: Doc::default(),
             undo: vec![],
@@ -136,6 +152,9 @@ impl App {
             color: Some(ui::panels::palette::DEFAULT),
             camera: Camera::default(),
             pivot: DVec3::ZERO,
+            nav: nav::Nav::default(),
+            look: Look { style: settings.style, ..Look::default() },
+            tabs: pages::Tabs::default(),
             rect: Rect::from_min_size(Pos2::ZERO, vec2(1.0, 1.0)),
             scene: Arc::default(),
             rest: Arc::default(),
@@ -151,11 +170,14 @@ impl App {
             quitting: false,
             note: String::new(),
             title: String::new(),
-            turkish: true,
-            unit: Unit::M,
-            grid: true,
+            turkish: settings.turkish,
+            unit: settings.unit,
+            grid: settings.grid,
+            axes: settings.axes,
             show_hidden: false,
             help: false,
+            saved: settings.clone(),
+            settings,
         };
         app.set_tool(&rect::INFO);
         app
@@ -164,6 +186,30 @@ impl App {
     /// Picks the text for the chosen language.
     fn t(&self, tr: &'static str, en: &'static str) -> &'static str {
         if self.turkish { tr } else { en }
+    }
+    /// A change of style by the user, which new documents will start with.
+    fn restyle(&mut self, f: impl FnOnce(&mut Style)) {
+        f(&mut self.look.style);
+        self.settings.style = self.look.style;
+    }
+    /// Writes the settings when one was changed, and at the end those that change all the time too.
+    fn remember(&mut self, ctx: &egui::Context, end: bool) {
+        let s = &mut self.settings;
+        ctx.input(|i| {
+            let v = i.viewport();
+            s.maximized = v.maximized.unwrap_or(false);
+            if let (Some(r), false) = (v.inner_rect, s.maximized) {
+                s.window = [r.width(), r.height()];
+            }
+        });
+        (s.turkish, s.unit, s.grid, s.axes) = (self.turkish, self.unit, self.grid, self.axes);
+        let old = &self.saved;
+        let calm = Settings { window: old.window, maximized: old.maximized, side_width: old.side_width, ..s.clone() };
+        // Not at every step of a slider.
+        if (calm != *old && !ctx.input(|i| i.pointer.any_down())) || (end && s != old) {
+            s.save();
+            self.saved = s.clone();
+        }
     }
 }
 
@@ -177,7 +223,12 @@ impl eframe::App for App {
         egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
         egui::Panel::left("tools").resizable(false).exact_size(84.0).show(ui, |ui| self.toolbar(ui));
-        egui::Panel::right("side").resizable(false).exact_size(200.0).show(ui, |ui| self.side(ui));
+        let side = egui::Panel::right("side").resizable(true).default_size(self.settings.side_width);
+        let side = side.size_range(SIDE_WIDTH).show(ui, |ui| self.side(ui));
+        self.settings.side_width = side.response.rect.width();
+        if !self.doc.pages.is_empty() {
+            egui::Panel::top("scenes").show(ui, |ui| self.page_tabs(ui));
+        }
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.viewport(ui));
         self.dialogs(&ctx);
 
@@ -187,10 +238,11 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
         }
+        self.remember(&ctx, ctx.input(|i| i.viewport().close_requested()));
     }
     fn on_exit(&mut self, gl: Option<&glow::Context>) {
         if let (Some(gl), Some(r)) = (gl, &self.renderer)
-            && let Ok(r) = r.lock()
+            && let Ok(mut r) = r.lock()
         {
             r.destroy(gl);
         }

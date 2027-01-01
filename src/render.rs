@@ -1,12 +1,10 @@
-//! OpenGL renderer. Buffers are uploaded only when the scene changes.
+//! What there is to draw and pick: the document flattened into world coordinates. `gl` draws it.
 
 use crate::doc::Look;
 use crate::frame::{mirrored, normal_matrix};
 use crate::model::Model;
-use eframe::glow::{self, HasContext};
-use glam::{DAffine3, DVec3, Mat4, Vec3};
+use glam::{DAffine3, DVec3, Vec3};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Item {
@@ -22,10 +20,12 @@ pub enum Item {
 #[derive(Default)]
 pub struct Scene {
     pub rev: u64,
-    /// position, normal, rgba (a = 255 when painted)
-    tris: Vec<u32>,
-    /// start, end, rgba, width
-    lines: Vec<u32>,
+    /// Work out the outlines of smooth surfaces and solids; costs time while building only.
+    pub outlines: bool,
+    /// position, normal, rgba, flags (1 painted, 2 selected, 4 outside the group being edited, 8 hidden)
+    pub tris: Vec<u32>,
+    /// See `line`.
+    pub lines: Vec<u32>,
     pub pick: Vec<(Item, [DVec3; 3])>,
     /// Snap targets that do not belong to the active model.
     pub verts: Vec<(Item, DVec3)>,
@@ -50,23 +50,114 @@ pub struct Hit {
     pub n: DVec3,
 }
 
+const SELECTED: [u8; 4] = [25, 90, 255, 255];
+
+/// Edges of hidden geometry that is being shown.
+const GHOST: LineLook = LineLook {
+    color: [120, 126, 138, 255],
+    width: 1.0,
+    soft: false,
+    curve: false,
+    faded: false,
+    dotted: true,
+    faces: 0,
+    normals: [Vec3::ZERO; 2],
+};
+
+/// Size of a vertex of `Scene::tris` and of a segment of `Scene::lines`, in 32-bit words.
+pub const TRI_WORDS: usize = 8;
+pub const LINE_WORDS: usize = 12;
+
 fn rgba(c: [u8; 4]) -> u32 {
     u32::from_ne_bytes(c)
 }
 fn push3(out: &mut Vec<u32>, p: Vec3) {
     out.extend(p.to_array().map(f32::to_bits));
 }
-fn line(out: &mut Vec<u32>, a: DVec3, b: DVec3, c: [u8; 4], w: f32) {
-    push3(out, a.as_vec3());
-    push3(out, b.as_vec3());
-    out.extend([rgba(c), w.to_bits()]);
+fn shorts(v: [i16; 4]) -> [u32; 2] {
+    let pair = |a: i16, b: i16| {
+        let ([a, b], [c, d]) = (a.to_ne_bytes(), b.to_ne_bytes());
+        u32::from_ne_bytes([a, b, c, d])
+    };
+    [pair(v[0], v[1]), pair(v[2], v[3])]
 }
 
-/// Hidden geometry that is being shown.
-fn dashes(out: &mut Vec<u32>, a: DVec3, b: DVec3) {
-    const N: usize = 11;
-    let at = |i: usize| a.lerp(b, i as f64 / N as f64);
-    (0..N).step_by(2).for_each(|i| line(out, at(i), at(i + 1), [120, 126, 138, 255], 1.0));
+/// How a segment is drawn. A width of zero leaves width and colour to the style.
+#[derive(Clone, Copy, Default)]
+pub struct LineLook {
+    pub color: [u8; 4],
+    pub width: f32,
+    /// Shown only where it is part of an outline.
+    pub soft: bool,
+    /// Part of a curve, whose segments have no ends of their own.
+    pub curve: bool,
+    /// Outside the group being edited.
+    pub faded: bool,
+    pub dotted: bool,
+    /// Number of faces using it, and the normals of two of them, turned as if both ran the same way along it.
+    pub faces: usize,
+    pub normals: [Vec3; 2],
+}
+
+impl LineLook {
+    pub fn fixed(color: [u8; 4], width: f32) -> Self {
+        Self { color, width, ..Self::default() }
+    }
+}
+
+/// Appends start, end, rgba, width, and two times four shorts: a normal with the number of
+/// faces, and the other normal with the flags (1 soft, 2 curve, 4 faded, 8 dotted).
+pub fn line(out: &mut Vec<u32>, a: DVec3, b: DVec3, l: LineLook) {
+    push3(out, a.as_vec3());
+    push3(out, b.as_vec3());
+    out.extend([rgba(l.color), l.width.to_bits()]);
+    let flags = l.soft as i16 | (l.curve as i16) << 1 | (l.faded as i16) << 2 | (l.dotted as i16) << 3;
+    for (n, w) in [(l.normals[0], l.faces.min(3) as i16), (l.normals[1], flags)] {
+        let [x, y, z] = n.to_array().map(|c| (c * 32767.0) as i16);
+        out.extend(shorts([x, y, z, w]));
+    }
+}
+
+/// The faces beside each edge. Laid out in arrays, since it is rebuilt on every change.
+struct Sides {
+    /// Where the entries of each vertex begin, a vertex holding those edges for which it is the lower one.
+    start: Vec<u32>,
+    /// Higher vertex, face, and whether the face's contour runs from the lower to the higher one.
+    entries: Vec<(u32, u32, bool)>,
+}
+
+impl Sides {
+    fn new(m: &Model) -> Self {
+        let around = |f: &mut dyn FnMut(u32, u32, u32, bool)| {
+            for (i, face) in m.faces() {
+                for l in &face.loops {
+                    for k in 0..l.len() {
+                        let (a, b) = (l[k], l[(k + 1) % l.len()]);
+                        f(a.min(b), a.max(b), i, a < b);
+                    }
+                }
+            }
+        };
+        let mut start = vec![0u32; m.verts().last().map_or(0, |v| v.0 as usize + 1) + 1];
+        around(&mut |low, _, _, _| start[low as usize + 1] += 1);
+        for i in 1..start.len() {
+            start[i] += start[i - 1];
+        }
+        let mut next = start.clone();
+        let mut entries = vec![(0, 0, false); start.last().map_or(0, |n| *n as usize)];
+        around(&mut |low, high, f, forward| {
+            let at = &mut next[low as usize];
+            entries[*at as usize] = (high, f, forward);
+            *at += 1;
+        });
+        Self { start, entries }
+    }
+    /// Faces using the edge, and whether their contours run from `a` to `b`.
+    fn of(&self, a: u32, b: u32) -> impl Iterator<Item = (u32, bool)> + '_ {
+        let (low, high) = (a.min(b), a.max(b));
+        let r = self.start[low as usize] as usize..self.start[low as usize + 1] as usize;
+        self.entries[r].iter().filter(move |e| e.0 == high).map(move |e| (e.1, e.2 == (a < b)))
+    }
 }
 
 impl Scene {
@@ -75,7 +166,7 @@ impl Scene {
     }
 
     pub fn highlight(&mut self, a: DVec3, b: DVec3) {
-        line(&mut self.lines, a, b, [20, 100, 255, 255], 2.2);
+        line(&mut self.lines, a, b, LineLook::fixed(SELECTED, 2.2));
     }
 
     /// Adds a model placed by `xf`; `owner` is `None` for the active one, whose parts are individually pickable.
@@ -103,14 +194,16 @@ impl Scene {
                 None => s.own_verts.push((i, p)),
             }
         }
+        let soft = m.edges().any(|(_, e)| e.soft);
+        let sides = (soft || s.outlines).then(|| Sides::new(m));
         // Average normals across soft edges.
         let mut smooth: HashMap<(u32, u32), DVec3> = HashMap::new();
-        if m.edges().any(|(_, e)| e.soft) {
-            for (e, fs) in m.edge_faces() {
-                let e = m.edge(e).unwrap();
-                if let (true, &[f, g]) = (e.soft, &fs[..]) {
-                    for (x, y) in [(f, g), (g, f)] {
-                        let (nx, ny) = (normal(m.face(x).unwrap().n), normal(m.face(y).unwrap().n));
+        if let (true, Some(sides)) = (soft, &sides) {
+            for (_, e) in m.edges().filter(|(_, e)| e.soft) {
+                let mut fs = sides.of(e.a, e.b).map(|x| x.0);
+                if let (Some(f), Some(g), None) = (fs.next(), fs.next(), fs.next()) {
+                    let [nf, ng] = [f, g].map(|x| normal(m.face(x).unwrap().n));
+                    for (x, nx, ny) in [(f, nf, ng), (g, ng, nf)] {
                         for v in [e.a, e.b] {
                             *smooth.entry((x, v)).or_insert(nx) += ny * nx.dot(ny).signum();
                         }
@@ -120,25 +213,17 @@ impl Scene {
         }
         for (i, f) in m.faces() {
             let picked = owner.is_none() && sel.contains(&Item::Face(i));
+            // Of hidden faces only the outline is shown, and the face itself while it is selected.
             let ghost = f.hidden > 0 || s.look.hidden;
             if ghost && !s.show_hidden {
                 continue;
             }
             let color = f.color.or(s.look.color);
-            let mut c = color.map_or([0, 0, 0, 0], |c| [c[0], c[1], c[2], 255]);
-            if picked {
-                let b = color.unwrap_or([235, 236, 238]);
-                let mix = |a: u8, t: u16| ((a as u16 * 2 + t * 3) / 5) as u8;
-                c = [mix(b[0], 70), mix(b[1], 140), mix(b[2], 255), 255];
-            }
-            if faded {
-                let b = color.unwrap_or([235, 236, 238]);
-                let mix = |a: u8, t: u16| ((a as u16 + t * 2) / 3) as u8;
-                c = [mix(b[0], 226), mix(b[1], 232), mix(b[2], 238), 255];
-            }
+            let c = color.map_or([0, 0, 0, 255], |c| [c[0], c[1], c[2], 255]);
+            let flags = color.is_some() as u8 | (picked as u8) << 1 | (faded as u8) << 2 | (ghost as u8) << 3;
             if ghost && !picked {
                 for l in &f.loops {
-                    (0..l.len()).for_each(|i| dashes(&mut s.lines, at(l[i]), at(l[(i + 1) % l.len()])));
+                    (0..l.len()).for_each(|i| line(&mut s.lines, at(l[i]), at(l[(i + 1) % l.len()]), GHOST));
                 }
             }
             let flat = normal(f.n);
@@ -153,37 +238,49 @@ impl Scene {
                 for v in t {
                     push3(&mut s.tris, at(v).as_vec3());
                     push3(&mut s.tris, smooth.get(&(i, v)).map_or(flat, |n| n.normalize_or(flat)).as_vec3());
-                    s.tris.push(rgba(c));
+                    s.tris.extend([rgba(c), (flags as f32).to_bits()]);
                 }
             }
         }
         let first_curve = s.next_curve;
         for (i, e) in m.edges() {
             let picked = owner.is_none() && sel.contains(&Item::Edge(i));
-            let ghost = !e.visible() || s.look.hidden;
-            if ghost && !s.show_hidden {
-                continue;
-            }
+            let hidden = e.hidden > 0 || s.look.hidden;
+            let shown = s.show_hidden || !(hidden || e.soft);
             let (a, b) = (at(e.a), at(e.b));
-            match owner {
-                Some(o) => {
-                    s.edges.push((o, a, b, e.curve));
-                    let curve = if e.group > 0 { first_curve.saturating_add(e.group) } else { 0 };
-                    s.curves.push(curve);
-                    s.next_curve = s.next_curve.max(curve);
+            if shown {
+                match owner {
+                    Some(o) => {
+                        s.edges.push((o, a, b, e.curve));
+                        let curve = if e.group > 0 { first_curve.saturating_add(e.group) } else { 0 };
+                        s.curves.push(curve);
+                        s.next_curve = s.next_curve.max(curve);
+                    }
+                    None => s.own_edges.push((i, a, b)),
                 }
-                None => s.own_edges.push((i, a, b)),
             }
-            if ghost && !picked {
-                dashes(&mut s.lines, a, b);
+            let picked = picked && shown;
+            if shown && !picked && (hidden || e.soft) {
+                line(&mut s.lines, a, b, GHOST);
+            }
+            // A soft edge may still be part of an outline.
+            if !picked && (hidden || e.soft && !s.outlines) {
                 continue;
             }
-            let (c, w) = match (picked, faded) {
-                (true, _) => ([20, 100, 255, 255], 3.0),
-                (_, true) => ([150, 156, 166, 255], 1.0),
-                _ => ([28, 30, 34, 255], 1.4),
-            };
-            line(&mut s.lines, a, b, c, w);
+            let mut l = LineLook { soft: e.soft, curve: e.curve, faded, ..LineLook::default() };
+            if picked {
+                (l.color, l.width) = (SELECTED, 2.6);
+            }
+            if let (true, Some(sides)) = (s.outlines, &sides) {
+                for (f, forward) in sides.of(e.a, e.b) {
+                    let Some(f) = m.face(f).filter(|f| f.hidden == 0) else { continue };
+                    if let Some(n) = l.normals.get_mut(l.faces) {
+                        *n = normal(f.n).as_vec3() * if forward { 1.0 } else { -1.0 };
+                    }
+                    l.faces += 1;
+                }
+            }
+            line(&mut s.lines, a, b, l);
         }
     }
 
@@ -204,237 +301,104 @@ impl Scene {
     }
 }
 
-/// Per-frame parameters, detached from the app so the paint callback can own them.
-pub struct View {
-    pub mvp: Mat4,
-    /// The same for the grid and axes, which belong to the group being edited.
-    pub guides: Mat4,
-    pub light: Vec3,
-    pub size: [f32; 2],
-    pub grid: bool,
-    /// Clip-space depth of two pixels: lines are drawn that much in front of faces.
-    pub pull: f32,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::{DQuat, dvec3};
 
-struct Stream {
-    vao: glow::VertexArray,
-    vbo: glow::Buffer,
-    count: i32,
-}
-
-struct Layer {
-    tris: Stream,
-    lines: Stream,
-    rev: u64,
-}
-
-pub struct Renderer {
-    mesh: glow::Program,
-    wire: glow::Program,
-    /// Active model, then everything else.
-    layers: [Layer; 2],
-    guides: Stream,
-}
-
-const MESH_VS: &str = "
-layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec4 c;
-uniform mat4 mvp; out vec3 vn; out vec4 vc;
-void main(){ gl_Position = mvp*vec4(p,1.0); vn=n; vc=c; }";
-const MESH_FS: &str = "
-in vec3 vn; in vec4 vc; uniform vec3 light; out vec4 o;
-void main(){
-  vec3 base = gl_FrontFacing ? vec3(0.955,0.955,0.94) : vec3(0.62,0.68,0.78);
-  if (vc.a > 0.5) base = vc.rgb;
-  vec3 n = normalize(gl_FrontFacing ? vn : -vn);
-  float k = 0.62 + 0.30*max(dot(n,light),0.0) + 0.08*n.z;
-  o = vec4(base*k, 1.0);
-}";
-const WIRE_VS: &str = "
-layout(location=0) in vec3 a; layout(location=1) in vec3 b; layout(location=2) in vec4 c; layout(location=3) in float w;
-uniform mat4 mvp; uniform vec2 size; uniform float scale; uniform float bias; uniform float pull; out vec4 vc; out float off; flat out float half_w;
-void main(){
-  vec4 p = mvp*vec4(a,1.0), q = mvp*vec4(b,1.0);
-  float dp = p.z+p.w, dq = q.z+q.w;
-  if (dp < 0.0 && dq > 0.0) p = mix(p, q, dp/(dp-dq)+1e-5);
-  else if (dq < 0.0 && dp > 0.0) q = mix(q, p, dq/(dq-dp)+1e-5);
-  vec2 d = (q.xy/q.w - p.xy/p.w)*size;
-  d = length(d) > 1e-6 ? normalize(d) : vec2(1.0,0.0);
-  vec2 side = vec2(-d.y,d.x) * ((gl_VertexID & 1) == 0 ? -1.0 : 1.0);
-  bool end = gl_VertexID >= 2;
-  vec4 r = end ? q : p;
-  // One extra pixel on each side leaves room for the antialiased falloff.
-  half_w = 0.5*w*scale;
-  off = (half_w + 1.0) * ((gl_VertexID & 1) == 0 ? -1.0 : 1.0);
-  r.xy += (side*(half_w + 1.0) + (end ? d : -d)*half_w*0.5) * 2.0 / size * r.w;
-  r.z -= bias*(pull + 5e-7*r.w);
-  if (dp < 0.0 && dq < 0.0) r = vec4(2.0,2.0,2.0,1.0);
-  gl_Position = r; vc = c;
-}";
-const WIRE_FS: &str = "
-in vec4 vc; in float off; flat in float half_w; out vec4 o;
-void main(){
-  float a = vc.a * clamp(half_w + 0.5 - abs(off), 0.0, 1.0);
-  if (a < 0.004) discard;
-  o = vec4(vc.rgb*a, a);
-}";
-
-/// # Safety
-/// The GL context must be current.
-unsafe fn program(gl: &glow::Context, vs: &str, fs: &str) -> Result<glow::Program, String> {
-    unsafe {
-        let head = if gl.version().is_embedded {
-            "#version 300 es\nprecision highp float; precision highp int;\n"
-        } else {
-            "#version 330 core\n"
+    /// What the vertex shader decides for a segment, seen along `view` in parallel projection.
+    fn is_outline(words: &[u32], view: Vec3) -> bool {
+        let bytes: Vec<u8> = words[8..12].iter().flat_map(|w| w.to_ne_bytes()).collect();
+        let s: Vec<f32> = bytes.chunks(2).map(|b| i16::from_ne_bytes([b[0], b[1]]) as f32).collect();
+        let side = |k: usize| Vec3::new(s[k], s[k + 1], s[k + 2]).dot(view);
+        match s[3] {
+            0.0 | 1.0 => true,
+            2.0 => side(0) * side(4) > 0.0,
+            _ => false,
+        }
+    }
+    fn scene(m: &Model, xf: &DAffine3, outlines: bool, show_hidden: bool) -> Scene {
+        let mut s = Scene { outlines, show_hidden, ..Scene::new(1) };
+        s.add(m, xf, None, &HashSet::new());
+        s
+    }
+    fn outlines(m: &Model, xf: &DAffine3, view: DVec3) -> usize {
+        let s = scene(m, xf, true, false);
+        s.lines.chunks(LINE_WORDS).filter(|l| is_outline(l, view.as_vec3())).count()
+    }
+    fn prism(n: usize) -> Model {
+        let mut m = Model::default();
+        let p = |i: usize| {
+            let a = std::f64::consts::TAU * i as f64 / n as f64 + 0.1;
+            dvec3(a.cos(), a.sin(), 0.0)
         };
-        let p = gl.create_program()?;
-        for (kind, src) in [(glow::VERTEX_SHADER, vs), (glow::FRAGMENT_SHADER, fs)] {
-            let s = gl.create_shader(kind)?;
-            gl.shader_source(s, &format!("{head}{src}"));
-            gl.compile_shader(s);
-            if !gl.get_shader_compile_status(s) {
-                return Err(gl.get_shader_info_log(s));
-            }
-            gl.attach_shader(p, s);
-            gl.delete_shader(s);
-        }
-        gl.link_program(p);
-        if gl.get_program_link_status(p) { Ok(p) } else { Err(gl.get_program_info_log(p)) }
-    }
-}
-
-/// Attribute layout: vec3, vec3, rgba8 and optionally a float.
-unsafe fn stream(gl: &glow::Context, instanced: bool) -> Result<Stream, String> {
-    unsafe {
-        let (vao, vbo) = (gl.create_vertex_array()?, gl.create_buffer()?);
-        gl.bind_vertex_array(Some(vao));
-        gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
-        let stride = if instanced { 32 } else { 28 };
-        gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, stride, 0);
-        gl.vertex_attrib_pointer_f32(1, 3, glow::FLOAT, false, stride, 12);
-        gl.vertex_attrib_pointer_f32(2, 4, glow::UNSIGNED_BYTE, true, stride, 24);
-        if instanced {
-            gl.vertex_attrib_pointer_f32(3, 1, glow::FLOAT, false, stride, 28);
-        }
-        for i in 0..if instanced { 4 } else { 3 } {
-            gl.enable_vertex_attrib_array(i);
-            gl.vertex_attrib_divisor(i, instanced as u32);
-        }
-        gl.bind_vertex_array(None);
-        Ok(Stream { vao, vbo, count: 0 })
-    }
-}
-
-unsafe fn upload(gl: &glow::Context, s: &mut Stream, data: &[u32], words: usize) {
-    unsafe {
-        gl.bind_buffer(glow::ARRAY_BUFFER, Some(s.vbo));
-        let bytes = std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), std::mem::size_of_val(data));
-        gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::DYNAMIC_DRAW);
-        s.count = (data.len() / words) as i32;
-    }
-}
-
-unsafe fn layer(gl: &glow::Context) -> Result<Layer, String> {
-    unsafe { Ok(Layer { tris: stream(gl, false)?, lines: stream(gl, true)?, rev: u64::MAX }) }
-}
-
-impl Renderer {
-    pub fn new(gl: &Arc<glow::Context>) -> Result<Self, String> {
-        let mut g = vec![];
-        const R: i32 = 25;
-        for i in -R..=R {
-            let c = if i % 5 == 0 { [120, 130, 145, 90] } else { [130, 140, 155, 45] };
-            let (t, r) = (i as f64, R as f64);
-            line(&mut g, DVec3::new(t, -r, 0.), DVec3::new(t, r, 0.), c, 1.0);
-            line(&mut g, DVec3::new(-r, t, 0.), DVec3::new(r, t, 0.), c, 1.0);
-        }
-        for (d, c) in [(DVec3::X, [214, 48, 49]), (DVec3::Y, [30, 150, 70]), (DVec3::Z, [40, 90, 220])] {
-            line(&mut g, DVec3::ZERO, d * 1000.0, [c[0], c[1], c[2], 255], 1.6);
-            line(&mut g, DVec3::ZERO, d * -1000.0, [c[0], c[1], c[2], 90], 1.0);
-        }
-        // SAFETY: called from eframe's creation hook, with the context current.
-        unsafe {
-            let mut r = Self {
-                mesh: program(gl, MESH_VS, MESH_FS)?,
-                wire: program(gl, WIRE_VS, WIRE_FS)?,
-                layers: [layer(gl)?, layer(gl)?],
-                guides: stream(gl, true)?,
-            };
-            upload(gl, &mut r.guides, &g, 8);
-            Ok(r)
-        }
+        m.draw(&(0..n).map(|i| (p(i), p(i + 1))).collect::<Vec<_>>(), n > 4);
+        let f = m.faces().next().unwrap().0;
+        m.push_pull(f, 2.0);
+        assert!(m.volume().is_some());
+        m
     }
 
-    pub fn paint(&mut self, gl: &glow::Context, scenes: [&Scene; 2], view: &View, scale: f32) {
-        // SAFETY: called from egui's paint callback, with the context current.
-        unsafe {
-            for (l, scene) in self.layers.iter_mut().zip(scenes) {
-                if l.rev != scene.rev {
-                    upload(gl, &mut l.tris, &scene.tris, 7);
-                    upload(gl, &mut l.lines, &scene.lines, 8);
-                    l.rev = scene.rev;
-                }
-            }
-            let mvp = view.mvp.to_cols_array();
-            gl.enable(glow::DEPTH_TEST);
-            gl.depth_func(glow::LEQUAL);
-            gl.depth_mask(true);
-            gl.clear_depth_f32(1.0);
-            gl.clear(glow::DEPTH_BUFFER_BIT);
-            gl.disable(glow::CULL_FACE);
-
-            gl.disable(glow::BLEND);
-            gl.use_program(Some(self.mesh));
-            gl.uniform_matrix_4_f32_slice(gl.get_uniform_location(self.mesh, "mvp").as_ref(), false, &mvp);
-            let l = view.light;
-            gl.uniform_3_f32(gl.get_uniform_location(self.mesh, "light").as_ref(), l.x, l.y, l.z);
-            // Surroundings yield to coplanar faces of the active model.
-            gl.polygon_offset(0.0, 8.0);
-            for (t, back) in [(&self.layers[1].tris, true), (&self.layers[0].tris, false)] {
-                if back {
-                    gl.enable(glow::POLYGON_OFFSET_FILL);
-                } else {
-                    gl.disable(glow::POLYGON_OFFSET_FILL);
-                }
-                gl.bind_vertex_array(Some(t.vao));
-                gl.draw_arrays(glow::TRIANGLES, 0, t.count);
-            }
-
-            gl.enable(glow::BLEND);
-            gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
-            gl.use_program(Some(self.wire));
-            let u = |n: &str| gl.get_uniform_location(self.wire, n);
-            gl.uniform_matrix_4_f32_slice(u("mvp").as_ref(), false, &mvp);
-            gl.uniform_2_f32(u("size").as_ref(), view.size[0], view.size[1]);
-            gl.uniform_1_f32(u("scale").as_ref(), scale);
-            gl.uniform_1_f32(u("bias").as_ref(), 1.0);
-            gl.uniform_1_f32(u("pull").as_ref(), view.pull);
-            for t in self.layers.iter().rev().map(|l| &l.lines) {
-                gl.bind_vertex_array(Some(t.vao));
-                gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 4, t.count);
-            }
-            // Grid and axes sit just behind faces lying on the ground.
-            gl.depth_mask(false);
-            gl.uniform_1_f32(u("bias").as_ref(), -2.0);
-            gl.uniform_matrix_4_f32_slice(u("mvp").as_ref(), false, &view.guides.to_cols_array());
-            gl.bind_vertex_array(Some(self.guides.vao));
-            let n = if view.grid { self.guides.count } else { 0 };
-            gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 4, n);
-            gl.depth_mask(true);
-            gl.bind_vertex_array(None);
-            gl.disable(glow::DEPTH_TEST);
-        }
+    #[test]
+    fn outlines_are_the_silhouette() {
+        // A box seen from a corner has a hexagonal outline, wherever its normals point.
+        let mut m = prism(4);
+        let view = dvec3(0.4, 0.8, 0.5);
+        assert_eq!(outlines(&m, &DAffine3::IDENTITY, view), 6);
+        let f = m.faces().next().unwrap().0;
+        m.reverse(f);
+        assert_eq!(outlines(&m, &DAffine3::IDENTITY, view), 6);
+        let xf = DAffine3::from_scale_rotation_translation(dvec3(-1., 2., 0.7), DQuat::from_rotation_x(0.3), DVec3::X);
+        assert_eq!(outlines(&m, &xf, view), 6);
     }
 
-    pub fn destroy(&self, gl: &glow::Context) {
-        // SAFETY: called from eframe's exit hook, with the context current.
-        unsafe {
-            gl.delete_program(self.mesh);
-            gl.delete_program(self.wire);
-            for s in self.layers.iter().flat_map(|l| [&l.tris, &l.lines]).chain([&self.guides]) {
-                gl.delete_vertex_array(s.vao);
-                gl.delete_buffer(s.vbo);
-            }
-        }
+    #[test]
+    fn a_cylinder_has_two_side_lines() {
+        let m = prism(24);
+        let s = scene(&m, &DAffine3::IDENTITY, true, false);
+        let soft = |l: &&[u32]| l[2] != l[5];
+        assert_eq!(s.lines.chunks(LINE_WORDS).filter(soft).count(), 24);
+        let sides = s.lines.chunks(LINE_WORDS).filter(soft).filter(|l| is_outline(l, Vec3::X));
+        assert_eq!(sides.count(), 2);
+        // Without outlines the soft edges are not even there.
+        let s = scene(&m, &DAffine3::IDENTITY, false, false);
+        assert_eq!(s.lines.len() / LINE_WORDS, 48);
+    }
+
+    #[test]
+    fn hidden_geometry_has_no_outline_and_casts_nothing() {
+        let all = |s: &Scene| (s.tris.len() / TRI_WORDS / 3, s.lines.len() / LINE_WORDS, s.pick.len());
+        let ghosts = |s: &Scene| s.lines.chunks(LINE_WORDS).filter(|l| l[6] == rgba(GHOST.color)).count();
+        let mut m = prism(4);
+        let top = m.faces().find(|(_, f)| f.n.z > 0.5).unwrap().0;
+        m.hide_faces([top], 1);
+        let s = scene(&m, &DAffine3::IDENTITY, true, false);
+        assert_eq!(all(&s), (10, 12, 10));
+        // All of the hole's rim is an outline now, not only the two edges on the silhouette.
+        assert_eq!(outlines(&m, &DAffine3::IDENTITY, dvec3(0.4, 0.8, 0.5)), 6 + 2);
+        let s = scene(&m, &DAffine3::IDENTITY, true, true);
+        assert_eq!((all(&s), ghosts(&s)), ((10, 16, 12), 4));
+
+        // A hidden seam is gone even where it would be on the silhouette; shown, it is dashed only.
+        let mut m = prism(24);
+        let seam = m.edges().find(|(_, e)| e.soft).unwrap().0;
+        m.hide_edges([seam], 1);
+        assert_eq!(all(&scene(&m, &DAffine3::IDENTITY, true, false)).1, 71);
+        let s = scene(&m, &DAffine3::IDENTITY, true, true);
+        assert_eq!((all(&s).1, ghosts(&s)), (48 + 24 + 23, 24));
+    }
+
+    #[test]
+    fn loose_edges_are_outlines_and_folds_are_not() {
+        let mut m = Model::default();
+        m.draw(&[(DVec3::ZERO, DVec3::X)], false);
+        assert_eq!(outlines(&m, &DAffine3::IDENTITY, DVec3::Z), 1);
+        // A square split by a line: the split is no outline from either side.
+        let q = [DVec3::ZERO, DVec3::X, dvec3(1., 1., 0.), DVec3::Y];
+        m.draw(&(0..4).map(|i| (q[i], q[(i + 1) % 4])).collect::<Vec<_>>(), false);
+        m.draw(&[(q[0], q[2])], false);
+        assert_eq!(m.faces().count(), 2);
+        assert_eq!(outlines(&m, &DAffine3::IDENTITY, DVec3::Z), 4);
+        assert_eq!(outlines(&m, &DAffine3::IDENTITY, -DVec3::Z), 4);
     }
 }

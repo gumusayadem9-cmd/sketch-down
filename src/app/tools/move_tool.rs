@@ -171,7 +171,7 @@ fn within(app: &App, e: &Pointer, from: DVec3, limits: &[DVec3]) -> DVec3 {
     let to_ray = || {
         let ray = app.ray(e.pos);
         match limits {
-            [n] => ray.plane(&Plane::new(w, *n)).filter(|t| *t > 0.0 && *t < 1e4).map(|t| ray.at(t)),
+            [n] => ray.plane(&Plane::new(w, *n)).filter(|t| *t > 0.0 && *t < app.camera.farthest()).map(|t| ray.at(t)),
             [n, m] => {
                 let d = n.cross(*m).normalize();
                 ray.closest_on_line(w, d).map(|s| w + d * s)

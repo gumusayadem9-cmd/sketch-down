@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::app::files::Pending;
 use crate::app::tools::TOOLS;
-use eframe::egui::{Context, Grid, Id, Modal, Ui};
+use eframe::egui::{Context, Grid, Id, Modal, ScrollArea, Ui};
 
 impl App {
     pub fn dialogs(&mut self, ctx: &Context) {
@@ -40,38 +40,43 @@ impl App {
 
     fn shortcuts(&mut self, ui: &mut Ui) {
         ui.heading(self.t("Kısayollar", "Shortcuts"));
+        let room = ui.ctx().content_rect().height() - 140.0;
         let grid = |id| Grid::new(id).num_columns(2).spacing([24.0, 5.0]);
-        ui.horizontal_top(|ui| {
-            grid("tool keys").show(ui, |ui| {
-                for t in TOOLS.iter().copied().flatten() {
-                    ui.monospace(t.key.map_or("", |k| self.key_name(k)));
-                    ui.label(self.t(t.tr, t.en));
-                    ui.end_row();
-                }
-            });
-            ui.add_space(28.0);
-            grid("keys").show(ui, |ui| {
-                for (k, tr, en) in [
-                    ("→ ← ↑", "X / Y / Z eksenine kilitle", "Lock to X / Y / Z"),
-                    ("Aşağı ok", "Son gösterilen kenara paralel / dik", "Parallel / square to the last edge"),
-                    ("Shift", "Çizerken yönü tut", "Hold the direction while drawing"),
-                    ("Shift+Boşluk", "Kementle seç", "Lasso select"),
-                    ("Ctrl+T", "Seçimi kaldır", "Select none"),
-                    ("0-9 Enter", "Tam ölçü gir (2,5 · 250cm · 3' 6\" · 3;4)", "Exact size (2.5 · 250cm · 3' 6\" · 3;4)"),
-                    ("Ctrl+G", "Grup yap", "Make group"),
-                    ("G", "Bileşen yap", "Make component"),
-                    ("Ctrl+Shift+G", "Grubu dağıt", "Explode group"),
-                    ("Ctrl", "Taşırken, döndürürken, aynalarken kopyala", "Copy while moving, rotating, flipping"),
-                    ("5x · /5", "Kopyadan sonra: dizi", "After a copy: array"),
-                    ("[1;2;3] · <1;2;3>", "Çizerken, taşırken: şu noktaya · şu kadar", "While drawing or moving: to · by"),
-                    ("Ctrl+X / C / V", "Kes / kopyala / yapıştır", "Cut / copy / paste"),
-                    ("Shift+Z", "Tümünü göster", "Zoom to fit"),
-                    ("Esc", "İptal", "Cancel"),
-                ] {
-                    ui.monospace(k);
-                    ui.label(self.t(tr, en));
-                    ui.end_row();
-                }
+        ScrollArea::vertical().max_height(room).show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                grid("tool keys").show(ui, |ui| {
+                    for t in TOOLS.iter().copied().flatten() {
+                        ui.monospace(t.key.map_or("", |k| self.key_name(k)));
+                        ui.label(self.t(t.tr, t.en));
+                        ui.end_row();
+                    }
+                });
+                ui.add_space(28.0);
+                grid("keys").show(ui, |ui| {
+                    for (k, tr, en) in [
+                        ("→ ← ↑", "X / Y / Z eksenine kilitle", "Lock to X / Y / Z"),
+                        ("Aşağı ok", "Son gösterilen kenara paralel / dik", "Parallel / square to the last edge"),
+                        ("Shift", "Çizerken yönü tut", "Hold the direction while drawing"),
+                        ("Shift+Boşluk", "Kementle seç", "Lasso select"),
+                        ("Ctrl+T", "Seçimi kaldır", "Select none"),
+                        ("0-9 Enter", "Tam ölçü gir (2,5 · 250cm · 3' 6\" · 3;4)", "Exact size (2.5 · 250cm · 3' 6\" · 3;4)"),
+                        ("Ctrl+G", "Grup yap", "Make group"),
+                        ("G", "Bileşen yap", "Make component"),
+                        ("Ctrl+Shift+G", "Grubu dağıt", "Explode group"),
+                        ("Ctrl", "Taşırken, döndürürken, aynalarken kopyala", "Copy while moving, rotating, flipping"),
+                        ("5x · /5", "Kopyadan sonra: dizi", "After a copy: array"),
+                        ("[1;2;3] · <1;2;3>", "Çizerken, taşırken: şu noktaya · şu kadar", "While drawing or moving: to · by"),
+                        ("Ctrl+X / C / V", "Kes / kopyala / yapıştır", "Cut / copy / paste"),
+                        ("Shift+Z", "Tümünü göster", "Zoom extents"),
+                        ("K", "Arka kenarlar", "Back edges"),
+                        ("Page Up / Down", "Önceki / sonraki sahne", "Previous / next scene"),
+                        ("Esc", "İptal", "Cancel"),
+                    ] {
+                        ui.monospace(k);
+                        ui.label(self.t(tr, en));
+                        ui.end_row();
+                    }
+                });
             });
         });
         ui.add_space(8.0);

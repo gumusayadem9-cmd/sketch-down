@@ -129,7 +129,7 @@ impl App {
         let c = AXES.iter().position(|a| a.dot(n).abs() > 1.0 - 1e-9).map_or(MAGENTA, |i| AXIS_COLORS[i]);
         // About the same size on screen at any distance.
         let f = self.frame();
-        let size = f.world(s.p).distance(self.camera.eye) * 0.03;
+        let size = self.camera.span(f.world(s.p), self.rect, 24.0);
         let part = |d: DVec3| f.along(d, size).unwrap_or(d);
         if ctx.axes {
             self.seg(p, s.p - part(n), s.p + part(n), Stroke::new(3.0, c));

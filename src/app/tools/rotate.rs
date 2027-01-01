@@ -52,7 +52,7 @@ impl Dial {
             app.frame().world(e.snap.p)
         } else {
             let ray = app.ray(e.pos);
-            ray.at(ray.plane(&self.plane()).filter(|t| *t > 0.0 && *t < 1e4)?)
+            ray.at(ray.plane(&self.plane()).filter(|t| *t > 0.0 && *t < app.camera.farthest())?)
         } - self.centre;
         (v - self.axis * v.dot(self.axis)).try_normalize()
     }
@@ -83,9 +83,8 @@ impl Dial {
     }
     fn draw(&self, app: &App, p: &Painter, zero: DVec3) {
         let at = |v: DVec3| app.camera.project(self.centre + v, app.rect);
-        // World length of the radius, from how large one unit looks here.
-        let (Some(c), Some(q)) = (at(DVec3::ZERO), at(app.camera.right() * 1e-3)) else { return };
-        let r = RADIUS as f64 * 1e-3 / (c.distance(q) as f64).max(1e-9);
+        let Some(c) = at(DVec3::ZERO) else { return };
+        let r = app.camera.span(self.centre, app.rect, RADIUS as f64);
         let color = self.color(app);
         let ring = |k: f64, w: f32| {
             let pts: Option<Vec<Pos2>> = (0..=48).map(|i| at(self.turned(zero, i as f64 / 48.0 * TAU) * r * k)).collect();
@@ -179,7 +178,7 @@ impl Turn {
         d.draw(app, p, self.zero);
         self.grab.draw_ghost(app, p);
         let c = d.color(app);
-        let reach = app.camera.eye.distance(d.centre) * 0.25;
+        let reach = reach(app, d.centre);
         let at = |v: DVec3| app.camera.project(d.centre + v * reach, app.rect);
         let n = 1 + (self.angle.abs() / 0.1) as usize;
         let pts: Option<Vec<Pos2>> = (0..=n).map(|i| at(d.turned(self.zero, self.angle * i as f64 / n as f64) * 0.35)).collect();
@@ -191,6 +190,11 @@ impl Turn {
         let plus = if self.grab.copying() { "+ " } else { "" };
         app.tip(p, e, &format!("{plus}{:.1}°", self.angle.abs().to_degrees()));
     }
+}
+
+/// World length of the lines drawn from the centre.
+fn reach(app: &App, centre: DVec3) -> f64 {
+    app.camera.span(centre, app.rect, app.rect.height() as f64 * 0.4)
 }
 
 /// Triangles from `c` to consecutive points.
@@ -378,7 +382,7 @@ impl Tool for Rotate {
             State::Arm { dial, custom, .. } => {
                 let (dial, zero) = Self::arm(app, e, dial, *custom);
                 dial.draw(app, p, zero);
-                let reach = app.camera.eye.distance(dial.centre) * 0.25;
+                let reach = reach(app, dial.centre);
                 let c = dial.color(app);
                 if app.press.is_some() && *custom {
                     world_seg(app, p, dial.centre - dial.axis * reach, dial.centre + dial.axis * reach, Stroke::new(2.0, c));

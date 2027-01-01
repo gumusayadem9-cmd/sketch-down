@@ -28,6 +28,7 @@ mod shape;
 mod still;
 #[cfg(test)]
 mod transform_tests;
+pub mod walk;
 
 use super::snap::{Snap, Snapping};
 use super::App;
@@ -42,7 +43,8 @@ pub static TOOLS: &[&[&ToolInfo]] = &[
     &[&arc2::INFO, &arc::CENTRE, &arc::THREE, &arc::PIE],
     &[&push_pull::INFO, &follow_me::INFO, &move_tool::INFO, &rotate::INFO, &scale::INFO, &flip::INFO, &offset::INFO, &erase::INFO],
     &[&paint::INFO, &measure::INFO],
-    &[&navigate::ORBIT, &navigate::PAN],
+    &[&navigate::ORBIT, &navigate::PAN, &navigate::ZOOM, &navigate::ZOOM_WINDOW],
+    &[&walk::POSITION, &walk::WALK, &navigate::LOOK],
 ];
 
 /// How a tool is presented and created.
@@ -97,6 +99,10 @@ pub trait Tool {
     }
     /// The tool was picked, or picked again; what its modifiers toggled goes back to normal.
     fn chosen(&mut self, _app: &mut App) {}
+    /// Called on every frame, `dt` seconds after the last. True asks for another frame soon.
+    fn tick(&mut self, _app: &mut App, _e: &Pointer, _dt: f64) -> bool {
+        false
+    }
     /// Ctrl was tapped. While an operation runs, a second call takes the change back.
     fn ctrl(&mut self, _app: &mut App) {}
     /// Changes the number of segments curves are drawn with, and returns the new one.

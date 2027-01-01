@@ -3,6 +3,7 @@
 mod dialogs;
 pub mod menu;
 pub mod panels;
-mod side;
+pub mod side;
 mod status;
+mod tabs;
 mod toolbar;

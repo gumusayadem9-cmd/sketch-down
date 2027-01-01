@@ -3,10 +3,10 @@
 use super::App;
 use super::clipboard;
 use super::commands;
-use super::tools::{Pointer, TOOLS, navigate};
 use super::snap::AXES;
+use super::tools::{Pointer, TOOLS};
 use crate::units::Coordinates;
-use eframe::egui::{self, Key, Modifiers, PointerButton, Pos2};
+use eframe::egui::{self, Event, Key, Modifiers, Pos2};
 use glam::DVec3;
 
 /// Letters and the space bar arrive as text, so that they do not interfere with typing a measurement.
@@ -36,12 +36,25 @@ impl App {
     pub fn keys(&mut self, ctx: &egui::Context, e: &Pointer) {
         // Before shortcuts take their events away.
         self.modifiers(ctx);
-        let mut used = vec![];
-        let mut hit = |m: Modifiers, k: Key| {
-            let hit = ctx.input_mut(|i| i.consume_key(m, k));
-            used.extend(hit.then_some(k));
-            hit
-        };
+        // Taken with the modifiers of its own key press: those of the frame may be over by now,
+        // and shortcuts remove their events.
+        let text = ctx.input(|i| {
+            let (mut text, mut mods) = (String::new(), i.modifiers);
+            for e in &i.events {
+                match e {
+                    Event::Key { pressed: true, modifiers, .. } => mods = *modifiers,
+                    // AltGr, which types brackets, may report itself as Ctrl+Alt.
+                    Event::Text(t) if !mods.command || mods.alt => {
+                        // Shift+Z is not Z, but many layouts need Shift for digits and signs.
+                        let other = |c: char| mods.shift && self.typed.is_empty() && (c.is_alphabetic() || c == ' ');
+                        text.extend(t.chars().filter(|c| !other(*c)));
+                    }
+                    _ => {}
+                }
+            }
+            text
+        });
+        let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
         // egui ignores extra modifiers, so Ctrl+Shift+Z has to be tried before Ctrl+Z.
         for shift in [true, false] {
             for c in commands::all() {
@@ -83,14 +96,6 @@ impl App {
                 }
             }
         }
-        let text: String = ctx.input(|i| {
-            if i.modifiers.command && !i.modifiers.alt {
-                return String::new();
-            }
-            i.events.iter().filter_map(|e| if let egui::Event::Text(t) = e { Some(t.as_str()) } else { None }).collect()
-        });
-        // Shift+Z also types a Z, which must not count as another shortcut.
-        let text: String = text.chars().filter(|c| !used.iter().any(|k| types(*k, c.to_ascii_lowercase()))).collect();
         self.text(&text, ctx);
     }
     /// Tells the tool about modifier keys. Between operations Ctrl counts when it is let go
@@ -98,9 +103,9 @@ impl App {
     fn modifiers(&mut self, ctx: &egui::Context) {
         let (now, other) = ctx.input(|i| {
             let key = |e: &egui::Event| match e {
-                egui::Event::Key { key, pressed: true, .. } => !is_modifier(*key),
-                egui::Event::PointerButton { pressed: true, .. } => true,
-                egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => true,
+                Event::Key { key, pressed: true, .. } => !is_modifier(*key),
+                Event::PointerButton { pressed: true, .. } => true,
+                Event::Copy | Event::Cut | Event::Paste(_) => true,
                 _ => false,
             };
             (i.modifiers, i.events.iter().any(key) || !i.focused)
@@ -145,7 +150,7 @@ impl App {
             } else if !self.typed.is_empty() {
                 // Only in "5 1/2" does a space mean anything.
                 let space = c == ' ' && self.typed.ends_with(|c: char| c.is_ascii_digit());
-                if (space || ".,;x*mcsr/:'\"[]<>-".contains(c)) && self.typed.len() < 32 {
+                if (space || ".,;x*mcsr/:'\"[]<>-deg°".contains(c)) && self.typed.len() < 32 {
                     self.typed.push(c);
                 }
             } else if let Some(k) =
@@ -159,6 +164,9 @@ impl App {
     }
     /// Ends the operation in progress, else clears the selection, else leaves the group.
     fn escape(&mut self) {
+        if self.playing() {
+            return self.play(false);
+        }
         if !self.tool().busy() && self.typed.is_empty() {
             if !self.sel.is_empty() {
                 self.sel.clear();
@@ -223,32 +231,6 @@ impl App {
         if let Some(from) = self.press.take() {
             let e = Pointer { clicks, dragged: e.pos.distance(from) > 6.0, ..e };
             self.with_tool(|t, app| t.release(app, &e));
-        }
-    }
-
-    // ---- camera --------------------------------------------------------------------
-
-    pub fn navigate(&mut self, ui: &egui::Ui, r: &egui::Response) {
-        let (delta, mods, scroll, zoom) =
-            ui.input(|i| (i.pointer.delta(), i.modifiers, i.smooth_scroll_delta().y, i.zoom_delta()));
-        let by = |b| r.dragged_by(b);
-        let left = by(PointerButton::Primary);
-        let mid = by(PointerButton::Middle) || by(PointerButton::Secondary);
-        if r.drag_started()
-            && let Some(p) = ui.input(|i| i.pointer.press_origin())
-        {
-            self.pivot = self.focus(p);
-        }
-        if (left && self.tool_is(&navigate::PAN)) || (mid && mods.shift) {
-            self.camera.pan(self.pivot, delta.x as f64, delta.y as f64, self.rect);
-        } else if (left && self.tool_is(&navigate::ORBIT)) || mid {
-            self.camera.orbit(self.pivot, delta.x as f64 * 0.007, delta.y as f64 * 0.007);
-        }
-        if let Some(p) = r.hover_pos() {
-            let f = (-scroll as f64 * 0.004).exp() / zoom as f64;
-            if (f - 1.0).abs() > 1e-6 {
-                self.camera.zoom(self.focus(p), f);
-            }
         }
     }
 }

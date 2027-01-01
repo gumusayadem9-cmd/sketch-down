@@ -1,6 +1,7 @@
 //! Keyboard, camera navigation, and passing pointer events to the active tool.
 
 use super::App;
+use super::clipboard;
 use super::commands;
 use super::tools::{Pointer, TOOLS, navigate};
 use eframe::egui::{self, Key, Modifiers, PointerButton, Pos2};
@@ -9,50 +10,16 @@ use eframe::egui::{self, Key, Modifiers, PointerButton, Pos2};
 fn is_text(m: Modifiers, k: Key) -> bool {
     m.is_none() && (k == Key::Space || k.name().len() == 1)
 }
+fn is_modifier(k: Key) -> bool {
+    use Key::{AltLeft, AltRight, ControlLeft, ControlRight, ShiftLeft, ShiftRight, SuperLeft, SuperRight};
+    let sides = [AltLeft, AltRight, ControlLeft, ControlRight, ShiftLeft, ShiftRight, SuperLeft, SuperRight];
+    sides.contains(&k)
+}
 fn types(k: Key, c: char) -> bool {
     k == Key::Space && c == ' ' || k.name().eq_ignore_ascii_case(c.encode_utf8(&mut [0; 4]))
 }
 
-/// What a modifier key has done since it went down.
-#[derive(Clone, Copy, Default, PartialEq)]
-pub enum Held {
-    #[default]
-    Up,
-    /// Toggled something in the tool.
-    Toggled,
-    /// Became part of a shortcut.
-    Chord,
-}
-
 impl App {
-    /// Tapping Ctrl or Alt tells the tool; pressing another key meanwhile takes that back.
-    fn modifiers(&mut self, ctx: &egui::Context) {
-        let (now, chord) = ctx.input(|i| {
-            let other = |e: &egui::Event| match e {
-                egui::Event::Key { key, pressed: true, .. } => !matches!(
-                    key,
-                    Key::ControlLeft | Key::ControlRight | Key::AltLeft | Key::AltRight | Key::ShiftLeft | Key::ShiftRight
-                ),
-                egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => true,
-                _ => false,
-            };
-            ([i.modifiers.command, i.modifiers.alt], i.events.iter().any(other))
-        });
-        let tell: [fn(&mut App); 2] =
-            [|a| a.with_tool(|t, app| t.ctrl(app)), |a| a.with_tool(|t, app| t.alt(app))];
-        for (i, tell) in tell.into_iter().enumerate() {
-            let was = self.held[i];
-            self.held[i] = match (now[i], was) {
-                (false, _) => Held::Up,
-                (true, Held::Up) if !chord => Held::Toggled,
-                (true, Held::Toggled) if !chord => Held::Toggled,
-                (true, _) => Held::Chord,
-            };
-            if (self.held[i] == Held::Toggled) != (was == Held::Toggled) && now[i] {
-                tell(self);
-            }
-        }
-    }
     /// Ctrl + and Ctrl −: finer or coarser curves, also for the one just drawn.
     pub fn change_segments(&mut self, by: i32) -> bool {
         let Some(n) = self.with_tool(|t, _| t.segments(by)) else { return false };
@@ -64,6 +31,7 @@ impl App {
     }
 
     pub fn keys(&mut self, ctx: &egui::Context, e: &Pointer) {
+        // Before shortcuts take their events away.
         self.modifiers(ctx);
         let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
         // egui ignores extra modifiers, so Ctrl+Shift+Z has to be tried before Ctrl+Z.
@@ -75,6 +43,9 @@ impl App {
                 }
             }
         }
+        if let Some(c) = clipboard::requested(ctx) {
+            (c.run)(self, ctx);
+        }
         if hit(Modifiers::NONE, Key::Escape) {
             self.escape();
         }
@@ -82,7 +53,7 @@ impl App {
             self.delete();
         }
         for (k, i) in [(Key::ArrowRight, 0), (Key::ArrowLeft, 1), (Key::ArrowUp, 2)] {
-            if hit(Modifiers::NONE, k) {
+            if hit(Modifiers::NONE, k) && !self.with_tool(|t, app| t.arrow(app, i)) {
                 self.lock = if self.lock == Some(i) { None } else { Some(i) };
             }
         }
@@ -97,23 +68,67 @@ impl App {
             let pressed = ctx.input(|i| i.modifiers.command && i.key_pressed(k));
             if pressed && self.change_segments(by) {
                 ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
+                // Ctrl was not meant for the tool after all.
+                if std::mem::take(&mut self.ctrl_ran) {
+                    self.with_tool(|t, app| t.ctrl(app));
+                }
             }
         }
         let text: String = ctx.input(|i| {
-            if i.modifiers.command {
+            if i.modifiers.command && !i.modifiers.alt {
                 return String::new();
             }
             i.events.iter().filter_map(|e| if let egui::Event::Text(t) = e { Some(t.as_str()) } else { None }).collect()
         });
         self.text(&text, ctx);
     }
+    /// Tells the tool about modifier keys. Between operations Ctrl counts when it is let go
+    /// again, because until then it may belong to a shortcut or a click; so does Alt, always.
+    fn modifiers(&mut self, ctx: &egui::Context) {
+        let (now, other) = ctx.input(|i| {
+            let key = |e: &egui::Event| match e {
+                egui::Event::Key { key, pressed: true, .. } => !is_modifier(*key),
+                egui::Event::PointerButton { pressed: true, .. } => true,
+                egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => true,
+                _ => false,
+            };
+            (i.modifiers, i.events.iter().any(key) || !i.focused)
+        });
+        // AltGr, which many keyboards need for brackets, may report itself as Ctrl+Alt.
+        let now = Modifiers { command: now.command && !now.alt, ..now };
+        let was = std::mem::replace(&mut self.mods, now);
+        let busy = self.tool().busy();
+        if now.command && !was.command {
+            (self.ctrl_tap, self.ctrl_ran) = (!busy, busy);
+            if busy {
+                self.with_tool(|t, app| t.ctrl(app));
+            }
+        }
+        if now.alt && !was.alt {
+            self.alt_tap = true;
+        }
+        if now.shift && !was.shift {
+            self.with_tool(|t, app| t.shift(app));
+        }
+        if other {
+            (self.ctrl_tap, self.alt_tap) = (false, false);
+        }
+        if !now.command && std::mem::take(&mut self.ctrl_tap) {
+            self.with_tool(|t, app| t.ctrl(app));
+        }
+        if !now.alt && std::mem::take(&mut self.alt_tap) {
+            self.with_tool(|t, app| t.alt(app));
+        }
+    }
     /// Digits start a measurement; until then letters are shortcuts.
     pub fn text(&mut self, text: &str, ctx: &egui::Context) {
         for c in text.chars().flat_map(char::to_lowercase) {
-            // Dividing only makes sense for something already there, such as a finished copy.
+            // Arrays only make sense for something already there, coordinates for a start as well.
             // A separator leaves the first of two values as it is.
-            let more = matches!(c, ';' | ',') && (self.retypable || self.tool().busy());
-            let starts = matches!(c, '.' | '-') || more || c == '/' && self.retypable;
+            let more = self.retypable || self.tool().busy();
+            let starts = matches!(c, '.' | '-')
+                || matches!(c, '/' | '*') && self.retypable
+                || matches!(c, '[' | '<' | ';' | ',') && more;
             if c.is_ascii_digit() || (self.typed.is_empty() && starts) {
                 self.typed.push(c);
             } else if !self.typed.is_empty() {

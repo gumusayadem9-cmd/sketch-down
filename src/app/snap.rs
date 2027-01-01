@@ -26,6 +26,18 @@ pub enum Kind {
     Free,
 }
 
+impl Kind {
+    /// The snapped point itself is meant, not just the place where the pointer's ray ends.
+    /// Tools that bring the pointer into a plane of their own should project such points.
+    pub fn exact(self) -> bool {
+        !matches!(self, Kind::Face | Kind::Axis(_) | Kind::Free)
+    }
+    /// One particular point of the geometry.
+    pub fn point(self) -> bool {
+        matches!(self, Kind::End | Kind::Mid)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Snap {
     pub p: DVec3,

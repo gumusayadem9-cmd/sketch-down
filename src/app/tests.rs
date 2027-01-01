@@ -55,7 +55,7 @@ impl App {
             self.rebuild();
         }
     }
-    fn world_volume(&self) -> f64 {
+    pub fn world_volume(&self) -> f64 {
         self.doc.flat().iter().filter_map(|(m, xf)| Some(m.volume()? * xf.matrix3.determinant().abs())).sum()
     }
 }
@@ -72,7 +72,7 @@ pub fn sized(app: &App, x: f64, y: f64, z: f64) {
     assert!(s.distance(dvec3(x, y, z)) < 1e-6, "{s}");
 }
 /// A 2 × 2 × 2 box drawn with the tools.
-fn cube() -> App {
+pub fn cube() -> App {
     let mut app = App::headless();
     app.click(DVec3::ZERO);
     app.measure("2;2", dvec3(1., 1., 0.));
@@ -500,6 +500,8 @@ fn speed() {
     app.fit();
     time("pointer inference", &mut || _ = std::hint::black_box(app.pointer(app.rect.center(), Modifiers::NONE)));
     time("undo snapshot", &mut || drop(std::hint::black_box(m.clone())));
+    let half = m.verts().filter(|v| v.1.x > 60.5).map(|v| v.0).collect();
+    time("move half", &mut || m.clone().translate(&half, DVec3::Z * 0.5));
     time("push/pull", &mut || { m.push_pull(match hit.unwrap().item { Item::Face(f) => f, _ => unreachable!() }, 1.0); });
     assert!((m.volume().unwrap() - 3601.0).abs() < 1e-6);
     time("draw a line", &mut || m.draw(&[(DVec3::new(60.0, 60.0, 2.0), DVec3::new(61.0, 61.0, 2.0))], false));

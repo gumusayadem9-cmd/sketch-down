@@ -4,10 +4,12 @@ mod app;
 mod camera;
 mod doc;
 mod export;
+mod fold;
 mod frame;
 mod geom;
 mod icons;
 mod model;
+mod offset;
 mod render;
 mod units;
 

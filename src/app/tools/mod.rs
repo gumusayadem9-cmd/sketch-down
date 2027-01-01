@@ -6,7 +6,9 @@
 mod arc;
 mod arc2;
 mod circle;
+mod entry;
 mod erase;
+mod flip;
 mod follow_me;
 mod freehand;
 mod line;
@@ -14,12 +16,17 @@ mod measure;
 pub mod move_tool;
 pub mod navigate;
 pub mod paint;
+mod offset;
 mod push_pull;
 pub mod rect;
+mod rotate;
 mod rotated_rect;
+mod scale;
 pub mod select;
 mod shape;
 mod still;
+#[cfg(test)]
+mod transform_tests;
 
 use super::snap::{Snap, Snapping};
 use super::App;
@@ -32,7 +39,7 @@ pub static TOOLS: &[&[&ToolInfo]] = &[
     &[&line::INFO, &freehand::INFO],
     &[&rect::INFO, &rotated_rect::INFO, &circle::INFO, &circle::POLYGON],
     &[&arc2::INFO, &arc::CENTRE, &arc::THREE, &arc::PIE],
-    &[&push_pull::INFO, &follow_me::INFO, &move_tool::INFO, &erase::INFO],
+    &[&push_pull::INFO, &follow_me::INFO, &move_tool::INFO, &rotate::INFO, &scale::INFO, &flip::INFO, &offset::INFO, &erase::INFO],
     &[&paint::INFO, &measure::INFO],
     &[&navigate::ORBIT, &navigate::PAN],
 ];
@@ -89,14 +96,20 @@ pub trait Tool {
     }
     /// The tool was picked, or picked again; what its modifiers toggled goes back to normal.
     fn chosen(&mut self, _app: &mut App) {}
-    /// Ctrl was tapped. Called a second time, it takes the change back.
+    /// Ctrl was tapped. While an operation runs, a second call takes the change back.
     fn ctrl(&mut self, _app: &mut App) {}
-    /// Alt was tapped; otherwise like `ctrl`.
-    fn alt(&mut self, _app: &mut App) {}
     /// Changes the number of segments curves are drawn with, and returns the new one.
     /// The finished operation is then given it as if `24s` had been typed.
     fn segments(&mut self, _by: i32) -> Option<usize> {
         None
+    }
+    /// Alt was tapped.
+    fn alt(&mut self, _app: &mut App) {}
+    /// Shift went down.
+    fn shift(&mut self, _app: &mut App) {}
+    /// An arrow key chose this axis. Returns true to keep it from becoming a lock.
+    fn arrow(&mut self, _app: &mut App, _axis: usize) -> bool {
+        false
     }
     /// Abandons the operation in progress, putting a previewed document back.
     /// Must leave the tool ready for a fresh start.

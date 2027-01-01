@@ -762,11 +762,11 @@ impl Model {
         if ids.is_empty() {
             return self.sweep_orphans();
         }
-        let ef = self.edge_faces();
         let mut dead = HashSet::new();
         let mut planes: Vec<Plane> = vec![];
         let mut order: Vec<u32> = ids.iter().copied().collect();
         order.sort_unstable();
+        let ef = self.faces_beside(&order);
         for e in &order {
             let fs = &ef[e];
             for (i, &f) in fs.iter().enumerate() {

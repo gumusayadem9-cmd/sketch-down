@@ -359,9 +359,9 @@ impl Model {
         let near: Vec<u32> = self.edges_on(touched).collect();
         let mut gone = HashSet::new();
         if !near.is_empty() {
-            let ef = self.edge_faces();
+            let ef = self.faces_beside(&near);
             for i in near {
-                let redundant = match &ef[&i] {
+                let redundant = match &ef[&i][..] {
                     [] => true,
                     &[x, y] if x != y => {
                         let (x, y) = (self.face(x).unwrap(), self.face(y).unwrap());

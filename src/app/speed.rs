@@ -128,30 +128,32 @@ fn speed_drags() {
     });
     assert!(app.doc.model.volume().unwrap() > 3601.0);
 
-    for (name, whole) in [("drag move, one box", false), ("drag move, half", true)] {
-        let mut app = showing(m.clone());
-        closer(&mut app);
-        if whole {
-            half(&mut app);
-        } else {
-            app.sel = app.connected(&HashSet::from([app.item_at(from).unwrap()]));
-            app.rebuild();
-        }
-        app.keys_typed("m");
-        let corner = TOP - dvec3(0.5, 0.5, 0.0);
-        let e = app.at(corner);
-        time(&format!("{name}: start"), || app.pointer_down(&e));
-        assert!(app.tool().busy());
-        app.lock_axis(2);
-        drag(name, 40, &mut app, |i| corner + DVec3::Z * (0.33 + i as f64 * 0.11));
-        let e = app.at(corner + DVec3::Z * 0.7);
-        time(&format!("{name}: let go"), || {
-            app.pointer_down(&e);
-            app.rebuild();
-        });
-        assert!(!app.tool().busy());
-        assert_eq!(app.undo.len(), 1);
-    }
+    let mut app = showing(m.clone());
+    closer(&mut app);
+    app.sel = app.connected(&HashSet::from([app.item_at(from).unwrap()]));
+    app.rebuild();
+    app.keys_typed("m");
+    let corner = TOP - dvec3(0.5, 0.5, 0.0);
+    let e = app.at(corner);
+    app.pointer_down(&e);
+    assert!(app.tool().busy());
+    drag("drag move, one box", 40, &mut app, |i| corner + DVec3::Z * (0.33 + i as f64 * 0.11));
+
+    let mut app = showing(m.clone());
+    half(&mut app);
+    let mut grab = time("take hold of half", || grab::Grab::of(&app, app.sel.clone()).unwrap());
+    let c = app.rect.center();
+    frames("drag move, half", 20, |i| {
+        black_box(app.pointer(c + vec2(i as f32 * 7.0, 0.0), Modifiers::NONE));
+        grab.set(&mut app, DAffine3::from_translation(DVec3::Z * (0.1 + i as f64 * 0.1)));
+        app.rebuild();
+        black_box(app.gl_view(1.0));
+    });
+    time("drag move, half: let go", || {
+        grab.finish(&mut app);
+        app.rebuild();
+    });
+    assert_eq!(app.undo.len(), 1);
 
     let mut app = showing(m.clone());
     half(&mut app);

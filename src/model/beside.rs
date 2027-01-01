@@ -2,7 +2,7 @@
 //! answer is kept until edges or faces change, and copies of a model inherit it.
 
 use super::{Face, Model};
-use crate::quick::Marks;
+use crate::quick::{Map, Marks};
 use std::ops::Index;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -112,6 +112,26 @@ impl Model {
                 b
             }
         }
+    }
+    /// The same for a few edges, in the middle of work that would make the whole table useless at once.
+    pub(super) fn faces_beside(&self, edges: &[u32]) -> Map<u32, Vec<u32>> {
+        let mut out: Map<u32, Vec<u32>> = edges.iter().map(|e| (*e, vec![])).collect();
+        let ends: Vec<u32> = edges.iter().filter_map(|e| self.edge(*e)).flat_map(|e| [e.a, e.b]).collect();
+        let ends = Marks::of(self.verts.len(), &ends);
+        for (i, f) in self.faces() {
+            for l in &f.loops {
+                for k in 0..l.len() {
+                    let (a, b) = (l[k], l[(k + 1) % l.len()]);
+                    if ends.contains(&a)
+                        && ends.contains(&b)
+                        && let Some(fs) = self.lookup.get(&super::key(a, b)).and_then(|e| out.get_mut(e))
+                    {
+                        fs.push(i);
+                    }
+                }
+            }
+        }
+        out
     }
     /// Faces of closed shells: what is left after repeatedly removing faces with a free edge.
     pub(super) fn closed_faces(&self) -> Marks {

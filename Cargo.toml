@@ -12,6 +12,8 @@ earcutr = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rfd = "0.17"
+# Reads SketchUp files. Pinned: it is checked against real files with every new version.
+openskp = "=1.11.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 roxmltree = "0.21"
 # The font reader that egui brings along anyway, for the outlines of solid letters.

@@ -31,6 +31,7 @@ mod recovery;
 mod section_tests;
 mod sections;
 mod selection;
+mod sketchup;
 mod snap;
 #[cfg(test)]
 mod tests;
@@ -292,7 +293,8 @@ impl eframe::App for App {
         self.dialogs(&ctx);
         self.autosave(&ctx);
 
-        let name = self.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+        let opened = self.imports.opened.as_ref().and_then(|p| p.file_stem());
+        let name = self.path.as_ref().and_then(|p| p.file_name()).or(opened).map(|n| n.to_string_lossy().into_owned());
         let title = format!("{}{} — sketch-down", if self.dirty { "● " } else { "" }, name.as_deref().unwrap_or(self.t("Adsız", "Untitled")));
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));

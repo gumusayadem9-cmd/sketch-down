@@ -14,6 +14,7 @@ mod organise;
 mod sections;
 mod solids;
 mod tree;
+mod whole;
 
 pub use clip::Clip;
 pub use inspect::{Fault, FaultKind, Findings};
@@ -22,6 +23,7 @@ pub use notes::Round;
 pub use organise::{Hidden, Parts};
 pub use solids::{Refusal, SolidOp};
 pub use tree::{NewDef, Node, Tree};
+pub use whole::{Part, Whole};
 
 use crate::frame::usable;
 use crate::geom::{EPS, Plane};

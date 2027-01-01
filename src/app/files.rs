@@ -2,6 +2,7 @@
 
 use super::App;
 use super::pages::Tabs;
+use super::sketchup::is_skp;
 use crate::doc::Doc;
 use crate::look::Look;
 use crate::units::Units;
@@ -20,6 +21,10 @@ pub enum Pending {
 
 impl App {
     pub fn load(&mut self, p: PathBuf) {
+        if is_skp(&p) {
+            let ctx = self.fonts.clone().unwrap_or_default();
+            return self.take_skp(p, true, &ctx);
+        }
         match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|s| Doc::from_json(&s)) {
             Ok(m) => {
                 self.start_with(m);
@@ -46,6 +51,7 @@ impl App {
         self.undo.clear();
         self.redo.clear();
         self.path = None;
+        self.imports.opened = None;
         self.dirty = false;
         self.recovery.settled();
         self.forget_views();
@@ -58,7 +64,10 @@ impl App {
         self.cancel();
         let path = if ask { None } else { self.path.clone() };
         let path = path.or_else(|| {
-            rfd::FileDialog::new().add_filter("sketch-down", &["skd"]).set_file_name("model.skd").save_file()
+            let from = self.imports.opened.clone().unwrap_or_default();
+            let name = from.file_name().map_or("model.skd".into(), |n| n.to_string_lossy());
+            let dir = from.parent().filter(|d| d.is_dir()).unwrap_or(std::path::Path::new(""));
+            rfd::FileDialog::new().add_filter("sketch-down", &["skd"]).set_directory(dir).set_file_name(name).save_file()
         });
         let Some(path) = path else { return false };
         self.doc.units = Some(self.unit);
@@ -95,7 +104,7 @@ impl App {
         match p {
             Pending::New => self.reset(Doc::default()),
             Pending::Open => {
-                if let Some(p) = rfd::FileDialog::new().add_filter("sketch-down", &["skd"]).pick_file() {
+                if let Some(p) = rfd::FileDialog::new().add_filter("sketch-down, SketchUp", &["skd", "skp"]).pick_file() {
                     self.load(p);
                 }
             }

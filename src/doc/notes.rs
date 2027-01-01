@@ -178,7 +178,7 @@ impl Doc {
         })
     }
     /// An anchor in `def` that holds on to whatever is at `p`.
-    fn hold(&mut self, def: usize, p: DVec3) -> Option<Hold> {
+    pub(super) fn hold(&mut self, def: usize, p: DVec3) -> Option<Hold> {
         let (way, corners) = self.find(def, p)?;
         let (mut at, mut path) = (def, vec![]);
         for i in way {

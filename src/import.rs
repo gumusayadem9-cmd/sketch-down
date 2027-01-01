@@ -10,6 +10,7 @@ pub mod dae;
 pub mod dxf;
 pub mod glb;
 pub mod obj;
+pub mod skp;
 pub mod stl;
 
 use crate::frame::usable;
@@ -40,6 +41,7 @@ pub enum Trouble {
     /// Nothing in it that could be shown.
     Empty,
     Cancelled,
+    TooSlow,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

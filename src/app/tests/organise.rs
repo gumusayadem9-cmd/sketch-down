@@ -273,3 +273,95 @@ fn steps_of_length_and_angle() {
     assert_eq!(back.units.map(|u| u.format), Some(Format::Architectural));
     assert_eq!(Units::of(Unit::Mm).settle().fmt(1.5), "1500 mm");
 }
+
+#[test]
+fn drawing_follows_moved_axes() {
+    let mut app = cube();
+    app.fit();
+    let (was, volume) = (corners(&app), app.world_volume());
+    let n = app.undo.len();
+    app.set_tool(&tools::axes::INFO);
+    // Origin at a corner, red along the box's +Y, green towards -X.
+    app.click(dvec3(2., 0., 2.));
+    app.click(dvec3(2., 2., 2.));
+    app.click(dvec3(0., 0., 2.));
+    assert_eq!(app.undo.len(), n + 1);
+    near(app.doc.root().translation.distance(dvec3(2., 0., 2.)), 0.0);
+    near(app.doc.root().matrix3.x_axis.distance(DVec3::Y), 0.0);
+    near(app.doc.root().matrix3.y_axis.distance(DVec3::NEG_X), 0.0);
+    assert_eq!(corners(&app), was);
+    near(app.world_volume(), volume);
+
+    // Typed coordinates and planes are those of the new axes.
+    app.keys_typed("l");
+    app.click(dvec3(0., 0., 0.));
+    app.measure("[1;1;0]", dvec3(1., 0.5, 0.));
+    assert!(app.doc.model.verts().any(|v| v.1 == dvec3(1., 1., 0.)));
+    assert!(corners(&app).contains(&[1_000_000, 1_000_000, 2_000_000]));
+    app.step(true);
+
+    let mut read = Doc::from_json(&app.doc.to_json().unwrap()).unwrap();
+    near(read.root().translation.distance(dvec3(2., 0., 2.)), 0.0);
+    std::mem::swap(&mut read, &mut app.doc);
+    assert_eq!(corners(&app), was);
+    std::mem::swap(&mut read, &mut app.doc);
+
+    app.step(true);
+    assert_eq!(app.doc.root(), DAffine3::IDENTITY);
+    assert_eq!(corners(&app), was);
+    app.step(false);
+    assert!((tools::axes::RESET.enabled)(&app));
+    let ctx = eframe::egui::Context::default();
+    (tools::axes::RESET.run)(&mut app, &ctx);
+    near(app.doc.root().translation.length(), 0.0);
+    assert_eq!(corners(&app), was);
+    assert!(app.doc.model.verts().any(|v| v.1 == dvec3(2., 2., 2.)));
+}
+
+#[test]
+fn axes_of_a_group_turn_alone_and_with_all_its_copies() {
+    let mut app = two_groups();
+    // A mirrored, unevenly scaled copy shares the definition.
+    let mut copy = app.doc.insts[0].clone();
+    copy.xf = DAffine3::from_scale_rotation_translation(dvec3(-1., 2., 1.), DQuat::from_rotation_z(0.3), dvec3(-4., 1., 0.));
+    app.edit_doc(|d| {
+        copy.key = 99;
+        d.insts.push(copy);
+    });
+    app.fit();
+    let (was, volume) = (corners(&app), app.world_volume());
+    app.open_group(0);
+    let face = app.doc.model.faces().find(|(_, f)| f.n.x > 0.9).unwrap().0;
+    app.sel = HashSet::from([Item::Face(face)]);
+    let ctx = eframe::egui::Context::default();
+    (tools::axes::ALIGN.run)(&mut app, &ctx);
+    assert_eq!(app.doc.root(), DAffine3::IDENTITY);
+    near(app.doc.model.face(face).unwrap().n.distance(DVec3::Z), 0.0);
+    assert!(app.doc.model.face(face).unwrap().loops[0].iter().all(|&v| app.doc.model.v(v).z.abs() < 1e-9));
+    app.exit_group();
+    assert_eq!(corners(&app), was);
+    near(app.world_volume(), volume);
+}
+
+#[test]
+fn fronts_are_those_of_the_axes() {
+    let mut app = cube();
+    app.edit_doc(|d| d.set_axes(&DAffine3::from_rotation_z(0.5)));
+    app.view(std::f64::consts::FRAC_PI_2, 0.0);
+    near(app.camera.forward().distance(DAffine3::from_rotation_z(0.5).transform_vector3(DVec3::Y)), 0.0);
+}
+
+#[test]
+fn axes_tool_leaves_nothing_behind() {
+    let mut app = cube();
+    app.fit();
+    let n = app.undo.len();
+    app.set_tool(&tools::axes::INFO);
+    app.click(dvec3(2., 0., 2.));
+    // No direction at all, and then one along the red axis itself.
+    app.click(dvec3(2., 0., 2.));
+    app.click(dvec3(2., 2., 2.));
+    app.click(dvec3(2., 1., 2.));
+    app.cancel();
+    assert_eq!((app.undo.len(), app.doc.root()), (n, DAffine3::IDENTITY));
+}

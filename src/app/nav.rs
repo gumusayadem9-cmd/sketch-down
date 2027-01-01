@@ -207,18 +207,23 @@ impl App {
         let all = own.chain(boxes.flat_map(corners)).map(|p| f.world(p));
         all.fold(None, |b, p| Some(b.map_or((p, p), |(l, h): (DVec3, DVec3)| (l.min(p), h.max(p)))))
     }
+    /// How far the scene's axes are turned about the vertical: fronts and sides are theirs.
+    fn heading(&self) -> f64 {
+        let x = self.doc.root().matrix3.x_axis;
+        x.y.atan2(x.x)
+    }
     /// A standard view, in the projection already in use.
     pub fn view(&mut self, yaw: f64, pitch: f64) {
         let mut c = self.camera;
         if c.projection == Projection::TwoPoint {
             c.set_projection(Projection::Perspective, DVec3::ZERO);
         }
-        (c.yaw, c.pitch) = (yaw, pitch);
+        (c.yaw, c.pitch) = (yaw + self.heading(), pitch);
         self.fly_to(self.framed(c, self.bounds()), QUICK);
     }
     /// From above the corner nearest to the present view, with all axes equally foreshortened.
     pub fn iso_view(&mut self) {
-        let yaw = ((self.camera.yaw - FRAC_PI_4) / FRAC_PI_2).round() * FRAC_PI_2 + FRAC_PI_4;
+        let yaw = ((self.camera.yaw - self.heading() - FRAC_PI_4) / FRAC_PI_2).round() * FRAC_PI_2 + FRAC_PI_4;
         self.view(yaw, -(0.5f64.sqrt().atan()));
     }
     pub fn set_projection(&mut self, p: Projection) {

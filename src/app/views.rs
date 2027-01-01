@@ -3,7 +3,7 @@
 use super::App;
 use super::notes;
 use super::commands::{Command, Entry, Menu, command, toggle};
-use super::tools::{navigate, walk};
+use super::tools::{axes, navigate, walk};
 use crate::camera::Projection;
 use crate::look::FaceStyle;
 use Entry::{Cmd, Line, Sub, Tool};
@@ -11,7 +11,7 @@ use eframe::egui::{Key, Modifiers};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 pub static VIEW: &[Entry] = &[
-    Cmd(&AXES), Cmd(&notes::GUIDES), Cmd(&GRID), Cmd(&HIDDEN), Line,
+    Cmd(&AXES), Cmd(&axes::RESET), Cmd(&notes::GUIDES), Cmd(&GRID), Cmd(&HIDDEN), Line,
     Cmd(&SHADOWS), Cmd(&FOG), Line,
     Sub(&Menu {
         tr: "Kenar stili",

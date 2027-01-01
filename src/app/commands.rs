@@ -76,7 +76,7 @@ pub static CONTEXT: &[Entry] = &[
     Custom(ui::menu::edit_inside),
     Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Line,
     Cmd(&LOCK), Cmd(&UNLOCK), Line,
-    Custom(ui::menu::about_notes),
+    Custom(ui::menu::particular),
     Cmd(&CONNECTED), Cmd(&REVERSE), Line,
     Cmd(&HIDE), Custom(ui::menu::unhide), Cmd(&SOFTEN), Cmd(&UNSOFTEN), Line,
     Cmd(&views::ZOOM_SELECTION), Line,

@@ -67,8 +67,9 @@ pub fn unhide(app: &mut App, ui: &mut Ui) {
     ui.menu_button(app.t("Göster", "Unhide"), |ui| entries(app, ui, UNHIDE));
 }
 
-pub fn about_notes(app: &mut App, ui: &mut Ui) {
-    for c in crate::app::notes::CONTEXT {
+/// What only some things offer.
+pub fn particular(app: &mut App, ui: &mut Ui) {
+    for c in crate::app::notes::CONTEXT.iter().chain([&&crate::app::tools::axes::ALIGN]) {
         if (c.enabled)(app) {
             entries(app, ui, &[Entry::Cmd(c)]);
         }

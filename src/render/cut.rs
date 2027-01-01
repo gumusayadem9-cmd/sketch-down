@@ -119,25 +119,33 @@ impl Scene {
         self.own_verts.extend(own.into_iter().filter(|v| shown(v.1)));
     }
 
-    /// Draws where the planes cut a model: thick lines, and the inside of what is closed.
-    pub(super) fn show_cuts(&mut self, m: &Model, xf: &DAffine3, cuts: &[Plane], faded: bool) {
-        let look = self.sections;
+    /// Draws where the planes cut a model: thick lines, and the inside of what is closed. Both
+    /// can be snapped to, and the inside covers what is behind it. They stand for the group
+    /// they belong to; of the active model they are no part that could be picked.
+    pub(super) fn show_cuts(&mut self, m: &Model, xf: &DAffine3, cuts: &[Plane], owner: Option<Item>) {
+        let (look, faded) = (self.sections, owner == Some(Item::Outside));
+        let owner = owner.unwrap_or(Item::Outside);
         let solid = |[r, g, b]: [u8; 3]| [r, g, b, 255];
         for (i, pl) in cuts.iter().enumerate() {
             let others: Vec<Plane> = cuts.iter().enumerate().filter(|(k, _)| *k != i).map(|(_, p)| *p).collect();
             let segs = slice(m, xf, pl);
             for (a, b) in segs.iter().filter_map(|s| clip_seg(s.0, s.1, &others)) {
                 line(&mut self.lines, a, b, LineLook { faded, ..LineLook::fixed(solid(look.line), look.width) });
+                self.edges.push((owner, a, b, false));
+                self.curves.push(0);
             }
             if !look.fill {
                 continue;
             }
             let flags = (16 | (faded as u32) << 2) as f32;
             for t in fill(&segs, pl) {
-                for p in cut_triangle(t, &others, |p| *p, |a, b, t| *a + (*b - *a) * t).iter().flatten() {
-                    push3(&mut self.tris, p.as_vec3());
-                    push3(&mut self.tris, pl.n.as_vec3());
-                    self.tris.extend([rgba(solid(look.color)), flags.to_bits(), 0, 0]);
+                for t in cut_triangle(t, &others, |p| *p, |a, b, t| *a + (*b - *a) * t) {
+                    self.pick.push((owner, t));
+                    for p in t {
+                        push3(&mut self.tris, p.as_vec3());
+                        push3(&mut self.tris, pl.n.as_vec3());
+                        self.tris.extend([rgba(solid(look.color)), flags.to_bits(), 0, 0]);
+                    }
                 }
             }
         }
@@ -208,11 +216,11 @@ mod tests {
             assert!(s.tris.chunks(TRI_WORDS).all(|v| on(point(v))));
             assert!(s.pick.iter().all(|(_, t)| t.iter().all(|p| on(*p))));
             let picked: f64 = s.pick.iter().map(|(_, t)| (t[1] - t[0]).cross(t[2] - t[0]).length() * 0.5).sum();
-            assert!((picked - 8.).abs() < 1e-9, "the fill cannot be picked");
+            assert!((picked - 12.).abs() < 1e-9, "the fill covers what is behind");
             assert!(s.lines.chunks(LINE_WORDS).all(|l| on(point(l)) && on(point(&l[3..]))));
             let thick = s.lines.chunks(LINE_WORDS).filter(|l| f32::from_bits(l[7]) == 3.0).count();
             assert_eq!(thick, 4);
-            assert_eq!(s.own_edges.len() + s.edges.len(), 8);
+            assert_eq!(s.own_edges.len() + s.edges.len(), 8 + 4);
             assert_eq!(s.own_verts.len() + s.verts.len(), 4);
             assert_eq!(s.edges.len(), s.curves.len());
             // The view is still fitted to the whole.

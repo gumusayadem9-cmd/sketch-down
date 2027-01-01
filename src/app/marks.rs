@@ -1,6 +1,6 @@
 //! How an inference is shown: markers, guiding lines and names.
 
-use super::infer::Lines;
+use super::infer::{ALONG, Lines};
 use super::snap::{AXES, AXIS_COLORS, Guide, Kind, Rel, Snap, clip};
 use super::tools::Pointer;
 use super::{App, PREVIEW};
@@ -12,13 +12,22 @@ use glam::DVec3;
 /// Relations to other geometry, and points inside closed groups.
 const MAGENTA: Color32 = Color32::from_rgb(222, 32, 190);
 
+/// What touches a curve.
+pub const CYAN: Color32 = Color32::from_rgb(0, 170, 210);
+
+fn from_color(axis: usize) -> Color32 {
+    if axis == ALONG { MAGENTA } else { AXIS_COLORS[axis] }
+}
+
 impl Snap {
     /// Colour of the line from the anchor.
     pub fn line_color(&self) -> Color32 {
         match self.kind {
             Kind::Axis(i) => AXIS_COLORS[i],
+            Kind::Along(Rel::Tangent) => CYAN,
             Kind::Along(_) => MAGENTA,
             Kind::Face if self.via.locked => MAGENTA,
+            _ if self.via.rim.is_some() => CYAN,
             _ => PREVIEW,
         }
     }
@@ -44,8 +53,8 @@ impl App {
     /// Marker and name of the inferred point, with the geometry it was inferred from.
     pub fn mark_snap(&self, p: &Painter, e: &Pointer) {
         let (s, via) = (&e.snap, &e.snap.via);
-        for c in &self.infer.centres {
-            if let Some(q) = self.camera.project(*c, self.rect) {
+        for r in &self.infer.rims {
+            if let Some(q) = self.camera.project(r.centre, self.rect) {
                 let s = Stroke::new(1.0, Color32::from_gray(90));
                 p.line_segment([q - vec2(4.0, 0.0), q + vec2(4.0, 0.0)], s);
                 p.line_segment([q - vec2(0.0, 4.0), q + vec2(0.0, 4.0)], s);
@@ -61,12 +70,18 @@ impl App {
                 }
             }
         }
+        if let Some(r) = via.rim.and_then(|i| self.infer.rims.get(i)) {
+            let f = self.frame();
+            let last = r.line.last().filter(|_| r.closed).copied();
+            let line: Vec<DVec3> = last.into_iter().chain(r.line.iter().copied()).collect();
+            line.windows(2).for_each(|w| self.seg(p, f.local(w[0]), f.local(w[1]), Stroke::new(3.0, CYAN)));
+        }
         if let Some(f) = via.face.filter(|_| via.locked || matches!(s.kind, Kind::Along(_))) {
             self.tint_face(p, f, MAGENTA.gamma_multiply(0.25));
         }
         for (q, axis) in via.from.into_iter().flatten() {
-            self.dotted(p, q, s.p, AXIS_COLORS[axis]);
-            self.project(q).into_iter().for_each(|q| _ = p.circle_filled(q, 2.5, AXIS_COLORS[axis]));
+            self.dotted(p, q, s.p, from_color(axis));
+            self.project(q).into_iter().for_each(|q| _ = p.circle_filled(q, 2.5, from_color(axis)));
         }
         if let Some(q) = via.foot {
             self.dotted(p, q, s.p, Color32::from_gray(70));
@@ -88,11 +103,14 @@ impl App {
                 [self.t("X ekseni üzerinde", "On the X axis"), self.t("Y ekseni üzerinde", "On the Y axis"), self.t("Z ekseni üzerinde", "On the Z axis")][i],
                 AXIS_COLORS[i],
             ),
+            Kind::End if s.via.rim.is_some() => (self.t("Noktada teğet", "Tangent at vertex"), CYAN),
             Kind::End => (self.t("Uç nokta", "Endpoint"), Color32::from_rgb(30, 170, 80)),
             Kind::Mid => (self.t("Orta nokta", "Midpoint"), Color32::from_rgb(20, 170, 200)),
+            Kind::ArcMid => (self.t("Yay orta noktası", "Arc midpoint"), Color32::from_rgb(20, 170, 200)),
             Kind::Center => (self.t("Merkez", "Center"), Color32::from_rgb(20, 90, 160)),
             Kind::Cross => (self.t("Kesişim", "Intersection"), Color32::from_rgb(214, 30, 30)),
             Kind::Edge => (self.t("Kenar üzerinde", "On edge"), Color32::from_rgb(214, 48, 49)),
+            Kind::Face if s.via.owner.is_some() && self.on_cut(s.p) => return Some((self.t("Kesit üzerinde", "On section").into(), Color32::from_rgb(200, 100, 0))),
             Kind::Face => (self.t("Yüzey üzerinde", "On face"), Color32::from_rgb(40, 90, 220)),
             Kind::Axis(i) => (
                 [self.t("X ekseninde", "On X axis"), self.t("Y ekseninde", "On Y axis"), self.t("Z ekseninde", "On Z axis")][i],
@@ -105,9 +123,10 @@ impl App {
                     Rel::Perpendicular => self.t("Kenara dik", "Perpendicular to edge"),
                     Rel::Extension => self.t("Kenarın devamı", "Extend edge"),
                     Rel::Normal => self.t("Yüzeye dik", "Perpendicular to face"),
+                    Rel::Tangent => self.t("Yaya teğet", "Tangent to curve"),
                     Rel::Through => self.t("Noktadan geçiyor", "Through point"),
                 },
-                MAGENTA,
+                if r == Rel::Tangent { CYAN } else { MAGENTA },
             ),
             Kind::Free => return None,
         };

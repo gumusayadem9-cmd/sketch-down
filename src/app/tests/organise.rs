@@ -458,3 +458,90 @@ fn solids_keep_the_first_tag_and_leave_locked_groups_alone() {
     assert_eq!((new.len(), app.doc.insts[new[0]].tag), (1, id));
     near(app.world_volume(), 8.5);
 }
+
+#[test]
+fn new_things_get_the_current_tag() {
+    let mut app = cube();
+    app.edit_tags(|t| _ = t.add("Duvar"));
+    app.edit_tags(|t| _ = t.add("Kapı"));
+    app.draw_on(2);
+    assert_eq!(app.current_tag(), 2);
+    app.keys_typed("r");
+    app.click(dvec3(3., 0., 0.));
+    app.measure("1;1", dvec3(3.5, 0.5, 0.));
+    app.keys_typed("p");
+    app.click(dvec3(3.6, 0.4, 0.));
+    app.measure("1", dvec3(3.6, 0.4, 0.));
+    let m = &app.doc.model;
+    let tagged = |t| (m.edges().filter(|e| e.1.tag == t).count(), m.faces().filter(|f| f.1.tag == t).count());
+    assert_eq!((tagged(0), tagged(2)), ((12, 6), (12, 6)));
+    // Typing again repeats it just so.
+    assert!(app.retype("2"));
+    assert_eq!(app.doc.model.faces().filter(|f| f.1.tag == 2).count(), 6);
+    // Moving and painting do not count as new.
+    app.select_all();
+    app.make_group(false);
+    assert_eq!(app.doc.insts[0].tag, 2);
+    assert_eq!(app.doc.flat()[1].0.faces().filter(|f| f.1.tag == 2).count(), 6);
+    // What is pasted or exploded keeps its own.
+    app.draw_on(1);
+    app.select_all();
+    app.explode();
+    assert_eq!(app.doc.model.faces().filter(|f| f.1.tag == 1).count(), 0);
+    // Hidden, it is given up; chosen again, it is shown.
+    app.edit_tags(|t| t.tag_mut(1, |t| t.visible = false));
+    assert_eq!(app.current_tag(), 0);
+    app.draw_on(1);
+    assert!(app.doc.tags.shows(1) && app.current_tag() == 1);
+    app.remove_tag(1);
+    assert_eq!((app.current_tag(), app.doc.model.ink), (0, 0));
+}
+
+#[test]
+fn names_and_colours_are_undone_as_one_step() {
+    let mut app = two_groups();
+    app.edit_tags(|t| _ = t.add("Duvar"));
+    let (steps, colour) = (app.undo.len(), app.doc.tags.list[0].color);
+    for c in 0..5 {
+        app.colour_tag(1, [c, 0, 0]);
+    }
+    let def = app.doc.insts[0].def;
+    for name in ["K", "Ka", "Kapı"] {
+        app.edit_on(crate::app::history::Ongoing::Name(def), |d| d.rename(def, name.into()));
+    }
+    assert_eq!(app.undo.len(), steps + 2);
+    app.step(true);
+    assert_eq!((app.doc.name(def), app.doc.tags.list[0].color), ("Grup 1", [4, 0, 0]));
+    app.step(true);
+    assert_eq!(app.doc.tags.list[0].color, colour);
+    app.step(false);
+    app.step(false);
+    assert_eq!(app.doc.name(def), "Kapı");
+    // After something else it is another step.
+    app.colour_tag(1, [9, 9, 9]);
+    app.colour_tag(1, [8, 9, 9]);
+    assert_eq!(app.undo.len(), steps + 3);
+}
+
+#[test]
+fn scenes_keep_the_axes() {
+    let mut app = two_groups();
+    app.add_page();
+    let turned = DAffine3::from_rotation_translation(glam::DQuat::from_rotation_z(0.6), dvec3(1., 2., 0.5));
+    app.edit_doc(|d| d.set_axes(&turned));
+    app.add_page();
+    let (world, steps) = (corners(&app), app.undo.len());
+    app.open_group(0);
+    app.go_page(0);
+    assert_eq!((app.doc.root(), app.doc.path()), (DAffine3::IDENTITY, &[0][..]));
+    assert_eq!(corners(&app), world);
+    app.go_page(1);
+    assert!(app.doc.root().abs_diff_eq(turned, 1e-12));
+    assert_eq!((corners(&app), app.undo.len()), (world, steps), "nothing moves and there is nothing to undo");
+    // Through a file, where a scene without axes leaves them alone.
+    let d = Doc::from_json(&app.doc.to_json().unwrap()).unwrap();
+    assert!(d.pages[1].axes.unwrap().abs_diff_eq(turned, 1e-12));
+    app.edit_doc(|d| std::sync::Arc::make_mut(&mut d.pages)[0].axes = None);
+    app.go_page(0);
+    assert!(app.doc.root().abs_diff_eq(turned, 1e-12));
+}

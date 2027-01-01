@@ -2,6 +2,7 @@
 
 use super::shape::{Arc, NEAR, Start, axis_color, finish_open, near, on_point, parse_radius, parse_segments, polyline};
 use super::{Pointer, Tool, ToolInfo};
+use crate::app::marks::CYAN;
 use crate::app::snap::{AXES, Kind, Snapping, closest};
 use crate::app::{App, PREVIEW};
 use crate::geom::{EPS, Plane};
@@ -23,7 +24,6 @@ pub static INFO: ToolInfo = ToolInfo {
     make: || Box::new(Arc2 { state: State::Idle, segs: 12, chain: false, last: None, radius: None }),
 };
 
-const CYAN: Color32 = Color32::from_rgb(0, 170, 210);
 const MAGENTA: Color32 = Color32::from_rgb(215, 0, 200);
 
 struct Arc2 {

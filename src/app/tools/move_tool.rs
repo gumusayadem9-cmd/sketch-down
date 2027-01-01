@@ -258,7 +258,8 @@ impl Tool for Move {
             }
             State::Place { what: Thing::Def(def), .. } => {
                 if app.doc.can_place(def) {
-                    app.edit_doc(|d| d.insts.push(Inst::new(def, DAffine3::from_translation(e.snap.p))));
+                    let tag = app.current_tag();
+                    app.edit_doc(|d| d.insts.push(Inst { tag, ..Inst::new(def, DAffine3::from_translation(e.snap.p)) }));
                     app.sel = HashSet::from([Item::Inst(app.doc.insts.len() as u32 - 1)]);
                 }
             }

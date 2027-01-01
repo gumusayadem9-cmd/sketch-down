@@ -40,6 +40,9 @@ impl App {
     }
     fn reset(&mut self, d: Doc) {
         self.cancel();
+        // Its tags are others.
+        self.order = Default::default();
+        self.ongoing = None;
         self.doc = d;
         self.unit = Units { comma: self.turkish, ..self.doc.units.unwrap_or(self.settings.unit) };
         self.reframe();

@@ -391,7 +391,7 @@ impl Scene {
             let new: Vec<Plane> = cuts.iter().filter(|pl| !s.cut_by.contains(pl)).copied().collect();
             s.cut_by.extend(new);
             if !s.look.hidden {
-                s.show_cuts(m, xf, &cuts, faded);
+                s.show_cuts(m, xf, &cuts, owner);
             }
         }
         s.look.cuts = cuts;

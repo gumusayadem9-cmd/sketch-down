@@ -549,6 +549,38 @@ fn dragging_a_profile_along_edges() {
     near(app.doc.model.volume().unwrap(), 8. + 0.09 * (8. + 4. * 0.3));
 }
 
+#[test]
+fn a_sweep_of_typed_length() {
+    let (mut app, profile) = shelf();
+    let n = app.undo.len();
+    app.click(profile);
+    app.hover(dvec3(2., 1.0, 2.));
+    // All of the second edge can be had, though the pointer is half way along it.
+    app.measure("3.5", dvec3(2., 1.0, 2.));
+    near(app.doc.model.volume().unwrap(), 8. + 0.09 * (3.5 + 0.3));
+    assert_eq!((app.undo.len(), app.tool().busy()), (n + 1, false));
+    // Again, shorter; what cannot be leaves it as it was.
+    assert!(app.retype("1.25"));
+    near(app.doc.model.volume().unwrap(), 8. + 0.09 * 1.25);
+    assert!(!app.retype("4.5") && app.note.contains(&app.unit.fmt(4.0)));
+    assert!(!app.retype("-1") && !app.retype("x"));
+    near(app.doc.model.volume().unwrap(), 8. + 0.09 * 1.25);
+    assert_eq!(app.undo.len(), n + 1);
+    app.step(true);
+    assert_eq!(app.doc.model.faces().count(), 7);
+    // All the way round a selected face, and then only so far.
+    app.keys_typed(" ");
+    app.click(dvec3(0.9, 1.2, 2.));
+    app.set_tool(tool("Follow Me"));
+    app.click(profile);
+    near(app.doc.model.volume().unwrap(), 8. + 0.09 * (8. + 4. * 0.3));
+    assert!(app.retype("2"));
+    let v = app.doc.model.volume().unwrap();
+    assert!((v - 8. - 0.09 * 2.).abs() < 1e-9 || (v - 8. - 0.09 * 2.3).abs() < 1e-9, "{v}");
+    assert!(app.retype("8"));
+    near(app.doc.model.volume().unwrap(), 8. + 0.09 * (8. + 4. * 0.3));
+}
+
 // ---- everything inside a turned, stretched and mirrored group ----------------------------------------
 
 /// Runs with the group open; local coordinates are those of the box in it.

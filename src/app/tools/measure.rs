@@ -63,7 +63,7 @@ fn line_under(s: &Snap) -> Option<[DVec3; 2]> {
         let d = (l[1] - l[0]).normalize_or_zero();
         (s.p - l[0]).cross(d).length() < 1e-6 && ((s.p - l[0]).dot(s.p - l[1]) <= 0.0 || s.via.guide.is_some())
     };
-    let special = matches!(s.kind, Kind::End | Kind::Center | Kind::Cross);
+    let special = matches!(s.kind, Kind::End | Kind::ArcMid | Kind::Center | Kind::Cross);
     [s.via.under, s.via.edge].into_iter().flatten().find(holds).filter(|_| !special)
 }
 

@@ -850,3 +850,126 @@ fn guides_do_not_drag_shapes_away_from_the_pointer() {
     assert!(matches!(e.snap.kind, Kind::From(_)));
     near(app.onto(&e, &pl).unwrap().x, 0.0);
 }
+
+/// A quarter of a circle of radius 2 around (1, 1), from (3, 1) to (1, 3), in `segs` parts.
+fn quarter(segs: usize) -> App {
+    let mut app = App::headless();
+    let at = |i: usize| {
+        let a = i as f64 / segs as f64 * std::f64::consts::FRAC_PI_2;
+        ground(1. + 2. * a.cos(), 1. + 2. * a.sin())
+    };
+    let line: Vec<_> = (0..segs).map(|i| (at(i), at(i + 1))).collect();
+    app.edit(|m| m.draw(&line, true));
+    app.keys_typed("l");
+    app.fit();
+    app
+}
+
+#[test]
+fn an_arc_has_a_middle_of_its_own() {
+    let d = std::f64::consts::SQRT_2;
+    for segs in [6, 7] {
+        let mut app = quarter(segs);
+        // With an odd number that is the middle of a segment, inside the true circle.
+        let r = if segs == 6 { 2.0 } else { 2.0 * (std::f64::consts::FRAC_PI_2 / 14.0).cos() };
+        let middle = ground(1. + r / d, 1. + r / d);
+        let s = app.see(middle);
+        assert_eq!(s.kind, Kind::ArcMid, "{segs}");
+        close(s.p, middle);
+        // Further along there are plain corners, and the ends stay ends.
+        assert_eq!(app.see(ground(3., 1.)).kind, Kind::End);
+        let a = std::f64::consts::FRAC_PI_2 / segs as f64;
+        assert_eq!(app.see(ground(1. + 2. * a.cos(), 1. + 2. * a.sin())).kind, Kind::End);
+        // Also in a closed group.
+        app.select_all();
+        app.make_group(false);
+        app.keys_typed("l");
+        let s = app.see(middle);
+        assert_eq!((s.kind, s.via.owner), (Kind::ArcMid, Some(Item::Inst(0))));
+    }
+    // A whole circle has none.
+    let mut app = round(0.0);
+    app.keys_typed("l");
+    let corners: Vec<DVec3> = app.doc.model.verts().map(|v| v.1).collect();
+    assert!(corners.iter().all(|c| app.see(*c).kind == Kind::End));
+}
+
+#[test]
+fn lines_touch_curves() {
+    // Going on from the end of an arc.
+    let mut app = quarter(8);
+    app.click(ground(1., 3.));
+    let s = app.see(ground(-0.5, 3.003));
+    assert_eq!(s.kind, Kind::Axis(0), "an axis comes first where it is the tangent, too");
+    app.cancel();
+    let a = std::f64::consts::FRAC_PI_8;
+    let (sin, cos) = a.sin_cos();
+    let corner = ground(1. + 2. * cos, 1. + 2. * sin);
+    app.click(corner);
+    let s = app.see(corner + ground(sin, -cos) * 1.3);
+    assert_eq!(s.kind, Kind::Along(Rel::Tangent));
+    assert!((s.p - corner).normalize().cross(ground(sin, -cos)).length() < 1e-9);
+
+    // From outside to a circle that was hovered: past the last corner without cutting in.
+    let mut app = round(0.0);
+    app.keys_typed("l");
+    let rim: Vec<DVec3> = app.doc.model.verts().map(|v| v.1).collect();
+    app.rest_on(rim[3]);
+    let from = ground(2.5, 0.2);
+    app.click(from);
+    let touching = app.tangents(from);
+    assert_eq!(touching.len(), 2);
+    for (rail, at) in touching {
+        let d = (at - from).normalize();
+        let side: Vec<f64> = rim.iter().map(|p| d.cross(*p - from).z).collect();
+        assert!(side.iter().all(|s| *s > -1e-9) || side.iter().all(|s| *s < 1e-9));
+        // Close to the real tangent, and there is a corner.
+        assert!((d.dot((at - ground(1., 1.)).normalize())).abs() < 0.14);
+        let s = app.see(at);
+        assert_eq!((s.kind, s.via.rim), (Kind::End, Some(0)));
+        let s = app.see(rail.at(1.4));
+        assert_eq!(s.kind, Kind::Along(Rel::Tangent));
+    }
+    // From inside, or from above, there is none.
+    assert!(app.tangents(ground(1.1, 1.)).is_empty() && app.tangents(dvec3(2.5, 0.2, 1.)).is_empty());
+}
+
+#[test]
+fn polygons_show_their_centre_but_no_tangents() {
+    let mut app = App::headless();
+    app.set_tool(TOOLS.iter().copied().flatten().find(|t| t.en == "Polygon").unwrap());
+    app.click(ground(1., 1.));
+    app.measure("0.5", ground(1.5, 1.));
+    app.keys_typed("l");
+    app.fit();
+    app.rest_on(ground(1.5, 1.));
+    assert_eq!(app.see(ground(1.001, 1.)).kind, Kind::Center);
+    assert!(app.tangents(ground(2.5, 0.2)).is_empty());
+}
+
+#[test]
+fn hovered_edges_go_on() {
+    let mut app = App::headless();
+    app.line(&[ground(0., 0.), ground(1., 0.5)]);
+    app.line(&[ground(0., 2.), ground(1., 1.7)]);
+    app.keys_typed("l");
+    app.fit();
+    // From the end of an edge, without having been on the edge.
+    app.rest_on(ground(1., 0.5));
+    let s = app.see(ground(1.6, 0.8));
+    assert_eq!(s.kind, Kind::Along(Rel::Extension));
+    assert!(s.p.distance(ground(1.6, 0.8)) < 1e-6);
+    // Not along the edge itself.
+    assert_eq!(app.see(ground(0.4, 0.2)).kind, Kind::Edge);
+    // Where two of them would meet.
+    app.rest_on(ground(1., 1.7));
+    let x = 2.0 / 0.8;
+    let s = app.see(ground(x, x * 0.5));
+    close(s.p, ground(x, x * 0.5));
+    // And where a line along an axis meets one.
+    app.click(ground(2., 0.2));
+    let s = app.see(ground(2., 1.0));
+    assert_eq!(s.kind, Kind::Axis(1));
+    assert!(s.p.distance(ground(2., 1.)) < 1e-6);
+    assert!(s.via.from.iter().flatten().any(|f| f.1 == crate::app::infer::ALONG));
+}

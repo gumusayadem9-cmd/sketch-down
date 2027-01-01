@@ -310,6 +310,7 @@ impl Model {
         touched.extend(tube.edges().filter(|(i, _)| !mitres.contains(i)).map(|(_, e)| (tube.v(e.a), tube.v(e.b))));
         // Its curves must not run into ours.
         tube.renumber_curves(self.next_group());
+        tube.tag_untagged(self.ink);
         self.graft(&tube, carve, &sheets);
         if self.face(profile).is_none() {
             touched.extend(around);

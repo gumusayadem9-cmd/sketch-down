@@ -1,6 +1,7 @@
 //! Section planes: picking, showing and changing them. Placing one is a tool of its own.
 
 use super::App;
+use super::history::Ongoing;
 use super::commands::{Command, Entry, Entry::Cmd, command, toggle};
 use super::selection::{Parts, Pick};
 use super::snap::closest;
@@ -74,6 +75,12 @@ impl App {
     /// Whether the active section planes hide a world point of the model being edited.
     pub fn cut_away(&self, p: DVec3) -> bool {
         self.scene.sections.cuts && self.scene.look.cuts.iter().any(|pl| crate::section::hides(pl, p))
+    }
+
+    /// Whether an active point lies where something was cut off.
+    pub fn on_cut(&self, p: DVec3) -> bool {
+        let w = self.frame().world(p);
+        self.scene.cut_by.iter().chain(&self.rest.cut_by).any(|pl| pl.contains(w))
     }
 
     // ---- under the pointer ------------------------------------------------------------
@@ -152,27 +159,36 @@ impl App {
     /// Adds a plane, which cuts from now on, and asks for its name.
     pub fn place_section(&mut self, at: DVec3, n: DVec3) {
         let stem = self.t("Kesit", "Section");
-        let i = self.edit_doc(|d| d.add_section(at, n, stem));
+        let tag = self.current_tag();
+        let i = self.edit_doc(|d| {
+            let i = d.add_section(at, n, stem);
+            d.sections.list[i].tag = tag;
+            i
+        });
         // Placing something that stays out of sight would look like a failure.
         (self.look.sections.planes, self.look.sections.cuts) = (true, true);
         self.pick(HashSet::from([Item::Section(i as u32)]), Pick::Replace);
         self.name_section(i);
+        self.ongoing = Some(Ongoing::NewPlane(i));
     }
     fn name_section(&mut self, i: usize) {
         if let Some(s) = self.doc.sections.list.get(i) {
             self.naming = Some(Naming { plane: i, name: s.name.clone(), symbol: s.symbol.clone(), focused: false });
         }
     }
-    /// Gives plane `i` a name and a symbol. Like renaming a group this is not undone separately.
+    /// Gives plane `i` a name and a symbol.
     pub fn rename_section(&mut self, i: usize, name: &str, symbol: &str) {
         let (name, symbol) = (name.trim(), symbol.trim());
-        let Some(s) = self.doc.sections.list.get_mut(i) else { return };
+        let Some(s) = self.doc.sections.list.get(i) else { return };
+        // Its first name is part of placing it.
         if name.is_empty() || (&s.name[..], &s.symbol[..]) == (name, symbol) {
             return;
         }
-        (s.name, s.symbol) = (name.into(), symbol.chars().take(3).collect());
-        (self.dirty, self.retypable) = (true, false);
-        self.touch();
+        self.edit_on(Ongoing::NewPlane(i), |d| {
+            let s = &mut d.sections.list[i];
+            (s.name, s.symbol) = (name.into(), symbol.chars().take(3).collect());
+        });
+        self.ongoing = None;
     }
     pub fn section_dialog(&mut self, ctx: &Context) {
         let Some(mut n) = self.naming.take() else { return };

@@ -68,6 +68,8 @@ pub struct App {
     redo: Vec<Doc>,
     /// The newest undo step is a tool's operation whose value may still be retyped.
     retypable: bool,
+    /// What the newest undo step goes on with.
+    ongoing: Option<history::Ongoing>,
     sel: HashSet<Item>,
     /// What was cut or copied last, possibly from another file.
     clip: Option<Arc<Clip>>,
@@ -177,6 +179,7 @@ impl App {
             undo: vec![],
             redo: vec![],
             retypable: false,
+            ongoing: None,
             sel: HashSet::new(),
             clip: None,
             tools: Self::all_tools(),

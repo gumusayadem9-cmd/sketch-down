@@ -136,6 +136,7 @@ tuşlarıyla çakışmamalı; bunu bir test denetler. Kısayol `enabled` koşulu
 
 - Yüzeyde ve örnekte `Option<Paint>` durur. `Uv` konumun iki doğrusal işlevidir ve resim üzerindeki yeri **metre** olarak
   verir; yüzey taşınınca `Paint::moved` ile birlikte taşınır. Yokluğu eksenlere hizalı demektir.
+  Bir modelin eksenlerini değiştiren işlem önce `Doc::pinned` çağırmalı, yoksa resimler yerinden oynar.
 - Resimler dosyada PNG/JPEG olarak gömülüdür; `Picture::new` dışında hiçbir yerde açılmaz, sınırlar oradadır.
 - Saydam yüzeyler ayrı listededir, uzaktan yakına sıralanıp en son çizilir.
 
@@ -146,6 +147,7 @@ tuşlarıyla çakışmamalı; bunu bir test denetler. Kısayol `enabled` koşulu
   `import/tests.rs` içindeki bozuk dosya sınamasına bir örnek ekle; `FUZZ=5000 cargo test damaged` uzun sürer.
 - **Yazıcı** `Tree` üzerinde gezer; düğümler tanım başına birdir, renk mirası çözülmüştür. Gidiş dönüş sınaması aynı dosyada.
 - Kaydedilmemiş her değişiklik `App::unsaved_change` çağırmalı (`commit` bunu yapar); kurtarma kopyası buna bakar.
+
 ## Kesitler
 
 - Her `Def`'in kendi `Sections`'ı vardır; düzenlenen tanımınki `doc.sections`'tadır. En çok biri keser (`active`).
@@ -153,6 +155,7 @@ tuşlarıyla çakışmamalı; bunu bir test denetler. Kısayol `enabled` koşulu
 - Kesme gölgelendiricide değil `Scene::add` içinde yapılır. Böylece seçme, yakalama, gölge ve çizim aynı şeyi görür.
   Modelin kendisine bakan kod (`app.doc.model`) kesilen kısmı da görür; gerekirse `app.cut_away(dünya noktası)` ile ele.
 - Dolgu yalnızca kapanan çizgiler içindir ve seçilemez. Her model ayrı ayrı doldurulur.
+  Dosya biçimleri kesite bakmadan bütün modeli yazar; PNG ekranda görüneni.
 - `Page::cuts` kesen düzlemlerin numaralarıdır (`Section::id`, belgede tektir; kopyalanan grup yenilerini alır).
 
 ## Katı işlemleri

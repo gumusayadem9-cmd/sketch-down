@@ -1,7 +1,7 @@
 //! Draws the menus declared in `commands`.
 
 use crate::app::App;
-use crate::app::commands::{Entry, MENUS};
+use crate::app::commands::{Entry, MENUS, UNHIDE};
 use crate::units::Unit;
 use eframe::egui::{Button, MenuBar, Shape, Stroke, Ui, vec2};
 
@@ -61,6 +61,10 @@ pub fn edit_inside(app: &mut App, ui: &mut Ui) {
         app.open_group(i);
         ui.close();
     }
+}
+
+pub fn unhide(app: &mut App, ui: &mut Ui) {
+    ui.menu_button(app.t("Göster", "Unhide"), |ui| entries(app, ui, UNHIDE));
 }
 
 pub fn settings(app: &mut App, ui: &mut Ui) {

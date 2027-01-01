@@ -22,7 +22,7 @@ fn parse_date(s: &str) -> Option<f64> {
     let (d, m) = s.split_once([' ', '.', '/', '-'])?;
     let (d, m): (u32, &str) = (d.trim().parse().ok()?, m.trim());
     let named = || {
-        let found = |names: &[&str; 12]| names.iter().position(|n| n.to_lowercase().starts_with(m));
+        let found = |names: &[&str; 12]| names.iter().map(|n| n.to_lowercase()).position(|n| n.starts_with(m) || m.starts_with(&n));
         (m.chars().count() >= 3).then(|| MONTHS.iter().find_map(found))?.map(|i| i as u32 + 1)
     };
     let m = m.parse().ok().or_else(named).filter(|m| (1..=12).contains(m))?;
@@ -97,6 +97,8 @@ mod tests {
     fn dates_and_times() {
         assert_eq!(parse_date("21 Haziran"), Some(172.0));
         assert_eq!(parse_date("21 jun"), Some(172.0));
+        assert_eq!(parse_date("21 June"), Some(172.0));
+        assert_eq!(parse_date("15 september"), Some(258.0));
         assert_eq!(parse_date("21.6"), Some(172.0));
         assert_eq!(parse_date("40.6"), None);
         assert_eq!(parse_date("3 x"), None);

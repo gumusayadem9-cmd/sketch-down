@@ -1,8 +1,5 @@
 //! Reading the more elaborate things typed into the transform tools.
 
-use crate::units::Unit;
-use glam::DVec3;
-
 /// More copies than this are taken for a slip of the finger.
 const MOST: usize = 1000;
 
@@ -30,27 +27,6 @@ impl Array {
             Some(Self::Times(n)) => (1..=n).map(|k| k as f64).collect(),
             Some(Self::Divide(n)) => (1..=n).map(|k| k as f64 / n as f64).collect(),
         }
-    }
-}
-
-/// `[x;y;z]` from the origin, or `<x;y;z>` from where the operation began.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Coords {
-    Absolute(DVec3),
-    Relative(DVec3),
-}
-
-impl Coords {
-    pub fn parse(unit: Unit, text: &str) -> Option<Self> {
-        let t = text.trim();
-        let (make, inner): (fn(DVec3) -> Self, _) = if let Some(s) = t.strip_prefix('[') {
-            (Self::Absolute, s.strip_suffix(']').unwrap_or(s))
-        } else {
-            let s = t.strip_prefix('<')?;
-            (Self::Relative, s.strip_suffix('>').unwrap_or(s))
-        };
-        let [x, y, z] = list(inner)[..] else { return None };
-        Some(make(DVec3::new(unit.parse(x)?, unit.parse(y)?, unit.parse(z)?)))
     }
 }
 
@@ -82,7 +58,6 @@ pub fn angle(text: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::dvec3;
 
     #[test]
     fn arrays() {
@@ -97,18 +72,6 @@ mod tests {
         }
         assert_eq!(Array::steps(Some(Array::Times(3))), [1., 2., 3.]);
         assert_eq!(Array::steps(Some(Array::Divide(4))), [0.25, 0.5, 0.75, 1.]);
-    }
-
-    #[test]
-    fn coordinates() {
-        let p = |t| Coords::parse(Unit::M, t);
-        assert_eq!(p("[1,2,3]"), Some(Coords::Absolute(dvec3(1., 2., 3.))));
-        assert_eq!(p("[1,5;-2;30cm]"), Some(Coords::Absolute(dvec3(1.5, -2., 0.3))));
-        assert_eq!(p("<0;0;1.5>"), Some(Coords::Relative(dvec3(0., 0., 1.5))));
-        assert_eq!(p("<1;2;3"), Some(Coords::Relative(dvec3(1., 2., 3.))));
-        for t in ["1;2;3", "[1;2]", "[1,5]", "[a;b;c]", "[", "<>"] {
-            assert_eq!(p(t), None, "{t}");
-        }
     }
 
     #[test]

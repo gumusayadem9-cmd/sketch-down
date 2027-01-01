@@ -6,7 +6,7 @@
 use super::App;
 use super::clipboard::{COPY, CUT, PASTE, PASTE_IN_PLACE};
 use super::files::Pending;
-use super::tools::ToolInfo;
+use super::tools::{ToolInfo, lasso};
 use super::{ui, views};
 use eframe::egui::{Context, Key, Modifiers, Ui};
 
@@ -55,7 +55,8 @@ pub static MENUS: &[Menu] = &[
         entries: &[
             Cmd(&UNDO), Cmd(&REDO), Line,
             Cmd(&CUT), Cmd(&COPY), Cmd(&PASTE), Cmd(&PASTE_IN_PLACE), Line,
-            Cmd(&SELECT_ALL), Cmd(&DELETE), Cmd(&REVERSE),
+            Cmd(&SELECT_ALL), Cmd(&SELECT_NONE), Cmd(&INVERT), Cmd(&LASSO), Line,
+            Cmd(&DELETE), Cmd(&HIDE), Custom(ui::menu::unhide), Cmd(&SOFTEN), Cmd(&UNSOFTEN), Cmd(&REVERSE),
         ],
     },
     Menu { tr: "Grup", en: "Group", entries: &[Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE)] },
@@ -73,11 +74,16 @@ pub static MENUS: &[Menu] = &[
 pub static CONTEXT: &[Entry] = &[
     Custom(ui::menu::edit_inside),
     Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Line,
-    Cmd(&CONNECTED), Cmd(&REVERSE), Cmd(&DELETE), Line,
-    Cmd(&views::ZOOM_SELECTION),
+    Cmd(&CONNECTED), Cmd(&REVERSE), Line,
+    Cmd(&HIDE), Custom(ui::menu::unhide), Cmd(&SOFTEN), Cmd(&UNSOFTEN), Line,
+    Cmd(&views::ZOOM_SELECTION), Line,
+    Cmd(&DELETE),
 ];
 
+pub static UNHIDE: &[Entry] = &[Cmd(&UNHIDE_SELECTED), Cmd(&UNHIDE_LAST), Cmd(&UNHIDE_ALL)];
+
 const NONE: Modifiers = Modifiers::NONE;
+const SHIFT: Modifiers = Modifiers::SHIFT;
 const CTRL: Modifiers = Modifiers::COMMAND;
 const CTRL_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
 
@@ -122,6 +128,15 @@ command!(EXPORT_OBJ, "OBJ olarak aktar…", "Export OBJ…", &[], not_empty, |a,
 command!(UNDO, "Geri al", "Undo", &[(CTRL, Key::Z)], |a| !a.undo.is_empty(), |a, _| a.step(true));
 command!(REDO, "Yinele", "Redo", &[(CTRL, Key::Y), (CTRL_SHIFT, Key::Z)], |a| !a.redo.is_empty(), |a, _| a.step(false));
 command!(SELECT_ALL, "Tümünü seç", "Select all", &[(CTRL, Key::A)], always, |a, _| a.select_all());
+command!(SELECT_NONE, "Seçimi kaldır", "Select none", &[(CTRL, Key::T)], selected, |a, _| a.select_none());
+command!(INVERT, "Seçimi ters çevir", "Invert selection", &[(CTRL_SHIFT, Key::I)], not_empty, |a, _| a.invert_selection());
+command!(LASSO, "Kementle seç", "Lasso select", &[(SHIFT, Key::Space)], always, |a, _| a.set_tool(&lasso::INFO));
+command!(HIDE, "Gizle", "Hide", &[], selected, |a, _| a.hide_selected());
+command!(UNHIDE_SELECTED, "Seçileni", "Selected", &[], |a| a.any_hidden(&a.sel), |a, _| a.unhide_selected());
+command!(UNHIDE_LAST, "Son gizleneni", "Last", &[], |a| a.doc.last_hidden() > 0, |a, _| a.unhide_group(false));
+command!(UNHIDE_ALL, "Hepsini", "All", &[], |a| a.doc.last_hidden() > 0, |a, _| a.unhide_group(true));
+command!(SOFTEN, "Kenarları yumuşat", "Soften edges", &[], |a| a.can_soften(true), |a, _| a.soften_selected(true));
+command!(UNSOFTEN, "Kenarları sertleştir", "Unsoften edges", &[], |a| a.can_soften(false), |a, _| a.soften_selected(false));
 command!(CONNECTED, "Bağlı olanları seç", "Select connected", &[], selected, |a, _| a.select_connected());
 command!(DELETE, "Sil", "Delete", &[(NONE, Key::Delete)], selected, |a, _| a.delete());
 command!(REVERSE, "Yüzeyleri ters çevir", "Reverse faces", &[], selected, |a, _| a.reverse());

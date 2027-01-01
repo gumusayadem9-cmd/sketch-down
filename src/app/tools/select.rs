@@ -2,8 +2,10 @@
 
 use super::{Pointer, Tool, ToolInfo};
 use crate::app::App;
+use crate::app::selection::Pick;
+use crate::app::snap::clip;
 use crate::render::Item;
-use eframe::egui::{Color32, CursorIcon, Key, Painter, Pos2, Rect, Stroke, StrokeKind};
+use eframe::egui::{Color32, CursorIcon, Key, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, vec2};
 use std::collections::{HashMap, HashSet};
 
 pub static INFO: ToolInfo = ToolInfo {
@@ -23,8 +25,8 @@ struct Select {
 impl Tool for Select {
     fn hint(&self) -> (&'static str, &'static str) {
         (
-            "Tıkla: seç · Çift tıkla: kenarlarıyla · Üç kez tıkla: hepsi · Sürükle: kutu",
-            "Click: select · Double: with edges · Triple: all connected · Drag: box",
+            "Tıkla: seç · Çift tıkla: kenarlarıyla · Üç kez tıkla: hepsi · Sürükle: kutu · Ctrl: ekle · Shift: ekle/çıkar · Ctrl+Shift: çıkar",
+            "Click: select · Double: with edges · Triple: all connected · Drag: box · Ctrl: add · Shift: toggle · Ctrl+Shift: subtract",
         )
     }
     fn press(&mut self, _: &mut App, e: &Pointer) {
@@ -45,10 +47,22 @@ impl Tool for Select {
     }
     fn overlay(&self, app: &App, p: &Painter, e: &Pointer) {
         if let Some(from) = self.band {
-            let c = if e.pos.x > from.x { Color32::from_rgb(40, 110, 230) } else { Color32::from_rgb(40, 150, 80) };
-            p.rect(Rect::from_two_pos(from, e.pos), 0.0, c.gamma_multiply(0.10), Stroke::new(1.0, c), StrokeKind::Middle);
-        } else if let Some(i) = app.item_at(e.pos) {
-            app.tint_item(p, i);
+            let window = e.pos.x > from.x;
+            let c = if window { Color32::from_rgb(40, 110, 230) } else { Color32::from_rgb(40, 150, 80) };
+            let (r, s) = (Rect::from_two_pos(from, e.pos), Stroke::new(1.0, c));
+            p.rect_filled(r, 0.0, c.gamma_multiply(0.10));
+            if window {
+                p.rect_stroke(r, 0.0, s, StrokeKind::Middle);
+            } else {
+                let around = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+                p.extend(Shape::dashed_line(&around, s, 6.0, 4.0));
+            }
+        } else {
+            app.tint_unit(p, &app.unit_at(e.pos));
+        }
+        let sign = Pick::of(e.mods).sign();
+        if !sign.is_empty() {
+            app.label(p, e.pos + vec2(14.0, 10.0), sign);
         }
     }
     fn cursor(&self) -> CursorIcon {
@@ -57,98 +71,127 @@ impl Tool for Select {
 }
 
 fn click_select(app: &mut App, e: &Pointer) {
-    let extend = e.mods.shift || e.mods.command;
+    let how = Pick::of(e.mods);
     let hit = app.item_at(e.pos);
-    if e.clicks == 1 && !extend && hit.is_none() && app.doc.depth() > 0 {
+    if e.clicks == 1 && how == Pick::Replace && hit.is_none() && app.doc.depth() > 0 {
         // Clicking outside closes the group.
         app.exit_group();
         return;
     }
-    if e.clicks >= 2 {
-        if let (2, Some(Item::Inst(i))) = (e.clicks, hit) {
-            app.open_group(i);
-        } else if let Some(i) = hit {
-            app.sel.insert(i);
-            if e.clicks == 2 {
-                let m = &app.doc.model;
-                match i {
-                    Item::Face(f) => app.sel.extend(m.edges_of_face(f).into_iter().map(Item::Edge)),
-                    Item::Edge(e) => {
-                        app.sel.extend(m.edge_faces().remove(&e).unwrap_or_default().into_iter().map(Item::Face))
-                    }
-                    Item::Inst(_) | Item::Outside => {}
-                }
-            } else {
-                app.select_connected();
+    if let (2, Pick::Replace, Some(Item::Inst(i))) = (e.clicks, how, hit) {
+        app.open_group(i);
+        return;
+    }
+    let mut items = hit.map(|i| app.unit(i)).unwrap_or_default();
+    match e.clicks {
+        1 => return app.pick(items, how),
+        2 => items = with_neighbours(app, items),
+        _ => items = app.connected(&items),
+    }
+    // The first click has already toggled what was clicked; the rest follows it.
+    let how = match (how, hit) {
+        (Pick::Toggle, Some(i)) if !app.sel.contains(&i) => Pick::Subtract,
+        (Pick::Subtract, _) => Pick::Subtract,
+        _ => Pick::Add,
+    };
+    app.pick(items, how);
+}
+
+/// Faces with the edges around them, edges with the faces they bound.
+fn with_neighbours(app: &App, mut items: HashSet<Item>) -> HashSet<Item> {
+    let m = &app.doc.model;
+    let ef = m.edge_faces();
+    let mut more = HashSet::new();
+    for i in &items {
+        match *i {
+            Item::Face(f) => {
+                let seen = m.edges_of_face(f).into_iter().filter(|e| m.edge(*e).is_some_and(|e| app.sees_edge(e)));
+                more.extend(seen.map(Item::Edge));
             }
-        }
-    } else {
-        if !extend {
-            app.sel.clear();
-        }
-        if let Some(i) = hit
-            && !(extend && app.sel.remove(&i))
-        {
-            app.sel.insert(i);
+            // The soft edges inside a surface lead nowhere new.
+            Item::Edge(e) if m.edge(e).is_some_and(|e| app.sees_edge(e)) => {
+                let seen = ef.get(&e).into_iter().flatten().filter(|f| m.face(**f).is_some_and(|f| app.sees_face(f)));
+                more.extend(seen.flat_map(|f| app.unit(Item::Face(*f))));
+            }
+            _ => {}
         }
     }
-    app.stale = true;
+    items.extend(more);
+    items
 }
 
 /// Left to right selects what is enclosed, right to left what is touched.
 fn band_select(app: &mut App, from: Pos2, e: &Pointer) {
-    let r = Rect::from_two_pos(from, e.pos);
-    let window = e.pos.x > from.x;
-    if !(e.mods.shift || e.mods.command) {
-        app.sel.clear();
+    region_select(app, &Rect::from_two_pos(from, e.pos), e.pos.x > from.x, Pick::of(e.mods));
+}
+
+/// An area of the screen; segments are tested against it.
+pub trait Region {
+    /// Some points of it.
+    fn points(&self) -> Vec<Pos2>;
+    fn encloses(&self, s: [Pos2; 2]) -> bool;
+    fn touches(&self, s: [Pos2; 2]) -> bool;
+}
+
+impl Region for Rect {
+    fn points(&self) -> Vec<Pos2> {
+        vec![self.left_top(), self.right_top(), self.right_bottom(), self.left_bottom()]
     }
-    let hit = |s: Option<[Pos2; 2]>| {
-        s.is_some_and(|[p, q]| if window { r.contains(p) && r.contains(q) } else { touches(r, p, q) })
-    };
+    fn encloses(&self, [p, q]: [Pos2; 2]) -> bool {
+        self.contains(p) && self.contains(q)
+    }
+    fn touches(&self, [p, q]: [Pos2; 2]) -> bool {
+        clip(*self, p, q).is_some()
+    }
+}
+
+/// Selects what lies in the region completely, or, unless `window`, also what reaches into it.
+pub fn region_select(app: &mut App, r: &impl Region, window: bool, how: Pick) {
     let (m, f) = (&app.doc.model, app.frame());
-    let on_screen = |a, b| app.camera.project_seg(a, b, app.rect);
-    let edges: HashSet<u32> = m
-        .edges()
-        .filter(|(_, e)| hit(on_screen(f.world(m.v(e.a)), f.world(m.v(e.b)))))
-        .map(|x| x.0)
-        .collect();
+    let hit = |a, b| {
+        let s = app.camera.project_seg(a, b, app.rect);
+        s.is_some_and(|s| if window { r.encloses(s) } else { r.touches(s) })
+    };
+    let whole = |parts: Vec<bool>| if window { !parts.contains(&false) } else { parts.contains(&true) };
+    let edges: HashSet<u32> =
+        m.edges().filter(|(_, e)| hit(f.world(m.v(e.a)), f.world(m.v(e.b)))).map(|x| x.0).collect();
+    let mut items = HashSet::new();
+    // Curves and surfaces count as a whole.
+    let mut done = HashSet::new();
+    let seen = m.edges().filter(|(_, e)| app.sees_edge(e)).map(|x| Item::Edge(x.0));
+    for i in seen.chain(m.faces().filter(|(_, f)| app.sees_face(f)).map(|x| Item::Face(x.0))) {
+        if done.contains(&i) {
+            continue;
+        }
+        let unit = match i {
+            // Most edges are no curves; looking each of them up would be slow.
+            Item::Edge(e) if m.edge(e).is_some_and(|e| e.group == 0) => HashSet::from([i]),
+            _ => app.unit(i),
+        };
+        let of = |i: &Item| match *i {
+            Item::Face(f) => m.edges_of_face(f),
+            Item::Edge(e) => vec![e],
+            _ => vec![],
+        };
+        if whole(unit.iter().flat_map(of).map(|e| edges.contains(&e)).collect()) {
+            items.extend(&unit);
+        }
+        done.extend(unit);
+    }
+    if !window {
+        // The whole region may lie within a face or group.
+        items.extend(r.points().into_iter().filter_map(|p| app.surface_at(p)).filter(|i| *i != Item::Outside).flat_map(|i| app.unit(i)));
+    }
     // An instance counts like a face: all of its edges, or any.
     let mut insts: HashMap<u32, bool> = HashMap::new();
     for (item, a, b, _) in &app.rest.edges {
         if let Item::Inst(i) = item {
-            let h = hit(on_screen(*a, *b));
+            let h = hit(*a, *b);
             insts.entry(*i).and_modify(|x| *x = if window { *x && h } else { *x || h }).or_insert(h);
         }
     }
-    let faces: Vec<u32> = m
-        .faces()
-        .map(|x| x.0)
-        .filter(|&f| {
-            let mut es = m.edges_of_face(f).into_iter();
-            if window { es.all(|e| edges.contains(&e)) } else { es.any(|e| edges.contains(&e)) }
-        })
-        .collect();
-    app.sel.extend(edges.into_iter().map(Item::Edge));
-    app.sel.extend(insts.into_iter().filter(|x| x.1).map(|x| Item::Inst(x.0)));
-    app.sel.extend(faces.into_iter().map(Item::Face));
-    app.stale = true;
-}
-
-/// Segment/rectangle overlap (Liang–Barsky).
-fn touches(r: Rect, a: Pos2, b: Pos2) -> bool {
-    let (mut t0, mut t1, d) = (0.0f32, 1.0f32, b - a);
-    for (p, q) in [(-d.x, a.x - r.left()), (d.x, r.right() - a.x), (-d.y, a.y - r.top()), (d.y, r.bottom() - a.y)] {
-        if p == 0.0 {
-            if q < 0.0 {
-                return false;
-            }
-        } else if p < 0.0 {
-            t0 = t0.max(q / p);
-        } else {
-            t1 = t1.min(q / p);
-        }
-    }
-    t0 <= t1
+    items.extend(insts.into_iter().filter(|x| x.1).map(|x| Item::Inst(x.0)));
+    app.pick(items, how);
 }
 
 #[cfg(test)]
@@ -159,9 +202,9 @@ mod tests {
     #[test]
     fn band_overlap() {
         let r = Rect::from_min_max(pos2(0., 0.), pos2(10., 10.));
-        assert!(touches(r, pos2(-5., 5.), pos2(15., 5.)));
-        assert!(touches(r, pos2(2., 2.), pos2(3., 3.)));
-        assert!(!touches(r, pos2(-5., 5.), pos2(5., 25.)));
-        assert!(!touches(r, pos2(20., 0.), pos2(20., 10.)));
+        assert!(r.touches([pos2(-5., 5.), pos2(15., 5.)]));
+        assert!(r.touches([pos2(2., 2.), pos2(3., 3.)]));
+        assert!(!r.touches([pos2(-5., 5.), pos2(5., 25.)]));
+        assert!(!r.touches([pos2(20., 0.), pos2(20., 10.)]));
     }
 }

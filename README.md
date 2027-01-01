@@ -20,24 +20,31 @@ cargo run --release -- ev.skd    # dosya aç
 
 | Tuş | Araç | |
 |---|---|---|
-| Boşluk | Seç | Çift tık: kenarlarıyla, üç tık: bağlı her şey, sürükle: kutu |
+| Boşluk | Seç | Çift tık: kenarlarıyla, üç tık: bağlı her şey, sürükle: kutu; Ctrl: ekle, Shift: ekle/çıkar, ikisi: çıkar |
+| Shift+Boşluk | Kement | Serbest çizgiyle ya da köşeleri tıklayarak seç |
 | L | Çizgi | Kapanan düzlemsel döngüler yüzey olur, yüzey üstündeki çizgi onu böler |
 | R / C | Dikdörtgen / Daire | Yüzeylerin üzerine de çizilir |
 | P | İt/Çek | Hacim, cep, delik; çift tık son mesafeyi tekrarlar |
 | M | Taşı | Seçim, köşe, kenar ya da yüzey; taşırken Ctrl: kopyala |
-| E / B / T | Silgi / Boya / Ölç | |
+| E | Silgi | Shift: gizle, Ctrl: yumuşat, Alt: geri göster ve sertleştir |
+| B | Boya | Kapalı gruplar da boyanır; Alt: renk al, Ctrl: bağlı aynı renkler, Shift: aynı renklerin hepsi |
+| T | Ölç | |
 | G / Ctrl+G | Bileşen / Grup yap | Çift tık: içini düzenle, Esc: çık, Ctrl+Shift+G: dağıt |
 | Q / S / F | Döndür / Ölçekle / Ofset | Aynala araç çubuğunda |
 | O / H / Z | Yörünge / Kaydır / Yakınlaştır | Z'de yaz: `35` derece ya da `50mm`; Shift+Z: tümünü göster |
 
-- **Kamera:** orta ya da sağ tuşla sürükle: döndür, Shift ile: kaydır, tekerlek: yakınlaş.
+- **Kamera:** orta ya da sağ tuşla sürükle: çevresinde dön, Shift ile: kaydır, tekerlek: yakınlaş.
   Kamera menüsünde standart görünümler, paralel ve iki noktalı perspektif, önceki görünüm, yürüme ve etrafa bakma.
 - **Görünüş:** sağdaki Stiller panelinde hazır stiller, röntgen, tel kafes, kenar ayarları (K: arka kenarlar);
   Gölgeler panelinde tarih, saat ve konuma göre güneş; Sis.
 - **Sahneler:** kamera ve görünüşü sekme olarak saklar; Page Up / Page Down ile gez, oynat.
 - **Tam ölçü:** işlem sırasında yazıp Enter'a bas: `2,5` · `250cm` · dikdörtgende `3;4` · dairede `36s` (kenar sayısı).
   İşlem bittikten sonra da yeni bir ölçü yazıp düzeltebilirsin; başka bir işleme ya da araca geçene kadar geçerlidir.
-- **Eksen kilidi:** → X, ← Y, ↑ Z.
+  `3' 6"` gibi ayak ve inç, çizerken ve taşırken `[x;y;z]` (nokta) ya da `<x;y;z>` (fark) da yazılabilir.
+- **Çıkarım:** bir noktanın, kenarın ya da yüzeyin üzerinde kısa bir süre durunca ona göre hizalama, paralel, dik,
+  uzantı ve daire merkezi önerilir. Shift o anki yönü ya da düzlemi basılı tutuldukça korur.
+- **Kilit:** → X, ← Y, ↑ Z, ↓ son gösterilen kenara paralel, sonra dik. İlk tıktan önce de basılabilir.
+- **Gizleme:** sağ tık → Gizle / Göster; Görünüm → Gizli geometri hepsini kesik çizgilerle gösterir.
 - **Dosyalar:** `.skd` (JSON) kaydeder; STL (mm) ve OBJ olarak dışa aktarır.
 
 ## Grup ve bileşen

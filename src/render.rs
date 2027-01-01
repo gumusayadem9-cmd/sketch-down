@@ -1,5 +1,6 @@
 //! What there is to draw and pick: the document flattened into world coordinates. `gl` draws it.
 
+use crate::doc::Look;
 use crate::frame::{mirrored, normal_matrix};
 use crate::model::Model;
 use glam::{DAffine3, DVec3, Vec3};
@@ -21,7 +22,7 @@ pub struct Scene {
     pub rev: u64,
     /// Work out the outlines of smooth surfaces and solids; costs time while building only.
     pub outlines: bool,
-    /// position, normal, rgba, flags (1 painted, 2 selected, 4 outside the group being edited)
+    /// position, normal, rgba, flags (1 painted, 2 selected, 4 outside the group being edited, 8 hidden)
     pub tris: Vec<u32>,
     /// See `line`.
     pub lines: Vec<u32>,
@@ -29,6 +30,16 @@ pub struct Scene {
     /// Snap targets that do not belong to the active model.
     pub verts: Vec<(Item, DVec3)>,
     pub edges: Vec<(Item, DVec3, DVec3, bool)>,
+    /// For each of `edges` the curve it belongs to, or 0.
+    pub curves: Vec<u32>,
+    next_curve: u32,
+    /// What there is to see and snap to of the active model.
+    pub own_verts: Vec<(u32, DVec3)>,
+    pub own_edges: Vec<(u32, DVec3, DVec3)>,
+    /// Draw and pick hidden and soft geometry, which is left out otherwise.
+    pub show_hidden: bool,
+    /// How the instance around the models added next looks.
+    pub look: Look,
     pub bounds: Option<(DVec3, DVec3)>,
 }
 
@@ -40,6 +51,18 @@ pub struct Hit {
 }
 
 const SELECTED: [u8; 4] = [25, 90, 255, 255];
+
+/// Edges of hidden geometry that is being shown.
+const GHOST: LineLook = LineLook {
+    color: [120, 126, 138, 255],
+    width: 1.0,
+    soft: false,
+    curve: false,
+    faded: false,
+    dotted: true,
+    faces: 0,
+    normals: [Vec3::ZERO; 2],
+};
 
 /// Size of a vertex of `Scene::tris` and of a segment of `Scene::lines`, in 32-bit words.
 pub const TRI_WORDS: usize = 8;
@@ -142,13 +165,6 @@ impl Scene {
         Self { rev, ..Default::default() }
     }
 
-    /// The model being edited.
-    pub fn build(m: &Model, xf: &DAffine3, sel: &HashSet<Item>, rev: u64, outlines: bool) -> Self {
-        let mut s = Self { outlines, ..Self::new(rev) };
-        s.add(m, xf, None, sel);
-        s
-    }
-
     pub fn highlight(&mut self, a: DVec3, b: DVec3) {
         line(&mut self.lines, a, b, LineLook::fixed(SELECTED, 1.6));
     }
@@ -160,11 +176,22 @@ impl Scene {
         let at = |v: u32| xf.transform_point3(m.v(v));
         let (flip, normals) = (mirrored(xf), normal_matrix(xf));
         let normal = |n: DVec3| (normals * n).normalize_or(DVec3::Z);
-        for (_, p) in m.verts() {
+        let shown = |e: &crate::model::Edge| s.show_hidden || e.visible();
+        let mut seen: HashSet<u32> = HashSet::new();
+        if m.edges().any(|(_, e)| !shown(e)) {
+            seen.extend(m.edges().filter(|(_, e)| shown(e)).flat_map(|(_, e)| [e.a, e.b]));
+        } else {
+            seen.extend(m.verts().map(|v| v.0));
+        }
+        for (i, p) in m.verts() {
             let p = xf.transform_point3(p);
             s.bounds = Some(s.bounds.map_or((p, p), |(l, h)| (l.min(p), h.max(p))));
-            if let Some(o) = owner {
-                s.verts.push((o, p));
+            if !seen.contains(&i) {
+                continue;
+            }
+            match owner {
+                Some(o) => s.verts.push((o, p)),
+                None => s.own_verts.push((i, p)),
             }
         }
         let soft = m.edges().any(|(_, e)| e.soft);
@@ -186,14 +213,28 @@ impl Scene {
         }
         for (i, f) in m.faces() {
             let picked = owner.is_none() && sel.contains(&Item::Face(i));
-            let c = f.color.map_or([0, 0, 0, 255], |c| [c[0], c[1], c[2], 255]);
-            let flags = f.color.is_some() as u8 | (picked as u8) << 1 | (faded as u8) << 2;
+            // Of hidden faces only the outline is shown, and the face itself while it is selected.
+            let ghost = f.hidden > 0 || s.look.hidden;
+            if ghost && !s.show_hidden {
+                continue;
+            }
+            let color = f.color.or(s.look.color);
+            let c = color.map_or([0, 0, 0, 255], |c| [c[0], c[1], c[2], 255]);
+            let flags = color.is_some() as u8 | (picked as u8) << 1 | (faded as u8) << 2 | (ghost as u8) << 3;
+            if ghost && !picked {
+                for l in &f.loops {
+                    (0..l.len()).for_each(|i| line(&mut s.lines, at(l[i]), at(l[(i + 1) % l.len()]), GHOST));
+                }
+            }
             let flat = normal(f.n);
             for mut t in m.triangles(f) {
                 if flip {
                     t.swap(1, 2);
                 }
                 s.pick.push((owner.unwrap_or(Item::Face(i)), t.map(at)));
+                if ghost && !picked {
+                    continue;
+                }
                 for v in t {
                     push3(&mut s.tris, at(v).as_vec3());
                     push3(&mut s.tris, smooth.get(&(i, v)).map_or(flat, |n| n.normalize_or(flat)).as_vec3());
@@ -201,28 +242,45 @@ impl Scene {
                 }
             }
         }
+        let first_curve = s.next_curve;
         for (i, e) in m.edges() {
             let picked = owner.is_none() && sel.contains(&Item::Edge(i));
-            if e.soft && !picked && !s.outlines {
+            let hidden = e.hidden > 0 || s.look.hidden;
+            let shown = s.show_hidden || !(hidden || e.soft);
+            let (a, b) = (at(e.a), at(e.b));
+            if shown {
+                match owner {
+                    Some(o) => {
+                        s.edges.push((o, a, b, e.curve));
+                        let curve = if e.group > 0 { first_curve.saturating_add(e.group) } else { 0 };
+                        s.curves.push(curve);
+                        s.next_curve = s.next_curve.max(curve);
+                    }
+                    None => s.own_edges.push((i, a, b)),
+                }
+            }
+            let picked = picked && shown;
+            if shown && !picked && (hidden || e.soft) {
+                line(&mut s.lines, a, b, GHOST);
+            }
+            // A soft edge may still be part of an outline.
+            if !picked && (hidden || e.soft && !s.outlines) {
                 continue;
             }
-            let (a, b) = (at(e.a), at(e.b));
             let mut l = LineLook { soft: e.soft, curve: e.curve, faded, ..LineLook::default() };
             if picked {
                 (l.color, l.width) = (SELECTED, 2.6);
             }
             if let (true, Some(sides)) = (s.outlines, &sides) {
                 for (f, forward) in sides.of(e.a, e.b) {
-                    if let (Some(n), Some(f)) = (l.normals.get_mut(l.faces), m.face(f)) {
+                    let Some(f) = m.face(f).filter(|f| f.hidden == 0) else { continue };
+                    if let Some(n) = l.normals.get_mut(l.faces) {
                         *n = normal(f.n).as_vec3() * if forward { 1.0 } else { -1.0 };
                     }
                     l.faces += 1;
                 }
             }
             line(&mut s.lines, a, b, l);
-            if let (Some(o), false) = (owner, e.soft) {
-                s.edges.push((o, a, b, e.curve));
-            }
         }
     }
 
@@ -259,8 +317,13 @@ mod tests {
             _ => false,
         }
     }
+    fn scene(m: &Model, xf: &DAffine3, outlines: bool, show_hidden: bool) -> Scene {
+        let mut s = Scene { outlines, show_hidden, ..Scene::new(1) };
+        s.add(m, xf, None, &HashSet::new());
+        s
+    }
     fn outlines(m: &Model, xf: &DAffine3, view: DVec3) -> usize {
-        let s = Scene::build(m, xf, &HashSet::new(), 1, true);
+        let s = scene(m, xf, true, false);
         s.lines.chunks(LINE_WORDS).filter(|l| is_outline(l, view.as_vec3())).count()
     }
     fn prism(n: usize) -> Model {
@@ -292,14 +355,37 @@ mod tests {
     #[test]
     fn a_cylinder_has_two_side_lines() {
         let m = prism(24);
-        let s = Scene::build(&m, &DAffine3::IDENTITY, &HashSet::new(), 1, true);
+        let s = scene(&m, &DAffine3::IDENTITY, true, false);
         let soft = |l: &&[u32]| l[2] != l[5];
         assert_eq!(s.lines.chunks(LINE_WORDS).filter(soft).count(), 24);
         let sides = s.lines.chunks(LINE_WORDS).filter(soft).filter(|l| is_outline(l, Vec3::X));
         assert_eq!(sides.count(), 2);
         // Without outlines the soft edges are not even there.
-        let s = Scene::build(&m, &DAffine3::IDENTITY, &HashSet::new(), 1, false);
+        let s = scene(&m, &DAffine3::IDENTITY, false, false);
         assert_eq!(s.lines.len() / LINE_WORDS, 48);
+    }
+
+    #[test]
+    fn hidden_geometry_has_no_outline_and_casts_nothing() {
+        let all = |s: &Scene| (s.tris.len() / TRI_WORDS / 3, s.lines.len() / LINE_WORDS, s.pick.len());
+        let ghosts = |s: &Scene| s.lines.chunks(LINE_WORDS).filter(|l| l[6] == rgba(GHOST.color)).count();
+        let mut m = prism(4);
+        let top = m.faces().find(|(_, f)| f.n.z > 0.5).unwrap().0;
+        m.hide_faces([top], 1);
+        let s = scene(&m, &DAffine3::IDENTITY, true, false);
+        assert_eq!(all(&s), (10, 12, 10));
+        // All of the hole's rim is an outline now, not only the two edges on the silhouette.
+        assert_eq!(outlines(&m, &DAffine3::IDENTITY, dvec3(0.4, 0.8, 0.5)), 6 + 2);
+        let s = scene(&m, &DAffine3::IDENTITY, true, true);
+        assert_eq!((all(&s), ghosts(&s)), ((10, 16, 12), 4));
+
+        // A hidden seam is gone even where it would be on the silhouette; shown, it is dashed only.
+        let mut m = prism(24);
+        let seam = m.edges().find(|(_, e)| e.soft).unwrap().0;
+        m.hide_edges([seam], 1);
+        assert_eq!(all(&scene(&m, &DAffine3::IDENTITY, true, false)).1, 71);
+        let s = scene(&m, &DAffine3::IDENTITY, true, true);
+        assert_eq!((all(&s).1, ghosts(&s)), (48 + 24 + 23, 24));
     }
 
     #[test]

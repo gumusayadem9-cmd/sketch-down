@@ -4,12 +4,12 @@ use super::{Pointer, Tool, ToolInfo};
 use crate::app::App;
 use crate::app::cage::Cage;
 use crate::app::grab::Grab;
+use crate::app::selection::Pick;
 use crate::app::snap::{AXES, AXIS_COLORS, Snapping};
 use crate::frame::Frame;
 use crate::render::Item;
 use eframe::egui::{Color32, Mesh, Painter, Stroke};
 use glam::{DAffine3, DMat3, DVec3};
-use std::collections::HashSet;
 
 pub static INFO: ToolInfo = ToolInfo {
     tr: "Aynala",
@@ -142,9 +142,11 @@ impl Tool for Flip {
             if let Some(grab) = self.start(app) {
                 self.drag = Some(Drag { mirror, grab, from, d: 0.0 });
             }
-        } else if let Some(i) = app.item_at(e.pos) {
-            app.sel = HashSet::from([i]);
-            app.stale = true;
+        } else {
+            let unit = app.unit_at(e.pos);
+            if !unit.is_empty() {
+                app.pick(unit, Pick::Replace);
+            }
         }
     }
     fn moved(&mut self, app: &mut App, e: &Pointer) {
@@ -224,7 +226,12 @@ impl Tool for Flip {
                     app.tip(p, e, "+");
                 }
             }
-            None => app.item_at(e.pos).filter(|i| !matches!(i, Item::Edge(_)) || app.sel.is_empty()).into_iter().for_each(|i| app.tint_item(p, i)),
+            None => {
+                let unit = app.unit_at(e.pos);
+                if app.sel.is_empty() || !unit.iter().all(|i| matches!(i, Item::Edge(_))) {
+                    app.tint_unit(p, &unit);
+                }
+            }
         }
     }
     fn annotate(&self, app: &App, p: &Painter) {

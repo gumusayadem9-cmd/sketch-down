@@ -1,10 +1,9 @@
 //! The 3D view: scene upkeep, event routing and everything painted over the model.
 
 use super::selection::Parts;
-use super::snap::{AXIS_COLORS, Kind};
 use super::tools::Pointer;
-use super::{App, PREVIEW, ui};
-use crate::doc::Place;
+use super::{App, ui};
+use crate::doc::{Look, Place};
 use crate::gl::{Casting, Sunlight, View};
 use crate::render::{Item, Scene};
 use eframe::egui::{self, Color32, Event, Painter, Pos2, Rect, Sense, Stroke, vec2};
@@ -18,8 +17,12 @@ impl App {
     pub fn rebuild(&mut self) {
         self.rev += 1;
         let xf = self.doc.xf();
-        let outlines = self.look.style.profiles;
-        let mut scene = Scene::build(&self.doc.model, &xf, &self.sel, self.rev, outlines);
+        let (show_hidden, outlines) = (self.show_hidden, self.look.style.profiles);
+        let look = Look { hidden: false, ..self.doc.look() };
+        let mut scene = Scene::new(self.rev);
+        (scene.outlines, scene.show_hidden, scene.look) = (outlines, show_hidden, look);
+        scene.add(&self.doc.model, &xf, None, &self.sel);
+        self.units.take();
         for &i in &Parts::of(&self.sel).insts {
             for (a, b) in self.doc.inst_box(i as usize) {
                 scene.highlight(xf.transform_point3(a), xf.transform_point3(b));
@@ -32,9 +35,14 @@ impl App {
         self.volume = volume.map(|v| self.frame().volume(v));
         self.scene = Arc::new(scene);
         if self.stale_rest {
-            let mut rest = Scene { outlines, ..Scene::new(self.rev) };
+            let mut rest = Scene::new(self.rev);
+            (rest.outlines, rest.show_hidden) = (outlines, show_hidden);
             let none = HashSet::new();
-            self.doc.visit_rest(&mut |m, xf, place| {
+            self.doc.visit_rest(&mut |m, xf, place, look| {
+                if look.hidden && !show_hidden {
+                    return;
+                }
+                rest.look = look;
                 let owner = match place {
                     Place::Inst(i) => Item::Inst(i as u32),
                     Place::Outside => Item::Outside,
@@ -65,6 +73,7 @@ impl App {
             self.fit();
         }
         self.navigate(ui, &r);
+        self.pick_for_menu(&r);
 
         let ctx = ui.ctx().clone();
         self.advance_play(&ctx);
@@ -81,9 +90,10 @@ impl App {
         };
         self.nav.held = Some(e.snap);
         if !blocked && !ctx.egui_wants_keyboard_input() {
-            let before = (self.active, self.lock, self.tool().busy());
+            let state = |a: &Self| (a.active, a.lock, a.infer.down(), a.infer.lines, a.tool().busy());
+            let before = state(self);
             self.keys(&ctx, &e);
-            if before != (self.active, self.lock, self.tool().busy()) || self.stale {
+            if self.hold(mods.shift, &e) || before != state(self) || self.stale {
                 if self.stale {
                     self.rebuild();
                 }
@@ -94,6 +104,9 @@ impl App {
         let (pressed, released, moved) = ui.input(|i| {
             (i.pointer.primary_pressed(), i.pointer.primary_released(), i.pointer.delta() != egui::Vec2::ZERO)
         });
+        if inside && !moving && let Some(wait) = self.notice(&e, ctx.input(|i| i.time)) {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+        }
         if (inside || r.dragged()) && moved && !moving {
             self.pointer_moved(&e);
         }
@@ -106,7 +119,9 @@ impl App {
             ctx.request_repaint();
             self.steady();
         }
-        r.context_menu(|ui| self.context_menu(ui));
+        if !self.tool().busy() {
+            r.context_menu(|ui| self.context_menu(ui));
+        }
         if self.stale {
             self.rebuild();
         }
@@ -212,8 +227,12 @@ impl App {
         }
     }
     pub fn tint_face(&self, p: &Painter, id: u32, c: Color32) {
+        self.tint_all(p, &HashSet::from([Item::Face(id)]), c);
+    }
+    /// Colours faces and closed groups.
+    pub fn tint_all(&self, p: &Painter, items: &HashSet<Item>, c: Color32) {
         let mut mesh = egui::Mesh::default();
-        for (_, t) in self.scene.pick.iter().filter(|t| t.0 == Item::Face(id)) {
+        for (_, t) in self.scene.pick.iter().chain(&self.rest.pick).filter(|t| items.contains(&t.0)) {
             let q = t.map(|v| self.camera.project(v, self.rect));
             if let [Some(a), Some(b), Some(d)] = q {
                 let i = mesh.vertices.len() as u32;
@@ -222,6 +241,19 @@ impl App {
             }
         }
         p.add(mesh);
+    }
+    /// Highlights a whole entity.
+    pub fn tint_unit(&self, p: &Painter, items: &HashSet<Item>) {
+        let faces: HashSet<Item> = items.iter().copied().filter(|i| matches!(i, Item::Face(_))).collect();
+        if !faces.is_empty() {
+            self.tint_all(p, &faces, Color32::from_rgba_unmultiplied(40, 120, 255, 45));
+        }
+        let m = &self.doc.model;
+        // A surface's seams stay as invisible as they are.
+        let seam = |i: &Item| matches!(i, Item::Edge(e) if !faces.is_empty() && m.edge(*e).is_some_and(|e| e.soft));
+        for i in items.iter().filter(|i| !faces.contains(i) && !seam(i)) {
+            self.tint_item(p, *i);
+        }
     }
     /// Highlights what a click would act on.
     pub fn tint_item(&self, p: &Painter, i: Item) {
@@ -241,16 +273,6 @@ impl App {
             Item::Outside => {}
         }
     }
-    /// Line from the start of an operation to the pointer, coloured by axis, with its length.
-    pub fn rubber_band(&self, p: &Painter, from: DVec3, e: &Pointer) {
-        let (c, w) = if let Kind::Axis(i) = e.snap.kind {
-            (AXIS_COLORS[i], if self.lock.is_some() { 3.5 } else { 2.2 })
-        } else {
-            (PREVIEW, 1.8)
-        };
-        self.seg(p, from, e.snap.p, Stroke::new(w, c));
-        self.tip(p, e, &self.unit.fmt(self.dist(from, e.snap.p)));
-    }
     /// Text next to the pointer.
     pub fn tip(&self, p: &Painter, e: &Pointer, text: &str) {
         self.label(p, e.pos + vec2(20.0, 26.0), text);
@@ -260,22 +282,5 @@ impl App {
         let r = Rect::from_min_size(at, g.size()).expand2(vec2(6.0, 3.0));
         p.rect_filled(r, 4.0, Color32::from_rgba_unmultiplied(30, 34, 42, 215));
         p.galley(at, g, Color32::WHITE);
-    }
-    /// Dot and name of the inferred point.
-    pub fn mark_snap(&self, p: &Painter, e: &Pointer) {
-        let Some(q) = self.project(e.snap.p) else { return };
-        let (c, name) = match e.snap.kind {
-            Kind::End => (Color32::from_rgb(30, 170, 80), self.t("Uç nokta", "Endpoint")),
-            Kind::Mid => (Color32::from_rgb(20, 170, 200), self.t("Orta nokta", "Midpoint")),
-            Kind::Edge => (Color32::from_rgb(214, 48, 49), self.t("Kenar üzerinde", "On edge")),
-            Kind::Face => (Color32::from_rgb(40, 90, 220), self.t("Yüzey üzerinde", "On face")),
-            Kind::Axis(i) => (
-                AXIS_COLORS[i],
-                [self.t("X ekseninde", "On X axis"), self.t("Y ekseninde", "On Y axis"), self.t("Z ekseninde", "On Z axis")][i],
-            ),
-            Kind::Free => return,
-        };
-        p.circle(q, 4.5, c, Stroke::new(1.5, Color32::WHITE));
-        p.text(e.pos + vec2(20.0, 8.0), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(12.0), c);
     }
 }

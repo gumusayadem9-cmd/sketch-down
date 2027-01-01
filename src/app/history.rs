@@ -11,6 +11,8 @@ impl App {
     /// Records a change that has already been made; `before` is the state to go back to.
     pub fn commit(&mut self, before: Doc) {
         self.undo.push(before);
+        self.doc.model.group_curves();
+        self.infer.release_down();
         self.redo.clear();
         self.retypable = false;
         let mut total = 0;
@@ -76,6 +78,7 @@ impl App {
         self.with_tool(|t, app| t.cancel(app));
         self.typed.clear();
         self.lock = None;
+        self.infer.forget();
         self.retypable = false;
     }
     /// Called by a tool right after committing an operation whose value may still be

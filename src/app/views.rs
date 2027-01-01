@@ -10,7 +10,7 @@ use eframe::egui::{Key, Modifiers};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 pub static VIEW: &[Entry] = &[
-    Cmd(&AXES), Cmd(&GRID), Line,
+    Cmd(&AXES), Cmd(&GRID), Cmd(&HIDDEN), Line,
     Cmd(&SHADOWS), Cmd(&FOG), Line,
     Sub(&Menu {
         tr: "Kenar stili",
@@ -63,6 +63,10 @@ fn on_page(a: &App) -> bool {
 
 toggle!(AXES, "Eksenler", "Axes", &[], |a| a.axes, |a, _| a.axes = !a.axes);
 toggle!(GRID, "Izgara", "Grid", &[], |a| a.grid, |a, _| a.grid = !a.grid);
+toggle!(HIDDEN, "Gizli geometri", "Hidden geometry", &[], |a| a.show_hidden, |a, _| {
+    a.cancel();
+    a.set_show_hidden(!a.show_hidden);
+});
 toggle!(SHADOWS, "Gölgeler", "Shadows", &[], |a| a.look.shadows.on, |a, _| a.look.shadows.on = !a.look.shadows.on);
 toggle!(FOG, "Sis", "Fog", &[], |a| a.look.fog.on, |a, _| a.look.fog.on = !a.look.fog.on);
 

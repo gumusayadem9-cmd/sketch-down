@@ -228,7 +228,9 @@ void main(){
   o = vec4(0.0, 0.0, 0.0, a);
 }";
 const CAST_VS: &str = "
-layout(location=0) in vec3 p; uniform mat4 to_map; void main(){ gl_Position = to_map*vec4(p,1.0); }";
+layout(location=0) in vec3 p; layout(location=3) in float f; uniform mat4 to_map;
+// Hidden faces, drawn only while selected, cast nothing.
+void main(){ gl_Position = f > 7.5 ? vec4(2.0,2.0,2.0,1.0) : to_map*vec4(p,1.0); }";
 const CAST_FS: &str = "void main(){}";
 
 const WIRE_VS: &str = "

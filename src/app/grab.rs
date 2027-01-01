@@ -38,7 +38,7 @@ impl Grab {
         if let Some((v, _)) = corner {
             return Some(Self { verts: HashSet::from([v]), ..Self::hold(app, HashSet::new()) });
         }
-        Self::of(app, app.item_at(e.pos).into_iter().collect())
+        Self::of(app, app.unit_at(e.pos))
     }
     pub fn of(app: &App, items: HashSet<Item>) -> Option<Self> {
         let g = Self::hold(app, items);
@@ -175,7 +175,7 @@ pub fn inst_edges(doc: &Doc, i: &Inst) -> Vec<(DVec3, DVec3)> {
 }
 pub fn model_edges(m: &Model, xf: &DAffine3) -> Vec<(DVec3, DVec3)> {
     let at = |v| xf.transform_point3(m.v(v));
-    m.edges().filter(|(_, e)| !e.soft).map(|(_, e)| (at(e.a), at(e.b))).collect()
+    m.edges().filter(|(_, e)| e.visible()).map(|(_, e)| (at(e.a), at(e.b))).collect()
 }
 
 /// The faces and edges of `m` that lie where those of `part` end up.

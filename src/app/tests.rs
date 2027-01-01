@@ -7,6 +7,8 @@ use eframe::egui::{Context, Modifiers};
 use glam::{DAffine3, DQuat, dvec3};
 use tools::{Pointer, TOOLS};
 
+mod interaction;
+
 impl App {
     pub fn headless() -> Self {
         let mut app = Self::with_renderer(None, Settings::default());
@@ -495,8 +497,14 @@ fn speed() {
     let mut m = Model::default();
     time("load", &mut || m = Model::from_json(&json).unwrap());
     let mut scene = Scene::default();
-    time("build scene", &mut || scene = Scene::build(&m, &DAffine3::IDENTITY, &HashSet::new(), 1, true));
-    time("build without profiles", &mut || drop(Scene::build(&m, &DAffine3::IDENTITY, &HashSet::new(), 1, false)));
+    let build = |outlines| {
+        let mut s = Scene::new(1);
+        s.outlines = outlines;
+        s.add(&m, &DAffine3::IDENTITY, None, &HashSet::new());
+        s
+    };
+    time("build scene", &mut || scene = build(true));
+    time("build without profiles", &mut || drop(build(false)));
     time("sort for x-ray", &mut || drop(crate::gl::far_to_near(&scene.tris, glam::Vec4::new(-20., -20., 30., 1.))));
     let ray = Ray { o: DVec3::new(60.5, 60.5, 50.0), d: -DVec3::Z };
     let mut hit = None;
@@ -505,6 +513,33 @@ fn speed() {
     app.restore(Doc::from_model(m.clone()));
     app.fit();
     time("pointer inference", &mut || _ = std::hint::black_box(app.pointer(app.rect.center(), Modifiers::NONE)));
+    // Slowest of many places, first plainly, then drawing a line with references, then for selecting.
+    let slowest = |name: &str, app: &mut App, f: &dyn Fn(&mut App, Pos2)| {
+        let worst = (0..200).map(|i| {
+            let pos = app.rect.min + app.rect.size() * vec2((i * 37 % 200) as f32 / 200.0, i as f32 / 200.0);
+            let t = std::time::Instant::now();
+            f(app, pos);
+            t.elapsed()
+        });
+        println!("{name:<28} {:>9.3} ms", worst.max().unwrap().as_secs_f64() * 1e3);
+    };
+    app.set_tool(&tools::rect::INFO);
+    slowest("slowest hover", &mut app, &|a, p| _ = std::hint::black_box(a.pointer(p, Modifiers::NONE)));
+    app.keys_typed("l");
+    for i in 0..3 {
+        let e = app.pointer(app.rect.center() + vec2(i as f32 * 90.0, 40.0), Modifiers::NONE);
+        app.notice_click(&e);
+    }
+    let e = app.pointer(app.rect.center(), Modifiers::NONE);
+    app.pointer_down(&e);
+    slowest("slowest while drawing", &mut app, &|a, p| {
+        let e = a.pointer(p, Modifiers::NONE);
+        a.notice(&e, 0.0);
+    });
+    app.lock_axis(2);
+    slowest("slowest while locked", &mut app, &|a, p| _ = std::hint::black_box(a.pointer(p, Modifiers::NONE)));
+    app.cancel();
+    slowest("slowest pick", &mut app, &|a, p| _ = std::hint::black_box(a.unit_at(p)));
     app.rebuild();
     let frame = |app: &mut App| {
         app.camera.orbit(DVec3::ZERO, 0.01, 0.0);

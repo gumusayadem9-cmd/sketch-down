@@ -23,8 +23,8 @@ pub static ORBIT: ToolInfo = ToolInfo {
     },
     make: || {
         Box::new(Navigate((
-            "Sürükle: döndür (her araçta orta ya da sağ tuş)",
-            "Drag to orbit (middle or right button in any tool)",
+            "Sürükle: çevresinde dön (her araçta orta tuş)",
+            "Drag to orbit (middle button in any tool)",
         )))
     },
 };

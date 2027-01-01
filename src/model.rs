@@ -404,10 +404,11 @@ impl Model {
         struct Old {
             id: u32,
             loops: Vec<Vec<DVec2>>,
-            key: Vec<u32>,
+            key: Vec<(u32, u32)>,
         }
+        // By sides, not corners: a cut from a hole to the rim changes the face but not its corners.
         let loop_key = |l: &[Vec<u32>]| {
-            let mut k: Vec<u32> = l.iter().flatten().copied().collect();
+            let mut k: Vec<(u32, u32)> = l.iter().flat_map(|l| (0..l.len()).map(|i| key(l[i], l[(i + 1) % l.len()]))).collect();
             k.sort_unstable();
             k
         };

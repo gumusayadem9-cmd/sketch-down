@@ -520,6 +520,28 @@ mod tests {
         m.extract(&m.solid_shell(), &HashSet::new())
     }
 
+    fn outline(m: &mut Model, c: [DVec3; 4]) {
+        m.draw(&[(c[0], c[1]), (c[1], c[2]), (c[2], c[3]), (c[3], c[0])], false);
+    }
+    fn closed(m: &Model, volume: f64) {
+        let ef = m.edge_faces();
+        assert!(m.edges().all(|(i, _)| ef.get(&i).is_some_and(|f| f.len() == 2)), "open, or with loose lines");
+        solid(m, volume);
+    }
+
+    #[test]
+    fn carving_from_a_hole_to_the_rim() {
+        // A niche in the far wall, whose floor then goes down through the bottom.
+        let mut m = cube();
+        outline(&mut m, [p(0.5, 2., 0.5), p(1.5, 2., 0.5), p(1.5, 2., 1.5), p(0.5, 2., 1.5)]);
+        let niche = look(&m, p(1., 9., 1.), p(1., 2., 1.));
+        m.push_pull(niche, -1.);
+        closed(&m, 7.);
+        let floor = look(&m, p(1., 1.5, 1.), p(1., 1.5, 0.));
+        m.push_pull(floor, -0.5);
+        closed(&m, 6.5);
+    }
+
     #[test]
     fn slanted_neighbours() {
         // Narrower at the top: straight walls are added or sunk.

@@ -72,6 +72,20 @@ fn show(app: &mut App, ui: &mut Ui) {
         row(t("Zemin", "Ground"), &mut s.ground, Some(&mut s.ground_on));
     });
 
+    // Kept with the view, so that choosing a style above does not change the sections.
+    ui.add_space(4.0);
+    ui.strong(t("Kesitler", "Sections"));
+    let mut cut = app.look.sections;
+    ui.horizontal(|ui| {
+        ui.color_edit_button_srgb(&mut cut.color);
+        ui.checkbox(&mut cut.fill, t("Dolgu", "Fill"));
+    });
+    ui.horizontal(|ui| {
+        ui.color_edit_button_srgb(&mut cut.line);
+        ui.add(Slider::new(&mut cut.width, 1.0..=10.0).step_by(0.5).fixed_decimals(1).suffix(" px"));
+    });
+    app.look.sections = cut;
+
     if s != app.look.style {
         app.restyle(|old| *old = s);
     }

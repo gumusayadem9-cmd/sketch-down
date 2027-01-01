@@ -5,6 +5,7 @@ use crate::model::Model;
 use serde::{Deserialize, Serialize};
 use crate::frame::usable;
 use crate::note::{Note, What};
+use crate::section::Section;
 use glam::{DAffine3, DVec3};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -16,6 +17,7 @@ pub struct Parts {
     pub edges: HashSet<u32>,
     pub insts: HashSet<u32>,
     pub notes: HashSet<u32>,
+    pub sections: HashSet<u32>,
 }
 
 /// What is hidden in a definition; instances by their keys.
@@ -29,6 +31,9 @@ pub struct Hidden {
     pub faces: Vec<u32>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub insts: Vec<u32>,
+    /// Section planes, by their numbers.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub planes: Vec<u32>,
 }
 
 impl Doc {
@@ -36,9 +41,10 @@ impl Doc {
 
     /// Replaces every tag in use, in all definitions.
     pub fn retag(&mut self, new: impl Fn(u32) -> u32) {
-        let others = |insts: &mut [Inst], notes: &mut [Note]| {
+        let others = |insts: &mut [Inst], notes: &mut [Note], planes: &mut [Section]| {
             let mut any = false;
-            for t in insts.iter_mut().map(|i| &mut i.tag).chain(notes.iter_mut().map(|n| &mut n.tag)).filter(|t| **t > 0) {
+            let all = insts.iter_mut().map(|i| &mut i.tag).chain(notes.iter_mut().map(|n| &mut n.tag)).chain(planes.iter_mut().map(|s| &mut s.tag));
+            for t in all.filter(|t| **t > 0) {
                 let n = new(*t);
                 any |= n != *t;
                 *t = n;
@@ -46,11 +52,11 @@ impl Doc {
             any
         };
         self.model.retag(&new);
-        others(&mut self.insts, &mut self.notes);
+        others(&mut self.insts, &mut self.notes, &mut self.sections.list);
         for d in &mut self.defs {
             let mut copy = (**d).clone();
             // Untouched definitions stay shared with the undo history.
-            if copy.model.retag(&new) | others(&mut copy.insts, &mut copy.notes) {
+            if copy.model.retag(&new) | others(&mut copy.insts, &mut copy.notes, &mut copy.sections.list) {
                 *d = Arc::new(copy);
             }
         }
@@ -62,6 +68,7 @@ impl Doc {
         for d in (0..self.defs.len()).filter(|&d| d == 0 || refs[d] > 0) {
             let (m, insts) = self.parts(d);
             used.extend(m.tags());
+            used.extend(self.sections_of(d).list.iter().map(|s| s.tag));
             used.extend(insts.iter().map(|i| i.tag).chain(self.notes_of(d).iter().map(|n| n.tag)));
         }
         used.remove(&0);
@@ -77,6 +84,7 @@ impl Doc {
         self.model.set_tag(&which.faces, &which.edges, tag);
         self.insts.iter_mut().zip(0..).filter(|(_, i)| which.insts.contains(i)).for_each(|(x, _)| x.tag = tag);
         self.notes.iter_mut().zip(0..).filter(|(_, i)| which.notes.contains(i)).for_each(|(n, _)| n.tag = tag);
+        self.sections.list.iter_mut().zip(0..).filter(|(_, i)| which.sections.contains(i)).for_each(|(s, _)| s.tag = tag);
     }
 
     // ---- what scenes remember ---------------------------------------------------------------
@@ -108,6 +116,7 @@ impl Doc {
                 edges: m.edges().filter(|(_, e)| e.hidden > 0).map(|x| x.0).collect(),
                 faces: m.faces().filter(|(_, f)| f.hidden > 0).map(|x| x.0).collect(),
                 insts: insts.iter().filter(|i| i.hidden > 0).map(|i| i.key).collect(),
+                planes: self.sections_of(def).list.iter().filter(|s| s.hidden > 0).map(|s| s.id).collect(),
             }
         };
         live.map(of).collect()
@@ -123,7 +132,8 @@ impl Doc {
             let (m, insts) = self.parts(h.def);
             let same = m.edges().all(|(i, e)| (e.hidden > 0) == edges.contains(&i))
                 && m.faces().all(|(i, f)| (f.hidden > 0) == faces.contains(&i))
-                && insts.iter().all(|i| (i.hidden > 0) == keys.contains(&i.key));
+                && insts.iter().all(|i| (i.hidden > 0) == keys.contains(&i.key))
+                && self.sections_of(h.def).list.iter().all(|s| (s.hidden > 0) == h.planes.contains(&s.id));
             if same {
                 continue;
             }
@@ -131,6 +141,8 @@ impl Doc {
             let (m, insts) = self.parts_mut(h.def);
             m.hide_only(&edges, &faces);
             insts.iter_mut().for_each(|i| i.hidden = if keys.contains(&i.key) { i.hidden.max(1) } else { 0 });
+            let planes = if h.def == self.active() { &mut self.sections } else { &mut Arc::make_mut(&mut self.defs[h.def]).sections };
+            planes.list.iter_mut().for_each(|s| s.hidden = if h.planes.contains(&s.id) { s.hidden.max(1) } else { 0 });
         }
         any
     }
@@ -237,6 +249,7 @@ impl Doc {
         self.model.recoordinate(&back);
         self.insts.iter_mut().for_each(|i| i.xf = back * i.xf);
         self.notes.iter_mut().for_each(|n| n.transform(&back, true, |a| a.p));
+        self.sections.list.iter_mut().for_each(|s| s.transform(&back));
         if self.path.is_empty() {
             self.root *= *a;
             return;
@@ -271,6 +284,7 @@ impl Doc {
         let base = self.clone();
         self.model.transform(&base.model.verts().map(|v| v.0).collect(), &xf);
         self.insts.iter_mut().for_each(|i| i.xf = xf * i.xf);
+        self.sections.list.iter_mut().for_each(|s| s.transform(&xf));
         self.relink();
         self.transform_notes(&base, &(0..base.notes.len() as u32).filter(|i| !matches!(base.notes[*i as usize].what, What::Screen { .. })).collect(), &xf);
         true

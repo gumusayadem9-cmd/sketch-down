@@ -235,8 +235,9 @@ impl Tool for Move {
                         return;
                     }
                 }
+                let from = app.section_hold(e.pos).unwrap_or(e.snap.p);
                 if let Some(grab) = Grab::under(app, e) {
-                    self.start(app, grab, e.snap.p);
+                    self.start(app, grab, from);
                 }
             }
             State::Drag { from, mut grab, limits } => {

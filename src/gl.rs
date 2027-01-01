@@ -185,7 +185,8 @@ void main(){
   int f = int(vf + 0.5);
   vec3 n = normalize(gl_FrontFacing ? vn : -vn);
   vec3 base = gl_FrontFacing ? front : back;
-  if (mode == 1) base = paper;
+  if ((f & 16) != 0) base = vc.rgb;
+  else if (mode == 1) base = paper;
   else if (mode == 0 && (f & 1) != 0) base = vc.rgb;
   if ((f & 4) != 0) base = mix(base, paper, 0.6);
   float lamp = max(dot(n, light), 0.0);

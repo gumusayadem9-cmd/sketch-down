@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::app::selection::Pick;
 use crate::app::snap::clip;
 use crate::render::Item;
+use crate::section::clip_seg;
 use eframe::egui::{Color32, CursorIcon, Key, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, vec2};
 use std::collections::{HashMap, HashSet};
 
@@ -86,6 +87,10 @@ fn click_select(app: &mut App, e: &Pointer) {
         app.write(i, false);
         return;
     }
+    if let (2, Pick::Replace, Some(Item::Section(i))) = (e.clicks, how, hit) {
+        app.toggle_cut(i as usize);
+        return;
+    }
     let mut items = hit.map(|i| app.unit(i)).unwrap_or_default();
     match e.clicks {
         1 => return app.pick(items, how),
@@ -156,9 +161,13 @@ pub fn region_select(app: &mut App, r: &impl Region, window: bool, how: Pick) {
         let s = app.camera.project_seg(a, b, app.rect);
         s.is_some_and(|s| if window { r.encloses(s) } else { r.touches(s) })
     };
-    let whole = |parts: Vec<bool>| if window { !parts.contains(&false) } else { parts.contains(&true) };
-    let edges: HashSet<u32> =
-        m.edges().filter(|(_, e)| hit(f.world(m.v(e.a)), f.world(m.v(e.b)))).map(|x| x.0).collect();
+    let whole = |parts: Vec<bool>| if window { !parts.is_empty() && !parts.contains(&false) } else { parts.contains(&true) };
+    // What a section hides is neither in the region nor missing from it.
+    let cuts = if app.scene.sections.cuts { &app.scene.look.cuts[..] } else { &[] };
+    let edges: HashMap<u32, bool> = m
+        .edges()
+        .filter_map(|(i, e)| clip_seg(f.world(m.v(e.a)), f.world(m.v(e.b)), cuts).map(|(a, b)| (i, hit(a, b))))
+        .collect();
     let mut items = HashSet::new();
     // Curves and surfaces count as a whole.
     let mut done = HashSet::new();
@@ -177,7 +186,7 @@ pub fn region_select(app: &mut App, r: &impl Region, window: bool, how: Pick) {
             Item::Edge(e) => vec![e],
             _ => vec![],
         };
-        if whole(unit.iter().flat_map(of).map(|e| edges.contains(&e)).collect()) {
+        if whole(unit.iter().flat_map(of).filter_map(|e| edges.get(&e).copied()).collect()) {
             items.extend(&unit);
         }
         done.extend(unit);
@@ -196,6 +205,11 @@ pub fn region_select(app: &mut App, r: &impl Region, window: bool, how: Pick) {
     }
     items.extend(insts.into_iter().filter(|x| x.1).map(|x| Item::Inst(x.0)));
     items.extend(app.notes_within(hit, window));
+    for s in &app.scene.planes {
+        if whole((0..4).map(|i| hit(s.corners[i], s.corners[(i + 1) % 4])).collect()) {
+            items.insert(s.item);
+        }
+    }
     app.pick(items, how);
 }
 

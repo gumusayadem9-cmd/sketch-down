@@ -103,6 +103,7 @@ impl App {
             Item::Face(f) => d.model.face(f).map(|f| f.tag),
             Item::Inst(i) => d.insts.get(i as usize).map(|i| i.tag),
             Item::Note(i) => d.notes.get(i as usize).map(|n| n.tag),
+            Item::Section(i) => d.sections.list.get(i as usize).map(|s| s.tag),
             Item::Outside => None,
         });
         let first = all.next()?;
@@ -133,6 +134,7 @@ impl App {
             Item::Face(f) => d.model.face(f).is_some_and(|f| f.tag == tag),
             Item::Inst(i) => d.insts.get(i as usize).is_some_and(|i| i.tag == tag),
             Item::Note(i) => d.notes.get(i as usize).is_some_and(|n| n.tag == tag),
+            Item::Section(i) => d.sections.list.get(i as usize).is_some_and(|s| s.tag == tag),
             Item::Outside => false,
         });
         if all.is_empty() {
@@ -176,7 +178,7 @@ impl App {
         self.edit_at(path, |d, i| d.lock_insts(&HashSet::from([i]), locked));
     }
     /// Starts editing the group at the end of the path.
-    pub fn go_to(&mut self, path: &[usize]) -> bool {
+    pub fn open_path(&mut self, path: &[usize]) -> bool {
         if self.doc.locked_at(path) {
             self.note = self.t("Kilitli: önce kilidini aç", "Locked: unlock it first").into();
             return false;
@@ -194,7 +196,7 @@ impl App {
     pub fn select_at(&mut self, path: &[usize], mods: Modifiers) {
         let Some((&last, way)) = path.split_last() else { return };
         let how = if way == self.doc.path() { Pick::of(mods) } else { Pick::Replace };
-        if self.go_to(way) {
+        if self.open_path(way) {
             self.set_tool(&select::INFO);
             self.pick(HashSet::from([Item::Inst(last as u32)]), how);
         }

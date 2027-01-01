@@ -19,6 +19,9 @@ pub struct Page {
     /// What is hidden.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub hidden: Option<Vec<Hidden>>,
+    /// The section planes that cut. Absent from older files, whose scenes leave them alone.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub cuts: Option<Vec<u32>>,
 }
 
 impl Page {

@@ -207,7 +207,7 @@ impl App {
         if let Some(Item::Face(f)) = self.surface_at(pos) { Some(f) } else { None }
     }
     pub fn item_at(&self, pos: Pos2) -> Option<Item> {
-        let drawn = self.sign_at(pos).or_else(|| self.edge_at(pos)).or_else(|| self.surface_at(pos));
+        let drawn = self.sign_at(pos).or_else(|| self.edge_at(pos)).or_else(|| self.section_at(pos)).or_else(|| self.surface_at(pos));
         drawn.filter(|i| *i != Item::Outside)
     }
     /// World point the camera moves around.
@@ -475,6 +475,7 @@ impl<'a> Probe<'a> {
             let (s, t) = segment_cross(r.o, r.o + r.d, p, q)?;
             let on = p + (q - p) * t;
             let hits = (-1e-9..=1.0 + 1e-9).contains(&t) && r.at(s).distance(on) < EPS && s.abs() > gap;
+            let hits = hits && !self.app.cut_away(self.f.world(on));
             hits.then_some((self.near(self.f.world(on), 12.0)?, on))
         });
         if let Some((_, p)) = edges.min_by(|x, y| x.0.total_cmp(&y.0)) {
@@ -529,14 +530,15 @@ impl<'a> Probe<'a> {
         let a = self.ctx.anchor.filter(|_| self.ctx.axes && self.app.infer.relations())?;
         let from = self.f.world(a);
         self.edges.iter().filter(|e| e.d < 8.0).find_map(|e| {
-            let u = e.b - e.a;
-            let t = (from - e.a).dot(u) / u.length_squared();
-            let on = e.a + u * t;
+            let ends = self.local(e);
+            let [o, q] = ends.map(|p| self.f.world(p));
+            let u = q - o;
+            let t = (from - o).dot(u) / u.length_squared();
+            let on = o + u * t;
             let ok = (0.0..=1.0).contains(&t) && on.distance(from) > EPS;
-            if !ok || self.near(on, 8.0).is_none() || self.covered(on) {
+            if !ok || self.near(on, 8.0).is_none() || self.covered(on) || self.app.cut_away(on) {
                 return None;
             }
-            let ends = self.local(e);
             let p = ends[0] + (ends[1] - ends[0]) * t;
             let via = Via { owner: e.owner, edge: Some(ends), rail: Some((a, p - a)), ..Via::default() };
             Some(Snap { p, kind: Kind::Along(Rel::Perpendicular), n: None, via })
@@ -609,8 +611,16 @@ impl Base {
             return Some(s);
         }
         let mids = on.iter().filter(|e| e.guide.is_none()).filter_map(|e| {
+            // Of an edge that is cut off only a part is there, whose middle means nothing.
+            let cut = |p: DVec3| app.rest.cut_by.iter().any(|pl| pl.contains(p));
+            if e.owner.is_some() && (cut(e.a) || cut(e.b)) {
+                return None;
+            }
             let [a, b] = q.local(e);
-            let w = (e.a + e.b) * 0.5;
+            let w = f.world((a + b) * 0.5);
+            if e.owner.is_none() && app.cut_away(w) {
+                return None;
+            }
             Some((q.near(w, 8.0)?, w, snap((a + b) * 0.5, Kind::Mid, e.owner, Some([a, b]))))
         });
         if let Some(s) = closest_visible(mids.collect()) {

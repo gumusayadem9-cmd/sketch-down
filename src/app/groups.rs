@@ -14,12 +14,12 @@ impl App {
     pub fn make_group(&mut self, component: bool) {
         self.cancel();
         let p = Parts::of(&self.sel);
-        if self.sel.is_empty() {
+        if p.no_geometry() {
             self.note = self.t("Önce bir şey seç", "Select something first").into();
             return;
         }
-        if p.faces.is_empty() && p.edges.is_empty() && p.insts.is_empty() {
-            self.note = self.t("Kılavuz ve ölçüler tek başına gruplanamaz", "Guides and dimensions alone make no group").into();
+        if p.no_geometry() {
+            self.note = self.t("Kılavuz, ölçü ve kesit düzlemleri tek başına gruplanamaz", "Guides, dimensions and section planes alone make no group").into();
             return;
         }
         let stem = if component { self.t("Bileşen", "Component") } else { self.t("Grup", "Group") };
@@ -76,7 +76,9 @@ impl App {
             self.note_locked(&HashSet::from([i]));
             return;
         }
+        let def = self.doc.insts.get(i as usize).map(|x| x.def);
         self.doc.enter(i as usize);
+        def.into_iter().for_each(|d| self.follow_inspection(d));
         self.reframe();
         self.set_tool(&select::INFO);
     }

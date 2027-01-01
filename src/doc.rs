@@ -6,20 +6,29 @@
 //! in that definition's own coordinates.
 
 mod clip;
+mod inspect;
+mod intersect;
 mod notes;
 mod organise;
-pub use notes::Round;
-pub use organise::{Hidden, Parts};
+mod sections;
+mod solids;
 
 pub use clip::Clip;
+pub use inspect::{Fault, FaultKind, Findings};
+pub use intersect::With;
+pub use notes::Round;
+pub use organise::{Hidden, Parts};
+pub use solids::{Refusal, SolidOp};
 
 use crate::frame::usable;
-use crate::geom::EPS;
+use crate::geom::{EPS, Plane};
+use crate::look::lenient;
 use crate::model::Model;
 use crate::note::Note;
 use crate::page::Page;
-use crate::units::Units;
+use crate::section::Sections;
 use crate::tags::Tags;
+use crate::units::Units;
 use glam::{DAffine3, DVec3};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -72,7 +81,7 @@ fn is_zero(n: &u32) -> bool {
 }
 
 /// What an instance passes on to everything inside it.
-#[derive(Clone, Copy, Default, PartialEq, Debug)]
+#[derive(Clone, Default, PartialEq, Debug)]
 pub struct Look {
     pub color: Option<[u8; 3]>,
     pub hidden: bool,
@@ -80,16 +89,19 @@ pub struct Look {
     pub tag: u32,
     /// One of the tags around it is switched off.
     pub off: bool,
+    /// Section planes in the world that cut it.
+    pub cuts: Vec<Plane>,
 }
 
 impl Look {
     /// The look inside an instance that itself has this look around it.
-    fn within(self, i: &Inst, tags: &Tags) -> Self {
+    fn within(&self, i: &Inst, tags: &Tags) -> Self {
         Self {
             color: i.color.or(self.color),
             hidden: self.hidden || i.hidden > 0,
             tag: if i.tag > 0 { i.tag } else { self.tag },
             off: self.off || !tags.shows(i.tag),
+            cuts: self.cuts.clone(),
         }
     }
 }
@@ -132,6 +144,8 @@ pub struct Def {
     /// Guides, dimensions and texts.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::note::lenient")]
     notes: Vec<Note>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Sections::is_empty")]
+    pub sections: Sections,
     #[serde(skip)]
     id: Id,
 }
@@ -148,6 +162,7 @@ pub struct Doc {
     pub insts: Vec<Inst>,
     pub notes: Vec<Note>,
     pub tags: Arc<Tags>,
+    pub sections: Sections,
     /// Saved views, shown as tabs.
     pub pages: Arc<Vec<Page>>,
     /// How lengths are shown; not kept up to date in between either.
@@ -197,6 +212,7 @@ impl Doc {
             model,
             insts: vec![],
             notes: vec![],
+            sections: Sections::default(),
             tags: Arc::default(),
             units: None,
             pages: Arc::default(),
@@ -254,11 +270,12 @@ impl Doc {
         let d = Arc::make_mut(&mut self.defs[a]);
         d.model = self.model.clone();
         d.insts = self.insts.clone();
-        d.notes = self.notes.clone();
+        (d.notes, d.sections) = (self.notes.clone(), self.sections.clone());
     }
     fn check_out(&mut self) {
         let d = &self.defs[self.active()];
-        (self.model, self.insts, self.notes) = (d.model.clone(), d.insts.clone(), d.notes.clone());
+        (self.model, self.insts) = (d.model.clone(), d.insts.clone());
+        (self.notes, self.sections) = (d.notes.clone(), d.sections.clone());
     }
     /// How often each definition is referenced by something still in use.
     fn refs(&self) -> Vec<usize> {
@@ -318,27 +335,29 @@ impl Doc {
     }
     fn visit_looks<'a>(&'a self, def: usize, xf: DAffine3, look: Look, f: &mut dyn FnMut(&'a Model, DAffine3, Look)) {
         let (m, insts) = self.parts(def);
-        f(m, xf, look);
+        let look = look.cut(self.sections_of(def), &xf);
+        f(m, xf, look.clone());
         for i in insts {
             self.visit_looks(i.def, xf * i.xf, look.within(i, &self.tags), f);
         }
     }
     /// Look of the active definition where it is being edited.
     pub fn look(&self) -> Look {
-        let (mut d, mut look) = (0, Look::default());
+        let (mut d, mut xf, mut look) = (0, self.root, Look::default());
         for &i in &self.path {
             let inst = &self.defs[d].insts[i];
-            look = look.within(inst, &self.tags);
-            d = inst.def;
+            look = look.cut(&self.defs[d].sections, &xf).within(inst, &self.tags);
+            (d, xf) = (inst.def, xf * inst.xf);
         }
-        look
+        look.cut(&self.sections, &xf)
     }
     /// Visits everything except the active model itself, in world coordinates.
     pub fn visit_rest<'a>(&'a self, f: &mut dyn FnMut(&'a Model, DAffine3, Place, Look)) {
         let (mut d, mut xf, mut look) = (0, self.root, Look::default());
         for &step in &self.path {
             let def = &self.defs[d];
-            f(&def.model, xf, Place::Outside, look);
+            look = look.cut(&def.sections, &xf);
+            f(&def.model, xf, Place::Outside, look.clone());
             for (_, x) in def.insts.iter().enumerate().filter(|(i, _)| *i != step) {
                 self.visit_looks(x.def, xf * x.xf, look.within(x, &self.tags), &mut |m, p, l| f(m, p, Place::Outside, l));
             }
@@ -346,6 +365,7 @@ impl Doc {
             xf *= def.insts[step].xf;
             d = def.insts[step].def;
         }
+        look = look.cut(&self.sections, &xf);
         for (i, x) in self.insts.iter().enumerate() {
             self.visit_looks(x.def, xf * x.xf, look.within(x, &self.tags), &mut |m, p, l| f(m, p, Place::Inst(i), l));
         }
@@ -433,7 +453,8 @@ impl Doc {
         let def = self.insts[i].def;
         if self.count(def) > 1 {
             let name = self.next_name(&self.defs[def].name);
-            let copy = Def { name, id: Id::default(), ..(*self.defs[def]).clone() };
+            let sections = self.renumbered(&self.defs[def].sections);
+            let copy = Def { name, sections, id: Id::default(), ..(*self.defs[def]).clone() };
             self.defs.push(Arc::new(copy));
             self.insts[i].def = self.defs.len() - 1;
         }
@@ -480,7 +501,7 @@ impl Doc {
         let outer = outer.into_iter().map(|(_, x)| *x).collect();
         let name = self.next_name(stem);
         self.insts = outer;
-        self.defs.push(Arc::new(Def { name, component, model, insts: inner, notes: vec![], id: Id::default() }));
+        self.defs.push(Arc::new(Def { name, component, model, insts: inner, ..Def::default() }));
         self.insts.push(Inst::new(self.defs.len() - 1, DAffine3::from_translation(at)));
         Some(self.insts.len() - 1)
     }
@@ -491,6 +512,7 @@ impl Doc {
         for (i, x) in old.into_iter().enumerate() {
             if which.contains(&(i as u32)) && !x.locked {
                 let d = self.defs[x.def].clone();
+                self.adopt_sections(&d, &x);
                 let mut m = match x.color {
                     Some(c) => Cow::Owned(d.model.with_base_colour(c)),
                     None => Cow::Borrowed(&d.model),
@@ -503,7 +525,7 @@ impl Doc {
                 self.model.append(&m, &x.xf);
                 let inner = |y: &Inst| Inst { xf: x.xf * y.xf, color: y.color.or(x.color), tag: tag(y.tag), ..*y };
                 add.extend(d.insts.iter().map(inner));
-                let loose = d.notes.iter().map(|n| self.placed(x.def, n).loose());
+                let loose = d.notes.iter().map(|n| self.note_placed(x.def, n).loose());
                 notes.extend(loose.map(|n| (Note { tag: tag(n.tag), ..n }, x.xf)));
             } else {
                 self.insts.push(x);
@@ -557,13 +579,15 @@ impl Doc {
     }
     pub fn last_hidden(&self) -> u32 {
         let own = self.insts.iter().map(|i| i.hidden).chain(self.notes.iter().map(|n| n.hidden));
-        own.max().unwrap_or(0).max(self.model.last_hidden())
+        let all = own.chain(self.sections.list.iter().map(|s| s.hidden));
+        all.max().unwrap_or(0).max(self.model.last_hidden())
     }
     /// Shows everything in the active definition hidden at `stamp` or later.
     pub fn unhide_since(&mut self, stamp: u32) {
         self.model.unhide_since(stamp);
         self.insts.iter_mut().filter(|i| i.hidden >= stamp).for_each(|i| i.hidden = 0);
         self.notes.iter_mut().filter(|n| n.hidden >= stamp).for_each(|n| n.hidden = 0);
+        self.sections.list.iter_mut().filter(|s| s.hidden >= stamp).for_each(|s| s.hidden = 0);
     }
     pub fn hide_insts(&mut self, which: &HashSet<u32>, stamp: u32) {
         for &i in which {
@@ -579,7 +603,8 @@ impl Doc {
         self.model.is_empty() && self.insts.is_empty() && self.notes.is_empty()
     }
     pub fn bytes(&self) -> usize {
-        self.model.bytes() + self.insts.len() * 128 + self.notes.len() * 320 + self.defs.len() * 8 + 256
+        let small = (self.insts.len() + self.sections.list.len()) * 128 + self.notes.len() * 320;
+        self.model.bytes() + small + self.defs.len() * 8 + 256
     }
 
     // ---- persistence --------------------------------------------------------------
@@ -637,6 +662,7 @@ impl Doc {
                 return Err("invalid instance".into());
             }
             d.model = d.model.validated()?;
+            d.sections = d.sections.checked();
             defs.push(Arc::new(d));
         }
         // Repeatedly drop definitions whose children are all known: leftovers are cyclic.

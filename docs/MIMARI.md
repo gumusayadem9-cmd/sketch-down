@@ -7,6 +7,9 @@
 | `src/model.rs` | Çekirdek. Tek bir `Model`: birleşik köşeler, kenarlar, delikli düzlemsel yüzeyler. Arayüzü bilmez. |
 | `src/doc.rs` | `Doc`: tanımlar (`Def`), örnekleri (`Inst { def, xf }`) ve düzenlenmekte olan tanım. Dosya biçimi. |
 | `src/doc/clip.rs` | `Clip`: kopyalanan parça. `Doc::copy` / `Doc::paste`; bileşenler dosyalar arasında `Def::id` ile tanınır. |
+| `src/doc/intersect.rs`, `solids.rs`, `inspect.rs` | Yüzeyleri kesiştirme, gruplar üzerinde katı işlemleri, katı denetimi. |
+| `src/section.rs`, `src/doc/sections.rs` | Kesit düzlemi, kesit çizgisi ve dolgusu; düzlemlerin belgedeki yeri. |
+| `src/render/cut.rs` | `Scene`'i kesit düzlemlerinde kesmek, düzlemleri çizmek. |
 | `src/offset.rs` | 2B öteleme: `region` (delikli bölge) ve `chain` (açık zincir). Modeli bilmez. |
 | `src/fold.rs` | Taşınan köşelerin, komşu yüzeyleri katlamadan gidebileceği yönler. |
 | `src/frame.rs` | `Frame`: düzenlenen grubun koordinatları ile dünya arasındaki dönüşüm. |
@@ -24,6 +27,8 @@
 | `src/model/push.rs` | İt/çek: `push(yüzey, mesafe, Pull::{Move, Keep, Stretch})`; kapalı kabuklar, engeller, `tidy`. |
 | `src/model/sweep.rs` | Yol izleme: `Path` ve `follow(profil, yol, xf)`. |
 | `src/model/corner.rs`, `settle.rs` | Köşe yuvarlama; taşınınca üst üste gelen yüzeylerin birleşmesi. |
+| `src/model/cross.rs` | Yüzey/yüzey kesişimi: `meet` iki yüzeyin ortak parçalarını verir, `Graph` onları ortak noktalarda böler. |
+| `src/model/solid.rs` | Katı mı (`flaw`), iki katının birleşimi, farkı, kesişimi (`combine`). |
 | `src/model/entity.rs` | Birlikte davranan parçalar: eğriler (`Edge::group`), yumuşak yüzeyler; gizleme ve yumuşatma. |
 | `src/app/snap.rs` | Yakalama ve seçme: işaretçi neyi gösteriyor. |
 | `src/app/infer.rs` | Çıkarımın hatırladığı referanslar, kilitler ve önerdiği doğrular. |
@@ -31,6 +36,7 @@
 | `src/app/selection.rs`, `visibility.rs` | Seçim ve bütün olarak seçilen birimler (`unit_at`); gizleme ve yumuşatma komutları. |
 | `src/app/grab.rs` | Taşı, döndür, ölçekle gibi araçların tuttuğu geometri; canlı önizleme ve kopyalama. |
 | `src/app/cage.rs` | `Cage`: seçimin kutusu; ölçekleme, aynalama ve taşımanın tutamaçları. |
+| `src/app/cutting.rs`, `sections.rs`, `inspector.rs` | Kesiştirme ve katı menüleri; kesit komutları ve adlandırma; katı denetimi penceresi. |
 | `src/app/clipboard.rs` | Kes, kopyala, yapıştır, yerine yapıştır komutları. |
 | `src/app/tools/shape.rs`, `still.rs` | Çizim araçlarının ortak başlangıcı, `Arc` ve ölçü çözümleme; önizleme sürerken işlemden önceki belge. |
 | `src/app/tools/entry.rs` | Yazılan diziler (`5x`, `/5`), açılar ve oranlar. |
@@ -116,6 +122,22 @@ tuşlarıyla çakışmamalı; bunu bir test denetler. Kısayol `enabled` koşulu
 - Gölge haritası yalnızca gölge açıkken ve sahne ya da güneş değişince çizilir; kapatılınca dokusu bırakılır.
 - Yeni bir stil ayarı: `look.rs` içinde `Style` alanı (eksik ya da bozuk değer varsayılana döner), `panels/styles.rs`
   içinde bir satır, `gl.rs` içinde kullanımı. Stil hem dosyada hem ayarlarda saklanır; sürüm artırmak gerekmez.
+
+## Kesitler
+
+- Her `Def`'in kendi `Sections`'ı vardır; düzenlenen tanımınki `doc.sections`'tadır. En çok biri keser (`active`).
+  Bir düzlem kendi grubunu ve içindekileri keser: `Look::cuts` yukarıdan aşağı biriken dünya düzlemleridir.
+- Kesme gölgelendiricide değil `Scene::add` içinde yapılır. Böylece seçme, yakalama, gölge ve çizim aynı şeyi görür.
+  Modelin kendisine bakan kod (`app.doc.model`) kesilen kısmı da görür; gerekirse `app.cut_away(dünya noktası)` ile ele.
+- Dolgu yalnızca kapanan çizgiler içindir ve seçilemez. Her model ayrı ayrı doldurulur.
+- `Page::cuts` kesen düzlemlerin numaralarıdır (`Section::id`, belgede tektir; kopyalanan grup yenilerini alır).
+
+## Katı işlemleri
+
+- `solid::combine` iki yüzeyi kesişim çizgilerinden böler, her bölgeyi içeride, dışarıda ya da çakışık diye ayırır.
+  Sonucun kapalılığını ve hacim sınırlarını denetler, tutmazsa başka toleransla yeniden dener; hiçbiri tutmazsa hata verir,
+  açık bir sonuç döndürmez.
+- Gruplar ortak bir çerçeveye taşınıp işlenir; sonuç asıl grubun dönüşünü korur, ölçeğini korumaz.
 
 ## Çekirdek işlemi eklemek
 

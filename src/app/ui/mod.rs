@@ -8,5 +8,5 @@ mod rows;
 pub mod side;
 mod status;
 mod tabs;
-mod toolbar;
+pub mod toolbar;
 mod units;

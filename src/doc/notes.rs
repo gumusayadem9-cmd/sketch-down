@@ -1,9 +1,10 @@
 //! Notes in the document: what their anchors hold on to, and keeping them with it.
 
 use super::{Def, Doc, Look, Place};
-use crate::geom::{Basis, EPS, inside};
+use crate::geom::{Basis, EPS, Plane, inside};
 use crate::model::{Edge, Model};
 use crate::note::{Anchor, Hold, Note, What};
+use crate::section::hides;
 use glam::{DAffine3, DVec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -134,7 +135,7 @@ impl Doc {
         a.on.as_ref().and_then(|h| self.resolve(def, h)).unwrap_or(a.p)
     }
     /// The note with its anchors where they are now.
-    pub fn placed(&self, def: usize, n: &Note) -> Note {
+    pub fn note_placed(&self, def: usize, n: &Note) -> Note {
         let mut n = n.clone();
         n.anchors_mut().into_iter().for_each(|a| a.p = self.place(def, a));
         n
@@ -289,7 +290,7 @@ impl Doc {
     pub fn transform_notes(&mut self, base: &Doc, which: &HashSet<u32>, xf: &DAffine3) {
         let def = self.active();
         for &i in which {
-            let Some(mut n) = base.notes.get(i as usize).map(|n| base.placed(def, n)) else { continue };
+            let Some(mut n) = base.notes.get(i as usize).map(|n| base.note_placed(def, n)) else { continue };
             n.transform(xf, false, |a| self.place(def, a));
             self.notes[i as usize] = n;
         }
@@ -298,7 +299,7 @@ impl Doc {
     pub fn loose_notes(&self, which: &HashSet<u32>) -> Vec<Note> {
         let def = self.active();
         let held = self.notes.iter().enumerate().filter(|(i, _)| which.contains(&(*i as u32)));
-        held.map(|(_, n)| self.placed(def, n).loose()).collect()
+        held.map(|(_, n)| self.note_placed(def, n).loose()).collect()
     }
     /// Adds loose notes under a transform; they hold on to what is there. Returns their numbers.
     pub fn put_notes(&mut self, notes: &[Note], xf: &DAffine3) -> Vec<u32> {
@@ -329,10 +330,25 @@ impl Doc {
     // ---- seeing notes ------------------------------------------------------------------------
 
     fn visit_notes_in<'a>(&'a self, def: usize, xf: DAffine3, look: Look, f: &mut dyn FnMut(usize, u32, &'a Note, DAffine3, Look)) {
-        self.notes_of(def).iter().enumerate().for_each(|(i, n)| f(def, i as u32, n, xf, look));
+        let look = look.cut(self.sections_of(def), &xf);
+        self.notes_of(def).iter().enumerate().for_each(|(i, n)| f(def, i as u32, n, xf, look.clone()));
         for i in self.parts(def).1 {
             self.visit_notes_in(i.def, xf * i.xf, look.within(i, &self.tags), f);
         }
+    }
+    /// Whether section planes hide something that a note holds on to. `cuts` are those, in the
+    /// world, that are in force where the note is.
+    pub fn cut_away(&self, def: usize, n: &Note, xf: &DAffine3, cuts: &[Plane]) -> bool {
+        n.anchors().into_iter().filter(|a| a.on.is_some()).any(|a| {
+            let p = xf.transform_point3(a.p);
+            let (mut d, mut at) = (def, *xf);
+            cuts.iter().any(|pl| hides(pl, p))
+                || a.on.iter().flat_map(|h| &h.path).any(|key| {
+                    let Some(x) = self.parts(d).1.iter().find(|i| i.key == *key) else { return false };
+                    (d, at) = (x.def, at * x.xf);
+                    self.sections_of(d).cutting().is_some_and(|s| hides(&s.placed(&at), p))
+                })
+        })
     }
     /// Visits every note, in world coordinates, with the definition it is in, its number there,
     /// and where that is; `None` for the active definition.
@@ -340,7 +356,8 @@ impl Doc {
         let (mut d, mut xf, mut look) = (0, self.root, Look::default());
         for &step in &self.path {
             let def: &Def = &self.defs[d];
-            def.notes.iter().enumerate().for_each(|(i, n)| f(d, i as u32, n, xf, Some(Place::Outside), look));
+            look = look.cut(&def.sections, &xf);
+            def.notes.iter().enumerate().for_each(|(i, n)| f(d, i as u32, n, xf, Some(Place::Outside), look.clone()));
             for (_, x) in def.insts.iter().enumerate().filter(|(i, _)| *i != step) {
                 self.visit_notes_in(x.def, xf * x.xf, look.within(x, &self.tags), &mut |d, i, n, p, l| f(d, i, n, p, Some(Place::Outside), l));
             }
@@ -348,7 +365,8 @@ impl Doc {
             xf *= def.insts[step].xf;
             d = def.insts[step].def;
         }
-        self.notes.iter().enumerate().for_each(|(i, n)| f(d, i as u32, n, xf, None, look));
+        look = look.cut(&self.sections, &xf);
+        self.notes.iter().enumerate().for_each(|(i, n)| f(d, i as u32, n, xf, None, look.clone()));
         for (k, x) in self.insts.iter().enumerate() {
             self.visit_notes_in(x.def, xf * x.xf, look.within(x, &self.tags), &mut |d, i, n, p, l| f(d, i, n, p, Some(Place::Inst(k)), l));
         }

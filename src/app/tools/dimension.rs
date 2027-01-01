@@ -94,7 +94,7 @@ impl Dimension {
             && let Some(n) = app.doc.notes.get(i as usize)
             && matches!(n.what, What::Linear { .. } | What::Round { .. })
         {
-            let n = app.doc.placed(app.doc.active(), n);
+            let n = app.doc.note_placed(app.doc.active(), n);
             self.state = State::Place(n.what, Some(i));
             return;
         }

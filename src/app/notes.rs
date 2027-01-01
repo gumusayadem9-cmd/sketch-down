@@ -96,9 +96,14 @@ impl App {
                 Some(Place::Inst(i)) => Item::Inst(i as u32),
                 Some(Place::Outside) => Item::Outside,
             };
-            scene.look = look;
+            let n = self.doc.note_placed(def, n);
+            if scene.sections.cuts && self.doc.cut_away(def, &n, &xf, &look.cuts) {
+                return;
+            }
+            let before = std::mem::replace(&mut scene.look, look);
             scene.look.hidden &= !own;
-            scene.add_note(self.doc.placed(def, n), xf, owner, own && self.sel.contains(&owner));
+            scene.add_note(n, xf, owner, own && self.sel.contains(&owner));
+            scene.look = before;
         });
     }
 

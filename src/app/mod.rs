@@ -7,6 +7,9 @@ mod cage;
 mod clipboard;
 mod commands;
 #[cfg(test)]
+mod cut_tests;
+mod cutting;
+#[cfg(test)]
 mod draw_tests;
 mod files;
 mod grab;
@@ -14,11 +17,15 @@ mod groups;
 mod history;
 mod infer;
 mod input;
+mod inspector;
 mod marks;
 mod nav;
 mod notes;
 mod organise;
 mod pages;
+#[cfg(test)]
+mod section_tests;
+mod sections;
 mod selection;
 mod snap;
 #[cfg(test)]
@@ -105,6 +112,8 @@ pub struct App {
     path: Option<PathBuf>,
     dirty: bool,
     pending: Option<Pending>,
+    naming: Option<sections::Naming>,
+    inspector: Option<inspector::Inspector>,
     quitting: bool,
     /// Message shown instead of the tool's hint.
     note: String,
@@ -184,6 +193,8 @@ impl App {
             path: None,
             dirty: false,
             pending: None,
+            naming: None,
+            inspector: None,
             quitting: false,
             note: String::new(),
             title: String::new(),
@@ -249,7 +260,8 @@ impl eframe::App for App {
         }
         egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
-        egui::Panel::left("tools").resizable(false).exact_size(84.0).show(ui, |ui| self.toolbar(ui));
+        let columns = ui::toolbar::columns(ui.available_height());
+        egui::Panel::left("tools").resizable(false).exact_size(ui::toolbar::width(columns)).show(ui, |ui| self.toolbar(ui, columns));
         let side = egui::Panel::right("side").resizable(true).default_size(self.settings.side_width);
         let side = side.size_range(SIDE_WIDTH).show(ui, |ui| self.side(ui));
         self.settings.side_width = side.response.rect.width();

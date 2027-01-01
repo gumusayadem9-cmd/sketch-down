@@ -6,7 +6,7 @@ use super::snap::Kind;
 use super::tools::Pointer;
 use crate::doc::{Doc, Inst};
 use crate::fold;
-use crate::frame::usable;
+use crate::frame::{Frame, usable};
 use crate::geom::EPS;
 use crate::model::{Face, Model};
 use crate::render::Item;
@@ -22,6 +22,7 @@ pub struct Grab {
     pub verts: HashSet<u32>,
     pub insts: HashSet<u32>,
     pub notes: HashSet<u32>,
+    sections: HashSet<u32>,
     xf: DAffine3,
     /// Leaves the originals behind.
     copy: bool,
@@ -43,7 +44,8 @@ impl Grab {
     }
     pub fn of(app: &App, items: HashSet<Item>) -> Option<Self> {
         let g = Self::hold(app, items);
-        (!g.verts.is_empty() || !g.insts.is_empty() || !g.notes.is_empty()).then_some(g)
+        let held = !g.verts.is_empty() || !g.insts.is_empty() || !g.notes.is_empty() || !g.sections.is_empty();
+        held.then_some(g)
     }
     fn hold(app: &App, items: HashSet<Item>) -> Self {
         Self {
@@ -51,6 +53,7 @@ impl Grab {
             verts: app.item_verts(&items),
             insts: app.unlocked(&Parts::of(&items).insts),
             notes: app.movable_notes(&items),
+            sections: Parts::of(&items).sections,
             items,
             xf: DAffine3::IDENTITY,
             copy: false,
@@ -74,6 +77,7 @@ impl Grab {
         app.doc = self.base.clone();
         // Geometry follows only where the instances can, so they never part.
         if !self.copy && app.doc.transform_insts(&self.insts, &self.xf) {
+            app.doc.transform_sections(&self.sections, &self.xf);
             let m = &mut app.doc.model;
             if last { m.transform(&self.verts, &self.xf) } else { _ = m.drag(&self.verts, &self.xf) }
             if !self.notes.is_empty() {
@@ -84,7 +88,8 @@ impl Grab {
             }
         }
         app.touch_model();
-        app.stale_rest |= !self.insts.is_empty();
+        // An active plane cuts the groups here as well.
+        app.stale_rest |= !self.insts.is_empty() || !self.sections.is_empty();
     }
     /// Whether the transform leaves everything held with an extent. Corners that are
     /// not held may still be met: that is welding, and intended.
@@ -97,6 +102,12 @@ impl Grab {
     }
     /// Normals, in active coordinates, of the faces that would bend if this left them.
     pub fn limits(&self) -> Vec<DVec3> {
+        // A section plane is moved across itself.
+        if self.verts.is_empty() && self.insts.is_empty() && self.notes.is_empty() && let Some(i) = self.sections.iter().next() {
+            let f = Frame::new(self.base.xf());
+            let b = self.base.sections.list.get(*i as usize).map(|s| s.placed(&self.base.xf()).basis());
+            return b.into_iter().flat_map(|b| [b.u, b.v]).map(|v| f.local_normal(v)).collect();
+        }
         fold::limits(&self.base.model, &self.verts)
     }
     pub fn toggle_copy(&mut self, app: &mut App) {
@@ -140,6 +151,7 @@ impl Grab {
                     app.doc.model.append(&held, xf);
                     app.sel = app.doc.copy_insts(&self.insts, xf).into_iter().map(Item::Inst).collect();
                     app.sel.extend(app.doc.put_notes(&notes, xf).into_iter().map(Item::Note));
+                    app.sel.extend(app.doc.copy_sections(&self.sections, xf).into_iter().map(Item::Section));
                 }
             }
             if let Some(xf) = taken[1..].last() {

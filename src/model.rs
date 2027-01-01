@@ -5,9 +5,11 @@
 //! is a face. Drawing, splitting, erasing and push/pull all reduce to that.
 
 mod corner;
+pub mod cross;
 mod letters;
 mod push;
 mod settle;
+pub mod solid;
 mod tagged;
 mod sweep;
 

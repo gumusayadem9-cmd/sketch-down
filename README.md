@@ -50,6 +50,13 @@ Araç çubuğunda ayrıca merkezden ve üç noktadan yay, dilim, çokgen, serbes
   uzantı ve daire merkezi önerilir. Shift o anki yönü ya da düzlemi basılı tutuldukça korur.
 - **Kilit:** → X, ← Y, ↑ Z, ↓ son gösterilen kenara paralel, sonra dik. İlk tıktan önce de basılabilir.
 - **Gizleme:** sağ tık → Gizle / Göster; Görünüm → Gizli geometri hepsini kesik çizgilerle gösterir.
+- **Yüzeyleri kesiştir:** sağ tık → modelle, yalnızca seçimle ya da içinde bulunulan grupla; yüzeylerin buluştuğu
+  yerlere kenar çizer, hiçbir şey silmez.
+- **Katı araçları:** dış kabuk, birleştir, çıkar, kırp, kesiştir, böl. Kapalı grupları sırayla tıkla; katı olmayan
+  grup nedeni söylenerek geri çevrilir. Sağ tık → Katı denetimi delikleri ve fazla yüzeyli kenarları listeler ve gösterir.
+- **Kesit düzlemi:** bir yüzeye tıkla (oklar: eksene dik, Shift: yönü tut), Taşı ile ilerlet. Her grupta en çok bir düzlem
+  keser; çift tık açar kapatır. Sağ tık: ters çevir, görünümü hizala, kesitten grup oluştur. Sahneler hangi düzlemin
+  kestiğini de saklar; dolgu ve çizgi kalınlığı Stiller panelindedir.
 - **Dosyalar:** `.skd` (JSON) kaydeder; STL (mm) ve OBJ olarak dışa aktarır.
 
 ## Grup ve bileşen
@@ -66,6 +73,7 @@ Sağdaki listeden bir bileşene tıklayınca yeni kopyası yerleştirilir. "Bağ
 |---|---|
 | `src/model.rs` | Geometri çekirdeği: köşe/kenar/yüzey, bölme, it/çek, silme, dönüştürme |
 | `src/doc.rs` | Gruplar, bileşenler, dosya biçimi |
+| `src/section.rs` | Kesit düzlemleri: kesit çizgileri ve dolgusu |
 | `src/frame.rs`, `geom.rs` | Yerel ve dünya koordinatları; düzlem, ışın, üçgenleme |
 | `src/render.rs`, `gl.rs`, `camera.rs` | Çizilecek sahne, OpenGL, kamera |
 | `src/look.rs`, `sun.rs`, `page.rs` | Stil, gölge, sis; güneş; kayıtlı sahneler |

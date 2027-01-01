@@ -347,7 +347,7 @@ fn axes_of_a_group_turn_alone_and_with_all_its_copies() {
 fn fronts_are_those_of_the_axes() {
     let mut app = cube();
     app.edit_doc(|d| d.set_axes(&DAffine3::from_rotation_z(0.5)));
-    app.view(std::f64::consts::FRAC_PI_2, 0.0);
+    app.axis_view(std::f64::consts::FRAC_PI_2, 0.0);
     near(app.camera.forward().distance(DAffine3::from_rotation_z(0.5).transform_vector3(DVec3::Y)), 0.0);
 }
 

@@ -61,7 +61,7 @@ fn top(app: &mut App, ui: &mut Ui, high: f32) {
     );
     drop_here(app, ui, &r, &[]);
     if r.clicked() {
-        app.go_to(&[]);
+        app.open_path(&[]);
     }
 }
 
@@ -134,7 +134,7 @@ fn row(app: &mut App, ui: &mut Ui, row: &Row, high: f32) {
     }
     drop_here(app, ui, &r, &row.path);
     if r.double_clicked() {
-        app.go_to(&row.path);
+        app.open_path(&row.path);
     } else if r.clicked() {
         app.select_at(&row.path, ui.input(|i| i.modifiers));
     }
@@ -147,7 +147,7 @@ fn row(app: &mut App, ui: &mut Ui, row: &Row, high: f32) {
             clicked
         };
         if item(app, "İçini düzenle", "Edit inside") {
-            app.go_to(&row.path);
+            app.open_path(&row.path);
         }
         if item(app, "Yeniden adlandır", "Rename") {
             app.order.naming = Some((naming.clone(), name.clone()));

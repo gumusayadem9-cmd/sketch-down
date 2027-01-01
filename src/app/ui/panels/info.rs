@@ -14,6 +14,9 @@ fn show(app: &mut App, ui: &mut Ui) {
     if app.sel.is_empty() {
         ui.weak(app.t("Seçim yok", "Nothing selected"));
     } else {
+        for name in app.section_names() {
+            ui.label(format!("{}: {name}", app.t("Kesit düzlemi", "Section plane")));
+        }
         names(app, ui);
         sizes(app, ui);
         ui.horizontal(|ui| {

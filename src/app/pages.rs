@@ -30,7 +30,7 @@ enum Play {
 impl App {
     /// The present view as a scene.
     pub fn present_view(&self, name: String) -> Page {
-        Page { name, camera: self.camera, look: self.look, ..Page::default() }
+        Page { name, camera: self.camera, look: self.look, cuts: Some(self.doc.cuts()), ..Page::default() }
     }
     /// The present view, with what is to be seen in it.
     fn present_scene(&mut self, name: String) -> Page {
@@ -50,10 +50,12 @@ impl App {
         }
         let retagged = tags != *self.doc.tags;
         let lists = p.hidden.as_deref().unwrap_or_default();
-        if retagged || self.doc.clone().set_hidden(lists) {
+        let cuts = p.cuts.as_ref().filter(|c| **c != self.doc.cuts());
+        if retagged || cuts.is_some() || self.doc.clone().set_hidden(lists) {
             self.cancel();
             self.doc.tags = Arc::new(tags);
             self.doc.set_hidden(lists);
+            cuts.into_iter().for_each(|c| self.doc.set_cuts(c));
             self.touch();
             self.drop_unseen();
         }

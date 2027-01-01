@@ -47,18 +47,21 @@ impl App {
         self.sel.retain(|i| match i {
             Item::Inst(i) => (*i as usize) < n,
             Item::Note(i) => (*i as usize) < self.doc.notes.len(),
+            Item::Section(i) => (*i as usize) < self.doc.sections.list.len(),
             Item::Outside => false,
             Item::Edge(e) => m.edge(*e).is_some(),
             Item::Face(f) => m.face(*f).is_some(),
         });
         self.stale = true;
         self.stale_rest = true;
+        self.inspector.iter_mut().for_each(|i| i.stale = true);
     }
     /// Cheaper than `touch` for live previews that change the active model only.
     pub fn touch_model(&mut self) {
         self.stale = true;
         // Other copies of the component follow live.
         self.stale_rest |= self.doc.edits_elsewhere();
+        self.inspector.iter_mut().for_each(|i| i.stale = true);
     }
     /// Another definition became active, so item numbers mean something else.
     pub fn reframe(&mut self) {

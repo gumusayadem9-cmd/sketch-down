@@ -1,9 +1,13 @@
 //! What there is to draw and pick: the document flattened into world coordinates. `gl` draws it.
 
+pub mod cut;
+
 use crate::doc::Look;
 use crate::frame::{mirrored, normal_matrix};
+use crate::geom::Plane;
 use crate::model::Model;
 use crate::note::{Note, What};
+use crate::section::{SectionLook, Shown, hides};
 use glam::{DAffine3, DVec3, Vec3};
 use std::collections::{HashMap, HashSet};
 
@@ -15,6 +19,8 @@ pub enum Item {
     Inst(u32),
     /// A guide, dimension or text.
     Note(u32),
+    /// A section plane of the group being edited.
+    Section(u32),
     /// Geometry outside the group being edited; visible but not selectable.
     Outside,
 }
@@ -25,7 +31,8 @@ pub struct Scene {
     pub rev: u64,
     /// Work out the outlines of smooth surfaces and solids; costs time while building only.
     pub outlines: bool,
-    /// position, normal, rgba, flags (1 painted, 2 selected, 4 outside the group being edited, 8 hidden)
+    /// position, normal, rgba, flags (1 painted, 2 selected, 4 outside the group being edited, 8 hidden,
+    /// 16 always in its own colour)
     pub tris: Vec<u32>,
     /// See `line`.
     pub lines: Vec<u32>,
@@ -43,6 +50,11 @@ pub struct Scene {
     pub show_hidden: bool,
     /// How the instance around the models added next looks.
     pub look: Look,
+    pub sections: SectionLook,
+    /// Every plane that has cut something off.
+    pub cut_by: Vec<Plane>,
+    /// The section planes drawn.
+    pub planes: Vec<Shown>,
     pub bounds: Option<(DVec3, DVec3)>,
     /// Tags whose things are left out.
     pub off: HashSet<u32>,
@@ -81,7 +93,7 @@ pub struct Hit {
     pub n: DVec3,
 }
 
-const SELECTED: [u8; 4] = [25, 90, 255, 255];
+pub const SELECTED: [u8; 4] = [25, 90, 255, 255];
 
 /// Edges of hidden geometry that is being shown.
 const GHOST: LineLook = LineLook {
@@ -203,6 +215,8 @@ impl Scene {
     /// Adds a model placed by `xf`; `owner` is `None` for the active one, whose parts are individually pickable.
     pub fn add(&mut self, m: &Model, xf: &DAffine3, owner: Option<Item>, sel: &HashSet<Item>) {
         let s = self;
+        let cuts = std::mem::take(&mut s.look.cuts);
+        let from = s.ends();
         let faded = owner == Some(Item::Outside);
         let at = |v: u32| xf.transform_point3(m.v(v));
         let (flip, normals) = (mirrored(xf), normal_matrix(xf));
@@ -325,6 +339,15 @@ impl Scene {
             }
             line(&mut s.lines, a, b, l);
         }
+        if s.sections.cuts && m.verts().any(|v| cuts.iter().any(|pl| hides(pl, xf.transform_point3(v.1)))) {
+            s.cut_since(&from, &cuts);
+            let new: Vec<Plane> = cuts.iter().filter(|pl| !s.cut_by.contains(pl)).copied().collect();
+            s.cut_by.extend(new);
+            if !s.look.hidden {
+                s.show_cuts(m, xf, &cuts, faded);
+            }
+        }
+        s.look.cuts = cuts;
         (s.off, s.tag_colors) = (off, tag_colors);
     }
 

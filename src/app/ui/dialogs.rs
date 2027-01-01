@@ -32,6 +32,8 @@ impl App {
                 self.lettering.shown = false;
             }
         }
+        self.section_dialog(ctx);
+        self.inspector_window(ctx);
         if self.help {
             let r = Modal::new(Id::unique("help")).show(ctx, |ui| self.shortcuts(ui));
             if r.should_close() {

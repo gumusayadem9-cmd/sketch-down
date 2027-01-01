@@ -200,6 +200,10 @@ impl App {
             self.fly_to(self.framed(self.camera, Some(b)), QUICK);
         }
     }
+    /// Flies to where a box in the world fills the view.
+    pub fn go_to(&mut self, b: (DVec3, DVec3)) {
+        self.fly_to(self.framed(self.camera, Some(b)), QUICK);
+    }
     fn selection_bounds(&self) -> Option<(DVec3, DVec3)> {
         let f = self.frame();
         let own = self.item_verts(&self.sel).into_iter().map(|v| self.doc.model.v(v));
@@ -212,19 +216,23 @@ impl App {
         let x = self.doc.root().matrix3.x_axis;
         x.y.atan2(x.x)
     }
-    /// A standard view, in the projection already in use.
+    /// A standard view as the scene's axes have it.
+    pub fn axis_view(&mut self, yaw: f64, pitch: f64) {
+        self.view(yaw + self.heading(), pitch);
+    }
+    /// A view of everything, in the projection already in use.
     pub fn view(&mut self, yaw: f64, pitch: f64) {
         let mut c = self.camera;
         if c.projection == Projection::TwoPoint {
             c.set_projection(Projection::Perspective, DVec3::ZERO);
         }
-        (c.yaw, c.pitch) = (yaw + self.heading(), pitch);
+        (c.yaw, c.pitch) = (yaw, pitch);
         self.fly_to(self.framed(c, self.bounds()), QUICK);
     }
     /// From above the corner nearest to the present view, with all axes equally foreshortened.
     pub fn iso_view(&mut self) {
         let yaw = ((self.camera.yaw - self.heading() - FRAC_PI_4) / FRAC_PI_2).round() * FRAC_PI_2 + FRAC_PI_4;
-        self.view(yaw, -(0.5f64.sqrt().atan()));
+        self.axis_view(yaw, -(0.5f64.sqrt().atan()));
     }
     pub fn set_projection(&mut self, p: Projection) {
         if p != self.camera.projection {

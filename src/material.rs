@@ -287,9 +287,6 @@ impl Materials {
     pub fn picture(&self, id: Id) -> u32 {
         self.textured().position(|t| t.0 == id).map_or(0, |i| i as u32 + 1)
     }
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
     /// Plain colour of a paint; a material that is missing looks unpainted.
     pub fn rgb(&self, p: Paint) -> Option<Rgb> {
         match p {

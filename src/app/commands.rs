@@ -6,7 +6,7 @@
 use super::App;
 use super::clipboard::{COPY, CUT, PASTE, PASTE_IN_PLACE};
 use super::files::Pending;
-use super::tools::{ToolInfo, lasso};
+use super::tools::{ToolInfo, lasso, skin};
 use super::{ui, views};
 use eframe::egui::{Context, Key, Modifiers, Ui};
 
@@ -74,7 +74,7 @@ pub static MENUS: &[Menu] = &[
 pub static CONTEXT: &[Entry] = &[
     Custom(ui::menu::edit_inside),
     Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Line,
-    Cmd(&CONNECTED), Cmd(&REVERSE), Line,
+    Cmd(&CONNECTED), Cmd(&REVERSE), Sub(&skin::MENU), Line,
     Cmd(&HIDE), Custom(ui::menu::unhide), Cmd(&SOFTEN), Cmd(&UNSOFTEN), Line,
     Cmd(&views::ZOOM_SELECTION), Line,
     Cmd(&DELETE),

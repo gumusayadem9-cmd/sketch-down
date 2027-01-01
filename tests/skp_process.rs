@@ -45,3 +45,16 @@ fn it_ends_when_nobody_listens() {
     let status = command.args(["--read-skp", path]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
     assert!(status.is_ok());
 }
+
+/// Run with SKP_LARGE_SAMPLE pointing to a local legacy file that exceeded 4 GiB.
+#[cfg(target_pointer_width = "64")]
+#[test]
+#[ignore = "requires a large local SKP and sufficient memory"]
+fn large_legacy_model_finishes_in_the_worker() {
+    let path = std::env::var("SKP_LARGE_SAMPLE").expect("set SKP_LARGE_SAMPLE to the fixture path");
+    let (messages, code) = read(&path);
+    assert_eq!(code, Some(0), "SKP reader exited before completing the import");
+    let kinds: String = messages.iter().map(|m| m.0).filter(|k| *k != 'p').collect();
+    assert_eq!(kinds, "rd");
+    assert!(messages.last().unwrap().1.starts_with(b"{"));
+}

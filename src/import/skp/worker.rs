@@ -20,7 +20,11 @@ use std::time::{Duration, Instant};
 
 pub const ARGUMENT: &str = "--read-skp";
 const MOST_TIME: Duration = Duration::from_secs(300);
-const MOST_MEMORY: isize = if cfg!(target_pointer_width = "64") { 4 << 30 } else { 1 << 30 };
+// Large legacy SKP models can exceed 4 GiB while parsing, before conversion starts.
+#[cfg(target_pointer_width = "64")]
+const MOST_MEMORY: isize = 6 << 30;
+#[cfg(not(target_pointer_width = "64"))]
+const MOST_MEMORY: isize = 1 << 30;
 /// A document longer than that could not be worked with.
 const MOST_ANSWER: u64 = 2 << 30;
 const STACK: usize = 64 << 20;

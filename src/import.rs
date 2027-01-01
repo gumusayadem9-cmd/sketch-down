@@ -178,6 +178,7 @@ impl Raw {
         let order = self.order();
         let n = self.defs.len();
         let mut copies = vec![1.0f64; n];
+        let mut depth = vec![1usize; n];
         let mut faces = vec![0.0f64; n];
         let mut boxes: Vec<Option<(DVec3, DVec3)>> = vec![None; n];
         for &d in &order {
@@ -186,6 +187,7 @@ impl Raw {
             let sound = def.verts.iter().filter(|p| sound(**p));
             let mut b = sound.fold(None, |b: Option<(DVec3, DVec3)>, p| Some(b.map_or((*p, *p), |(l, h)| (l.min(*p), h.max(*p)))));
             for (c, xf) in &def.insts {
+                depth[d] = depth[d].max(1 + depth.get(*c).copied().unwrap_or(0));
                 copies[d] += copies.get(*c).copied().unwrap_or(0.0);
                 faces[d] += faces.get(*c).copied().unwrap_or(0.0);
                 let Some((l, h)) = boxes.get(*c).copied().flatten() else { continue };
@@ -198,6 +200,10 @@ impl Raw {
                 }
             }
             boxes[d] = b;
+        }
+        // Visiting the document goes as deep as this.
+        if depth.iter().any(|d| *d > 2 * MOST_DEPTH) {
+            return Err(Trouble::TooLarge);
         }
         if copies.first().is_some_and(|c| *c > MOST_COPIES) || faces.first().is_some_and(|f| *f > MOST_FACES as f64 * 4.0) {
             return Err(Trouble::TooLarge);
@@ -320,5 +326,7 @@ pub fn read_file(path: &Path, p: &Progress) -> Result<Raw, Trouble> {
     read(kind, &bytes, &Beside::new(path), p)
 }
 
+#[cfg(test)]
+mod limit_tests;
 #[cfg(test)]
 mod tests;

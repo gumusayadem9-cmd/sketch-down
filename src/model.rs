@@ -28,6 +28,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 mod entity;
+#[cfg(test)]
+pub mod fuzz;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Edge {
@@ -235,7 +237,9 @@ impl Model {
     /// Checks a deserialised model and restores its index.
     pub fn validated(self) -> Result<Self, String> {
         let mut m = self;
-        let ok = |v: &u32| matches!(m.verts.get(*v as usize), Some(Some(p)) if p.is_finite());
+        // Far beyond what typing can reach, yet sums and products of such numbers stay finite.
+        let sound = |p: &DVec3| p.is_finite() && p.abs().max_element() < 1e60;
+        let ok = |v: &u32| matches!(m.verts.get(*v as usize), Some(Some(p)) if sound(p));
         for e in m.edges.iter().flatten() {
             if !ok(&e.a) || !ok(&e.b) || e.a == e.b {
                 return Err("invalid edge".into());
@@ -405,10 +409,11 @@ impl Model {
         struct Old {
             id: u32,
             loops: Vec<Vec<DVec2>>,
-            key: Vec<u32>,
+            key: Vec<(u32, u32)>,
         }
+        // By sides, not corners: a cut from a hole to the rim changes the face but not its corners.
         let loop_key = |l: &[Vec<u32>]| {
-            let mut k: Vec<u32> = l.iter().flatten().copied().collect();
+            let mut k: Vec<(u32, u32)> = l.iter().flat_map(|l| (0..l.len()).map(|i| key(l[i], l[(i + 1) % l.len()]))).collect();
             k.sort_unstable();
             k
         };
@@ -835,7 +840,10 @@ impl Model {
             let n = n.normalize();
             let pl = Plane::new(pts[0][0], n);
             if pts.iter().flatten().all(|&p| pl.contains(p)) {
-                self.faces[i].as_mut().unwrap().n = n;
+                let f = self.faces[i].as_mut().unwrap();
+                f.n = n;
+                // A hole mirrored without the rest of its face still runs against the contour.
+                f.loops.iter_mut().zip(&pts).skip(1).filter(|(_, p)| newell(p).dot(n) > 0.0).for_each(|(l, _)| l.reverse());
                 continue;
             }
             self.faces[i] = None;
@@ -1235,6 +1243,21 @@ mod tests {
         let before = count(&m);
         m.append(&cube(), &DAffine3::IDENTITY);
         assert_eq!(count(&m), before);
+    }
+
+    #[test]
+    fn mirroring_a_hole_alone_keeps_it_a_hole() {
+        let mut m = cube();
+        rect(&mut m, 0.5, 0.5, 1.5, 1., 2.);
+        let window = look(&m, p(1., 0.7, 9.), p(1., 0.7, 2.));
+        m.push_pull(window, -1.);
+        solid(&m, 7.5);
+        let hole: HashSet<u32> = m.verts().filter(|(_, v)| v.x > 0.1 && v.x < 1.9).map(|v| v.0).collect();
+        m.transform(&hole, &DAffine3::from_cols_array(&[-1., 0., 0., 0., 1., 0., 0., 0., 1., 2., 0., 0.]));
+        let top = look(&m, p(0.2, 0.2, 9.), p(0.2, 0.2, 2.));
+        assert!((m.area(m.face(top).unwrap()) - 3.5).abs() < 1e-9, "{}", m.area(m.face(top).unwrap()));
+        m.push_pull(top, 1.);
+        solid(&m, 11.);
     }
 
     #[test]

@@ -242,6 +242,7 @@ impl Model {
             ids.iter_mut().for_each(|l| l.reverse());
         }
         let ef = self.edge_faces();
+        let lines: Vec<(DVec3, DVec3)> = self.edges().filter(|(i, _)| !ef.contains_key(i)).map(|(_, e)| (self.v(e.a), self.v(e.b))).collect();
         // A line that divides a wall right up to the face goes on dividing it.
         let divided: HashSet<u32> = if grows {
             let own: HashSet<u32> = f.loops.iter().flatten().copied().collect();
@@ -255,6 +256,8 @@ impl Model {
         } else {
             HashSet::new()
         };
+        let body = self.around(id, &HashSet::new());
+        let body: HashSet<u32> = body.iter().filter_map(|&g| self.face(g)).flat_map(|g| g.loops.iter().flatten().copied()).collect();
         let corners: Vec<(u32, DVec3)> = f.loops.iter().flatten().map(|&v| (v, self.v(v) + shift)).collect();
         let mut touched = vec![];
         let mut ends: HashSet<u32> = f.loops.iter().flatten().copied().collect();
@@ -334,13 +337,24 @@ impl Model {
         let top = Plane::new(new_cap.loops[0][0], cap_n);
         self.replan_over(&top, &none, &[new_cap], &at.sheets);
         if attached && !grows {
-            // Pushed flat against the other side, a solid leaves a sheet rather than nothing.
+            // Pushed flat against the other side, a solid leaves a sheet rather than nothing,
+            // but not where only a part of it is gone.
             let used = self.edge_faces();
-            if !rim.iter().any(|e| used.contains_key(e)) {
+            if !rim.iter().any(|e| used.contains_key(e)) && !self.faces().any(|(_, g)| g.loops.iter().flatten().any(|v| body.contains(v))) {
                 self.replan(&top, &none, &[flat]);
             }
         }
         self.tidy(&touched, ends);
+        // What was drawn on a wall goes with the part of the wall that is gone.
+        let used = self.edge_faces();
+        let bare = self.edges().filter(|(i, e)| {
+            let m = (self.v(e.a) + self.v(e.b)) * 0.5;
+            !used.contains_key(i) && !lines.iter().any(|&(a, b)| on_segment(m, a, b))
+        });
+        let bare: HashSet<u32> = bare.map(|x| x.0).collect();
+        if !bare.is_empty() {
+            self.erase_edges(&bare);
+        }
         // To whatever holds on to them, corners that went with the face have moved.
         for (v, to) in corners {
             if let (false, Some(new)) = (self.has_vertex(v), self.vertex_at(to)) {
@@ -518,6 +532,52 @@ mod tests {
     /// Only what bounds a volume, without partitions.
     fn hull(m: &Model) -> Model {
         m.extract(&m.solid_shell(), &HashSet::new())
+    }
+
+    fn outline(m: &mut Model, c: [DVec3; 4]) {
+        m.draw(&[(c[0], c[1]), (c[1], c[2]), (c[2], c[3]), (c[3], c[0])], false);
+    }
+    fn closed(m: &Model, volume: f64) {
+        let ef = m.edge_faces();
+        assert!(m.edges().all(|(i, _)| ef.get(&i).is_some_and(|f| f.len() == 2)), "open, or with loose lines");
+        solid(m, volume);
+    }
+
+    #[test]
+    fn what_was_drawn_on_a_wall_goes_with_it() {
+        let mut m = cube();
+        outline(&mut m, [p(2., 0.5, 0.2), p(2., 1., 0.2), p(2., 1., 1.), p(2., 0.5, 1.)]);
+        let bottom = look(&m, p(1., 1.5, -5.), p(1., 1.5, 0.));
+        m.push_pull(bottom, -0.5);
+        assert!(m.edges().all(|(_, e)| m.v(e.a).z > 0.49 && m.v(e.b).z > 0.49), "lines are left in the air");
+        let ef = m.edge_faces();
+        assert!(m.edges().all(|(i, _)| ef.contains_key(&i)));
+    }
+
+    #[test]
+    fn carving_from_a_hole_to_the_rim() {
+        // A niche in the far wall, whose floor then goes down through the bottom.
+        let mut m = cube();
+        outline(&mut m, [p(0.5, 2., 0.5), p(1.5, 2., 0.5), p(1.5, 2., 1.5), p(0.5, 2., 1.5)]);
+        let niche = look(&m, p(1., 9., 1.), p(1., 2., 1.));
+        m.push_pull(niche, -1.);
+        closed(&m, 7.);
+        let floor = look(&m, p(1., 1.5, 1.), p(1., 1.5, 0.));
+        m.push_pull(floor, -0.5);
+        closed(&m, 6.5);
+    }
+
+    #[test]
+    fn a_part_pushed_away_leaves_no_sheet() {
+        // A tower on a slab; the slab is pushed up into nothing.
+        let mut m = cube();
+        outline(&mut m, [p(0.5, 0.5, 2.), p(1., 0.5, 2.), p(1., 1., 2.), p(0.5, 1., 2.)]);
+        let around = down(&m, 1.5, 1.5);
+        m.push_pull(around, -1.);
+        closed(&m, 4.25);
+        let bottom = look(&m, p(1.5, 1.5, -5.), p(1.5, 1.5, 0.));
+        m.push_pull(bottom, -1.);
+        closed(&m, 0.25);
     }
 
     #[test]

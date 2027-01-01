@@ -33,7 +33,7 @@ impl App {
         if u != self.unit {
             self.unit = u;
             self.settings.unit = u;
-            self.dirty = true;
+            self.unsaved_change();
         }
     }
     /// Scales everything that is being edited.
@@ -88,7 +88,7 @@ impl App {
     /// Without a step to undo, because a colour is mixed in many small ones.
     pub fn colour_tag(&mut self, id: u32, c: [u8; 3]) {
         Arc::make_mut(&mut self.doc.tags).tag_mut(id, |t| t.color = c);
-        self.dirty = true;
+        self.unsaved_change();
         (self.stale, self.stale_rest) = (self.stale || self.color_by_tag, self.stale_rest || self.color_by_tag);
     }
     pub fn show_by_tag(&mut self, on: bool) {

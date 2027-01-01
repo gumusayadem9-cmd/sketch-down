@@ -509,6 +509,7 @@ impl Doc {
         let low = boxes.reduce(DVec3::min);
         let mut model = self.model.detach(faces, edges);
         let at = [model.bounds().map(|b| b.0), low].into_iter().flatten().reduce(DVec3::min)?;
+        self.pinned(&mut model);
         let all: HashSet<u32> = model.verts().map(|v| v.0).collect();
         model.translate(&all, -at);
         let (inner, outer): (Vec<_>, Vec<_>) =
@@ -683,11 +684,17 @@ impl Doc {
         }
         // Repeatedly drop definitions whose children are all known: leftovers are cyclic.
         let mut done = vec![false; n];
-        loop {
+        let mut copies = vec![1.0f64; n];
+        for depth in 0.. {
             let ready: Vec<usize> =
                 (0..n).filter(|&i| !done[i] && defs[i].insts.iter().all(|x| done[x.def])).collect();
             if ready.is_empty() {
                 break;
+            }
+            // Visiting goes as deep as this and sees every copy.
+            ready.iter().for_each(|&i| copies[i] += defs[i].insts.iter().map(|x| copies[x.def]).sum::<f64>());
+            if depth >= MOST_DEPTH || ready.iter().any(|&i| copies[i] > MOST_COPIES) {
+                return Err("too many groups within groups".into());
             }
             ready.into_iter().for_each(|i| done[i] = true);
         }
@@ -710,6 +717,10 @@ impl Doc {
     }
 }
 
+/// Groups within groups and copies in all that a file may have, far beyond what can be worked with.
+const MOST_DEPTH: usize = 500;
+const MOST_COPIES: f64 = 1e7;
+
 /// Turns and shifts only.
 fn rigid(xf: &DAffine3) -> bool {
     let m = &xf.matrix3;
@@ -729,6 +740,9 @@ fn box_edges((lo, hi): (DVec3, DVec3)) -> Vec<(DVec3, DVec3)> {
     };
     (0..8).flat_map(|i| [1, 2, 4].into_iter().filter(move |b| i & b == 0).map(move |b| (c(i), c(i | b)))).collect()
 }
+
+#[cfg(test)]
+mod limit_tests;
 
 #[cfg(test)]
 pub mod tests {

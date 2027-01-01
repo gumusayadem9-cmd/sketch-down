@@ -163,7 +163,7 @@ impl App {
         }
     }
     /// Ends the operation in progress, else clears the selection, else leaves the group.
-    fn escape(&mut self) {
+    pub(super) fn escape(&mut self) {
         if self.playing() {
             return self.play(false);
         }

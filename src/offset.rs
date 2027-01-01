@@ -219,7 +219,7 @@ impl<'a> Arrangement<'a> {
         let mut pts: Vec<DVec2> = vec![];
         let mut add = |p: DVec2| {
             let c = (p / NEAR).floor().as_i64vec2();
-            let around = (-1..=1).flat_map(|x| (-1..=1).map(move |y| (c.x + x, c.y + y)));
+            let around = (-1..=1).flat_map(|x| (-1..=1).map(move |y| (c.x.saturating_add(x), c.y.saturating_add(y))));
             let known = around.filter_map(|k| grid.get(&k)).flatten().any(|&i| pts[i as usize].distance(p) < NEAR);
             if !known {
                 grid.entry((c.x, c.y)).or_default().push(pts.len() as u32);

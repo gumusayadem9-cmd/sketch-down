@@ -7,6 +7,7 @@ use crate::doc::Doc;
 use crate::look::Look;
 use crate::units::Units;
 use eframe::egui::{self, Ui};
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -73,13 +74,20 @@ impl App {
         self.doc.units = Some(self.unit);
         self.doc.last_view = Some(Arc::new(self.present_view(String::new())));
         // Write next to the target first, so a failure cannot destroy the old file.
-        let tmp = path.with_extension("skd.tmp");
+        // What a link leads to is replaced, not the link.
+        let real = path.canonicalize().unwrap_or_else(|_| path.clone());
+        let tmp = real.with_extension("skd.tmp");
         let res = self
             .doc
             .to_json()
             .map_err(std::io::Error::other)
-            .and_then(|s| std::fs::write(&tmp, s))
-            .and_then(|()| std::fs::rename(&tmp, &path));
+            .and_then(|s| {
+                let mut f = std::fs::File::create(&tmp)?;
+                f.write_all(s.as_bytes())?;
+                // Otherwise the new name can outlive a power cut and the content not.
+                f.sync_all()
+            })
+            .and_then(|()| std::fs::rename(&tmp, &real));
         match res {
             Ok(()) => {
                 self.note = format!("{}: {}", self.t("Kaydedildi", "Saved"), path.display());

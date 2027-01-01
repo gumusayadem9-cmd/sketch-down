@@ -101,8 +101,8 @@ fn pictures_lie_where_they_did() {
     let (back, _) = load(Kind::Glb, &export::glb::write(&d.tree()), &Beside::nowhere()).unwrap();
     let place = |d: &Doc| {
         let t = d.tree();
-        let f = t.nodes.iter().flat_map(|n| n.model.faces()).find(|(_, f)| f.color.and_then(|c| d.materials.get(c.id()?)?.texture.as_ref()).is_some()).unwrap().1.clone();
-        let uv = f.color.unwrap().uv().unwrap_or_else(|| crate::material::Uv::aligned(f.n)).on(f.n);
+        let f = t.nodes.iter().flat_map(|n| n.model.faces()).find(|(_, f)| f.color.front.and_then(|c| d.materials.get(c.id()?)?.texture.as_ref()).is_some()).unwrap().1.clone();
+        let uv = f.color.front.unwrap().uv().unwrap_or_else(|| crate::material::Uv::aligned(f.n)).on(f.n);
         [DVec3::ZERO, DVec3::new(1.3, 0., 0.7)].map(|p| uv.at(p))
     };
     let (a, b) = (place(&d), place(&back));
@@ -219,7 +219,7 @@ fn sketchup_files_keep_components_holes_and_materials() {
     let f = d.model.faces().next().unwrap().1;
     assert_eq!((d.model.faces().count(), f.loops.len()), (1, 2));
     assert!((d.model.area(f) - 800. * 0.0254 * 0.0254).abs() < 1e-9 && f.n.z > 0.9);
-    let m = d.materials.get(f.color.unwrap().id().unwrap()).unwrap();
+    let m = d.materials.get(f.color.front.unwrap().id().unwrap()).unwrap();
     assert_eq!((&m.name[..], m.color, m.alpha), ("Kırmızı", [255, 51, 0], 128));
     assert!(r.dropped >= 1);
     assert!((bounds(&d).1.x - 300. * 0.0254).abs() < 1e-9);
@@ -360,6 +360,44 @@ fn damaged_files_do_no_harm() {
                 let again = Doc::from_json(&d.to_json().unwrap());
                 assert!(again.is_ok(), "{kind:?} {:?}", again.err());
                 export::glb::write(&d.tree());
+            }
+        }
+    }
+}
+
+#[test]
+fn both_sides_of_a_face_come_back() {
+    use crate::material::{Paint, Paints, Uv};
+    let red = Some(Paint::Plain([200, 30, 40]));
+    let brick = Paint::of(1).placed(Uv::aligned(-DVec3::Z));
+    for p in [Paints { front: red, back: Some(brick) }, Paints { front: None, back: red }] {
+        let mut d = Doc::default();
+        let c = [[0., 0., 0.], [2., 0., 0.], [2., 1., 0.], [0., 1., 0.]].map(DVec3::from);
+        d.model.draw(&(0..4).map(|i| (c[i], c[(i + 1) % 4])).collect::<Vec<_>>(), false);
+        d.bring(brick);
+        let f = d.model.faces().next().unwrap().0;
+        d.model.paint_side(f, false, p.front);
+        d.model.paint_side(f, true, p.back);
+        let dir = Dir::new("sides");
+        let all = [export::dae::write(&d.tree(), "s"), export::obj::write(&d.tree(), "s")];
+        all.iter().flat_map(|f| &f.beside).for_each(|(n, b)| _ = dir.put(n, b));
+        let beside = Beside::new(&dir.0.join("s.obj"));
+        for (kind, b) in all_formats(&d).into_iter().take(3) {
+            let (back, _) = load(kind, &b, &beside).unwrap();
+            let t = back.tree();
+            let f: Vec<_> = t.nodes.iter().flat_map(|n| n.faces()).collect();
+            assert_eq!(f.len(), 1, "{kind:?}");
+            let (f, c) = (f[0].1, f[0].2);
+            let c = if f.n.z > 0.0 { c } else { c.turned() };
+            let rgb = |p: Option<Paint>| p.map(|p| if let Paint::Plain(c) = p { c } else { back.materials.get(p.id().unwrap()).unwrap().color });
+            let want = |p: Option<Paint>| p.map(|p| if let Paint::Plain(c) = p { c } else { d.materials.get(1).unwrap().color });
+            assert_eq!((rgb(c.front), rgb(c.back)), (want(p.front), want(p.back)), "{kind:?}");
+            if let Some(q) = c.back.filter(|_| p.back == Some(brick)) {
+                let (a, b) = (q.uv().unwrap(), brick.uv().unwrap());
+                let off = a.at(DVec3::ZERO) - b.at(DVec3::ZERO);
+                let q = DVec3::new(0.3, 0.4, 0.);
+                let (a, b) = (a.at(q) - off, b.at(q));
+                assert!(a.distance(b) < 1e-5, "{kind:?} {a} {b}");
             }
         }
     }

@@ -57,6 +57,12 @@ impl Model {
         // Turning back and forth must not leave 1.9999999999999998 behind.
         let tidy = |p: DVec3| (p * 1e11).round() / 1e11;
         self.verts.change(|_, _| true, |_, p| *p = tidy(xf.transform_point3(*p)));
-        self.faces.change(|_, _| true, |_, f| f.n = xf.transform_vector3(f.n).normalize());
+        self.faces.change(
+            |_, _| true,
+            |_, f| {
+                f.n = xf.transform_vector3(f.n).normalize();
+                f.color = f.color.map(|c| Some(c.moved(xf)));
+            },
+        );
     }
 }

@@ -50,7 +50,7 @@ impl Beside {
         }
     }
     /// The faces beside an edge, and whether their contours run the way the edge does.
-    pub fn sides(&self, i: u32, e: &super::Edge) -> impl Iterator<Item = (u32, bool)> {
+    pub fn sides<'a>(&'a self, i: u32, e: &super::Edge) -> impl Iterator<Item = (u32, bool)> + use<'a> {
         let at = self.start[i as usize] as usize..self.start[i as usize + 1] as usize;
         let up = e.a < e.b;
         self.faces[at.clone()].iter().zip(&self.forward[at]).map(move |(f, d)| (*f, *d == up))

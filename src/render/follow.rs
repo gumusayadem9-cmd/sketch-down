@@ -8,7 +8,6 @@ use crate::doc::Look;
 use crate::geom::Plane;
 use crate::model::Model;
 use glam::{DAffine3, DVec3};
-use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -20,6 +19,7 @@ pub struct Piece {
     xf: DAffine3,
     owner: Item,
     look: Look,
+    held: bool,
     /// Where it begins.
     from: Ends,
     curve: u32,
@@ -97,11 +97,11 @@ impl Follow {
         out
     }
 
-    pub fn add(&mut self, m: &Model, xf: DAffine3, owner: Item, look: Look) {
+    pub fn add(&mut self, m: &Model, xf: DAffine3, owner: Item, look: Look, held: bool) {
         let model = m.stamps();
         let before = self.new.bounds;
         let same = |p: &Piece| {
-            p.model == model && p.xf == xf && p.owner == owner && p.look == look && (p.far == 0.0 || p.far == reach(join(before, p.bounds)))
+            p.model == model && p.xf == xf && p.owner == owner && p.look == look && p.held == held && (p.far == 0.0 || p.far == reach(join(before, p.bounds)))
         };
         if self.in_place {
             if let Some(p) = self.new.pieces.all.get(self.at) {
@@ -111,7 +111,7 @@ impl Follow {
                     self.at += 1;
                     return;
                 }
-                if self.replace(m, xf, owner, &look) {
+                if self.replace(m, xf, owner, &look, held) {
                     return;
                 }
             }
@@ -125,17 +125,17 @@ impl Follow {
             return self.copy(&old, k..k + 1);
         }
         self.new.look = look.clone();
-        self.new.piece(m, xf, owner, look);
+        self.new.piece(m, xf, owner, look, held);
     }
 
     /// Works a piece out anew and puts it in its old place, if it fits there.
-    fn replace(&mut self, m: &Model, xf: DAffine3, owner: Item, look: &Look) -> bool {
+    fn replace(&mut self, m: &Model, xf: DAffine3, owner: Item, look: &Look, held: bool) -> bool {
         let all = &mut self.new.pieces.all;
         let (from, curve) = (all[self.at].from, all[self.at].curve);
         let (to, next) = all.get(self.at + 1).map_or((self.new.pieces.end, self.new.pieces.curve), |p| (p.from, p.curve));
         let mut one = self.empty.like();
         (one.look, one.bounds, one.next_curve) = (look.clone(), self.new.bounds, curve);
-        one.piece(m, xf, owner, look.clone());
+        one.piece(m, xf, owner, look.clone(), held);
         if one.ends() != to.after(&from) || one.next_curve != next {
             return false;
         }
@@ -240,14 +240,14 @@ impl Scene {
             ..Self::default()
         }
     }
-    /// Adds a model and remembers how.
-    fn piece(&mut self, m: &Model, xf: DAffine3, owner: Item, look: Look) {
+    /// Adds a model and remembers how. What is `held` is drawn before others in the same place.
+    fn piece(&mut self, m: &Model, xf: DAffine3, owner: Item, look: Look, held: bool) {
         let (from, curve, before) = (self.ends(), self.next_curve, std::mem::take(&mut self.cut_by));
-        let bounds = self.add(m, &xf, Some(owner), &HashSet::new());
+        let bounds = self.add(m, &xf, Some(owner), &held.then_some(owner).into_iter().collect());
         let cut_by = std::mem::replace(&mut self.cut_by, before);
         merge(&mut self.cut_by, &cut_by);
         let far = if look.cuts.is_empty() { 0.0 } else { reach(self.bounds) };
-        self.pieces.all.push(Piece { model: m.stamps(), xf, owner, look, from, curve, bounds, cut_by, far });
+        self.pieces.all.push(Piece { model: m.stamps(), xf, owner, look, held, from, curve, bounds, cut_by, far });
     }
     /// What differs from the scene with the number `since`, if that is known.
     pub fn changed(&self, since: u64) -> Option<[Range<usize>; 2]> {
@@ -262,6 +262,8 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::{LINE_WORDS, TRI_WORDS};
+    use std::collections::HashSet;
     use crate::model::same::{Dice, work};
     use crate::render::{LINE_WORDS, TRI_WORDS};
     use crate::section::SectionLook;
@@ -304,7 +306,7 @@ mod tests {
             let before = scene.tris.clone();
             let mut f = Follow::new(std::mem::take(&mut scene), empty);
             for (i, (m, xf, look)) in parts.iter().enumerate() {
-                f.add(&models[*m], *xf, Item::Inst(i as u32), look.clone());
+                f.add(&models[*m], *xf, Item::Inst(i as u32), look.clone(), false);
                 plain.look = look.clone();
                 plain.add(&models[*m], xf, Some(Item::Inst(i as u32)), &HashSet::new());
             }

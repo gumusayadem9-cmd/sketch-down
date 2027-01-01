@@ -157,6 +157,10 @@ pub fn triangulate(loops: &[Vec<DVec2>]) -> Vec<[usize; 3]> {
         }
         flat.extend(l.iter().flat_map(|p| [p.x, p.y]));
     }
+    // It would panic.
+    if flat.iter().any(|x| !x.is_finite()) {
+        return vec![];
+    }
     let idx = earcutr::earcut(&flat, &holes, 2).unwrap_or_default();
     let at = |i: usize| DVec2::new(flat[2 * i], flat[2 * i + 1]);
     idx.chunks_exact(3)

@@ -1,6 +1,6 @@
 //! Rectangles in any direction: one side first, then the width and the slope.
 
-use super::shape::{NEAR, Start, axis_color, finish, on_point, outline, parse_angle};
+use super::shape::{NEAR, Outline, Start, axis_color, finish, on_point, outline, parse_angle};
 use super::{Pointer, Tool, ToolInfo};
 use crate::app::snap::Snapping;
 use crate::app::{App, PREVIEW};
@@ -89,7 +89,7 @@ impl RotatedRect {
         if !on_point(e) && close.is_some_and(|(a, b)| a.distance(b) < NEAR) { (w, round) } else { (off.length(), slope) }
     }
     fn finish(&mut self, app: &mut App, s: Side, width: f64, slope: f64) -> bool {
-        let done = finish(app, &s.corners(app, width, slope), false);
+        let done = finish(app, &s.corners(app, width, slope), Outline::Lines);
         if done {
             self.last = Some((s, width, slope));
             self.start = None;
@@ -153,6 +153,9 @@ impl Tool for RotatedRect {
         self.start = None;
         self.side = None;
     }
+    fn measure(&self) -> (&'static str, &'static str) {
+        ("Boyutlar", "Dimensions")
+    }
     fn busy(&self) -> bool {
         self.start.is_some()
     }
@@ -168,11 +171,11 @@ impl Tool for RotatedRect {
             // The level it is measured from.
             let level = s.corners(app, w.abs(), 0.0);
             app.seg(p, level[1], level[2], Stroke::new(1.0, Color32::GRAY));
-            app.tip(p, e, &format!("{} · {}", app.unit.fmt(w.abs()), app.unit.angle(slope)));
+            app.measured(p, e, &format!("{} · {}", app.unit.fmt(w.abs()), app.unit.angle(slope)));
         } else if let Some(s) = self.start {
             let b = s.aimed(app, e);
             app.seg(p, s.from, b, Stroke::new(2.0, axis_color(s.from, b).unwrap_or(PREVIEW)));
-            app.tip(p, e, &app.unit.fmt(app.dist(s.from, b)));
+            app.measured(p, e, &app.unit.fmt(app.dist(s.from, b)));
         }
         app.mark_snap(p, e);
     }

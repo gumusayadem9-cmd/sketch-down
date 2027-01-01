@@ -49,14 +49,16 @@ impl Fill {
 /// Faces and groups a click would paint.
 fn targets(app: &App, hit: Item, fill: Fill) -> HashSet<Item> {
     let (m, insts) = (&app.doc.model, &app.doc.insts);
+    // Colours are compared on the side of the surface that is in view.
+    let back = matches!(hit, Item::Face(f) if app.sees_back(f));
     let colour = match hit {
-        Item::Face(f) => m.face(f).and_then(|f| f.color),
+        Item::Face(f) => m.face(f).and_then(|f| f.color.on(back)),
         Item::Inst(i) => insts.get(i as usize).and_then(|i| i.color),
         _ => return HashSet::new(),
     };
     let colour = colour.map(material::Paint::bare);
     let same = |i: &Item| match *i {
-        Item::Face(f) => m.face(f).is_some_and(|f| f.color.map(material::Paint::bare) == colour && app.sees_face(f)),
+        Item::Face(f) => m.face(f).is_some_and(|f| f.color.on(back).map(material::Paint::bare) == colour && app.sees_face(f)),
         Item::Inst(i) => insts.get(i as usize).is_some_and(|x| x.color.map(material::Paint::bare) == colour && app.sees_inst(x)),
         _ => false,
     };
@@ -64,7 +66,7 @@ fn targets(app: &App, hit: Item, fill: Fill) -> HashSet<Item> {
         // A selected face stands for the whole selection.
         (Fill::One, _) if app.sel.contains(&hit) => app.sel.clone(),
         (Fill::One, _) | (_, Item::Inst(_)) if fill != Fill::Same => app.unit(hit),
-        (Fill::Connected, Item::Face(f)) => m.same_colour_around(f).into_iter().map(Item::Face).collect(),
+        (Fill::Connected, Item::Face(f)) => m.same_colour_around(f, back).into_iter().map(Item::Face).collect(),
         (Fill::Object, _) => app.connected(&HashSet::from([hit])).into_iter().filter(same).collect(),
         _ => {
             let insts = (0..insts.len() as u32).map(Item::Inst);
@@ -78,8 +80,8 @@ fn targets(app: &App, hit: Item, fill: Fill) -> HashSet<Item> {
 impl Tool for Paint {
     fn hint(&self) -> (&'static str, &'static str) {
         (
-            "Yüzeyi ya da grubu tıkla · Alt: renk al · Ctrl: bağlı aynı renkler · Shift: aynı renklerin hepsi · Ctrl+Shift: aynı nesnede",
-            "Click a face or group · Alt: sample · Ctrl: connected same colour · Shift: all same colour · Ctrl+Shift: on the same object",
+            "Yüzeyin gördüğün tarafını ya da grubu tıkla · Alt: renk al · Ctrl: bağlı aynı renkler · Shift: aynı renklerin hepsi · Ctrl+Shift: aynı nesnede",
+            "Click the side of a face you see, or a group · Alt: sample · Ctrl: connected same colour · Shift: all same colour · Ctrl+Shift: on the same object",
         )
     }
     fn press(&mut self, app: &mut App, e: &Pointer) {
@@ -87,13 +89,13 @@ impl Tool for Paint {
         let fill = Fill::of(e.mods);
         if fill == Fill::Sample {
             let colour = match hit {
-                Item::Face(f) => app.doc.model.face(f).and_then(|f| f.color).or(app.doc.look().color),
+                Item::Face(f) => app.doc.model.face(f).and_then(|x| x.color.on(app.sees_back(f))).or(app.doc.look().color),
                 Item::Inst(i) => app.doc.insts.get(i as usize).and_then(|i| i.color),
                 _ => return,
             };
             app.take_paint(colour);
             // Painting on from here continues the picture.
-            app.source = if let Item::Face(f) = hit { app.doc.model.uv_of(f).map(|uv| (f, uv)) } else { None };
+            app.source = if let Item::Face(f) = hit { app.doc.model.uv_of(f, app.sees_back(f)).map(|uv| (f, uv)) } else { None };
             return;
         }
         let p = Parts::of(&targets(app, hit, fill));
@@ -101,14 +103,19 @@ impl Tool for Paint {
             return;
         }
         let (c, from) = (app.color, app.source);
+        let sides = match hit {
+            Item::Face(f) if fill == Fill::One => app.doc.model.facing(&p.faces, f, app.sees_back(f)),
+            Item::Face(f) => p.faces.iter().map(|g| (*g, app.sees_back(f))).collect(),
+            _ => p.faces.iter().map(|g| (*g, false)).collect(),
+        };
         app.edit_doc(|d| {
-            d.paint_faces(&p.faces, c, from);
+            d.paint_sides(&sides, c, from);
             c.into_iter().for_each(|c| d.bring(c));
             d.paint_insts(&p.insts, c);
         });
         // Face by face the picture goes on round a corner or a curve.
         if from.is_some() && let Item::Face(f) = hit {
-            app.source = app.doc.model.uv_of(f).map(|uv| (f, uv));
+            app.source = app.doc.model.uv_of(f, app.sees_back(f)).map(|uv| (f, uv));
         }
     }
     fn overlay(&self, app: &App, p: &Painter, e: &Pointer) {

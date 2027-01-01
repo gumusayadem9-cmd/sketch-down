@@ -1,8 +1,9 @@
 //! A scene: a saved way of looking at the model. ("Scene" already names the geometry to draw.)
 
 use crate::camera::Camera;
-use crate::doc::Hidden;
+use crate::doc::{Hidden, rigid};
 use crate::look::{Look, lenient};
+use glam::DAffine3;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -22,12 +23,16 @@ pub struct Page {
     /// The section planes that cut. Absent from older files, whose scenes leave them alone.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub cuts: Option<Vec<u32>>,
+    /// Where the scene's axes are; left alone by scenes of older files.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub axes: Option<DAffine3>,
 }
 
 impl Page {
     /// Makes a page read from a file safe to use.
     pub fn checked(mut self) -> Self {
         self.camera = self.camera.or_default();
+        self.axes = self.axes.filter(rigid);
         self
     }
 }

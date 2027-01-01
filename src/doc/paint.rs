@@ -2,7 +2,7 @@
 
 use super::Doc;
 use crate::look::Rgb;
-use crate::material::{Id, Material, Paint, Uv, stock};
+use crate::material::{Id, Material, Paint, Paints, Uv, stock};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -23,8 +23,16 @@ impl Doc {
             Arc::make_mut(&mut self.materials).add(m.clone());
         }
     }
-    /// Paints faces of the active model; a picture continues the one on the face `from`.
+    /// Paints faces of the active model on both sides.
+    #[cfg(test)]
     pub fn paint_faces(&mut self, faces: &HashSet<u32>, paint: Option<Paint>, from: Option<(u32, Uv)>) {
+        for back in [false, true] {
+            self.paint_sides(&faces.iter().map(|f| (*f, back)).collect(), paint, from);
+        }
+    }
+    /// Paints one side of faces of the active model, the back of those with `true`; a
+    /// picture continues the one on the face `from`.
+    pub fn paint_sides(&mut self, faces: &HashMap<u32, bool>, paint: Option<Paint>, from: Option<(u32, Uv)>) {
         match paint {
             Some(p) if self.textured(p) => {
                 self.bring(p);
@@ -32,7 +40,7 @@ impl Doc {
             }
             _ => {
                 paint.into_iter().for_each(|p| self.bring(p));
-                faces.iter().for_each(|&f| self.model.paint(f, paint.map(Paint::bare)));
+                faces.iter().for_each(|(&f, &back)| self.model.paint_side(f, back, paint.map(Paint::bare)));
             }
         }
     }
@@ -46,7 +54,7 @@ impl Doc {
         let mut n: HashMap<Result<Id, Rgb>, usize> = HashMap::new();
         for d in (0..self.defs.len()).filter(|&d| d == 0 || refs[d] > 0) {
             let (m, insts) = self.parts(d);
-            let paints = m.faces().filter_map(|f| f.1.color).chain(insts.iter().filter_map(|i| i.color));
+            let paints = m.faces().flat_map(|f| same_once(f.1.color)).chain(insts.iter().filter_map(|i| i.color));
             paints.for_each(|p| {
                 let key = if let Paint::Plain(c) = p { Err(c) } else { p.id().ok_or([0; 3]) };
                 *n.entry(key).or_default() += 1;
@@ -71,7 +79,7 @@ impl Doc {
         self.insts.iter_mut().for_each(|i| i.color = i.color.and_then(new));
         let has = |c: Option<Paint>| c.is_some_and(|c| c.bare() == from.bare());
         for d in &mut self.defs {
-            if d.model.faces().any(|f| has(f.1.color)) || d.insts.iter().any(|i| has(i.color)) {
+            if d.model.faces().any(|f| f.1.color.any().any(|c| has(Some(c)))) || d.insts.iter().any(|i| has(i.color)) {
                 let d = Arc::make_mut(d);
                 d.model.repaint(new);
                 d.insts.iter_mut().for_each(|i| i.color = i.color.and_then(new));
@@ -99,6 +107,11 @@ impl Doc {
             }
         }
     }
+}
+
+/// The paints of a face; one that shows on both sides counts once.
+fn same_once(c: Paints) -> impl Iterator<Item = Paint> {
+    c.front.into_iter().chain(c.back.filter(|b| c.front.is_none_or(|f| f.bare() != b.bare())))
 }
 
 #[cfg(test)]
@@ -151,6 +164,6 @@ mod tests {
         let before = Uv::aligned(f.n).at(p);
         d.explode(&set([0]));
         let (i, _) = d.model.faces().find(|x| x.1.n.distance(f.n) < 1e-9).unwrap();
-        assert!(d.model.uv_of(i).unwrap().at(xf.transform_point3(p)).distance(before) < 1e-9);
+        assert!(d.model.uv_of(i, false).unwrap().at(xf.transform_point3(p)).distance(before) < 1e-9);
     }
 }

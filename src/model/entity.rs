@@ -12,7 +12,7 @@ impl Model {
     pub(super) fn next_group(&self) -> u32 {
         self.edges().map(|(_, e)| e.group).max().unwrap_or(0) + 1
     }
-    /// Runs something that adds edges; those added as curve segments join curve `group`.
+    /// Runs something that adds edges, which join curve `group` unless that is 0.
     pub(super) fn with_pen<R>(&mut self, group: u32, f: impl FnOnce(&mut Self) -> R) -> R {
         let old = std::mem::replace(&mut self.pen, group);
         let r = f(self);
@@ -27,7 +27,7 @@ impl Model {
             |_, e| e.group > 0,
             |_, e| {
                 let next = first + new.len() as u32;
-                e.group = if e.curve { *new.entry(e.group).or_insert(next) } else { 0 };
+                e.group = *new.entry(e.group).or_insert(next);
             },
         );
         self.group_from(first + new.len() as u32);
@@ -109,14 +109,14 @@ impl Model {
         }
         n.into_iter().filter(|x| x.1 > 1 && self.edge(x.0).is_some_and(|e| e.soft)).map(|x| x.0).collect()
     }
-    /// Faces of one colour that can be reached from `f` without leaving that colour.
-    pub fn same_colour_around(&self, f: u32) -> HashSet<u32> {
-        let Some(c) = self.face(f).map(|f| f.color.map(Paint::bare)) else { return HashSet::new() };
+    /// Faces with one colour on a side that can be reached from `f` without leaving that colour.
+    pub fn same_colour_around(&self, f: u32, back: bool) -> HashSet<u32> {
+        let Some(c) = self.face(f).map(|f| f.color.on(back).map(Paint::bare)) else { return HashSet::new() };
         let ef = self.edge_faces();
         let (mut seen, mut todo) = (HashSet::from([f]), vec![f]);
         while let Some(f) = todo.pop() {
             for g in self.edges_of_face(f).iter().flat_map(|e| &ef[e]) {
-                if self.face(*g).is_some_and(|g| g.color.map(Paint::bare) == c) && seen.insert(*g) {
+                if self.face(*g).is_some_and(|g| g.color.on(back).map(Paint::bare) == c) && seen.insert(*g) {
                     todo.push(*g);
                 }
             }
@@ -127,7 +127,7 @@ impl Model {
     /// With a colour for the faces that have none.
     pub fn with_base_colour(&self, c: Paint) -> Self {
         let mut m = self.clone();
-        m.faces.change(|_, f| f.color.is_none(), |_, f| f.color = Some(c));
+        m.faces.change(|_, f| f.color.front.is_none() || f.color.back.is_none(), |_, f| f.color = f.color.or(Some(c)));
         m
     }
 
@@ -316,8 +316,37 @@ mod tests {
         let side = m.surfaces().remove(0);
         let red = Some([255, 0, 0].into());
         side.iter().take(24).for_each(|&f| m.paint(f, red));
-        assert_eq!(m.same_colour_around(side[0]).len(), 24);
+        assert_eq!(m.same_colour_around(side[0], false).len(), 24);
         let top = m.faces().find(|(_, f)| f.n.z > 0.5).unwrap().0;
-        assert_eq!(m.same_colour_around(top), HashSet::from([top]));
+        assert_eq!(m.same_colour_around(top, false), HashSet::from([top]));
+    }
+
+    #[test]
+    fn a_polygon_is_one_entity_with_sharp_corners() {
+        let mut m = Model::default();
+        m.draw_polygon(&ring(DVec3::ZERO, 1.0, 6));
+        let one = m.edges().next().unwrap().0;
+        assert_eq!(m.curve_of(one).len(), 6);
+        // A curve of its own, next to it, does not join.
+        m.draw(&ring(dvec3(5., 0., 0.), 1.0, 8), true);
+        let f = m.edge_faces()[&one][0];
+        m.push_pull(f, 2.0).unwrap();
+        assert!(m.surfaces().is_empty());
+        let m = Model::from_json(&serde_json::to_string(&m).unwrap()).unwrap();
+        let groups = |m: &Model| {
+            let mut n: HashMap<u32, usize> = HashMap::new();
+            m.edges().filter(|(_, e)| e.group > 0).for_each(|(_, e)| *n.entry(e.group).or_default() += 1);
+            let mut v: Vec<usize> = n.into_values().collect();
+            v.sort_unstable();
+            v
+        };
+        assert_eq!(groups(&m), [6, 6, 8]);
+        // Standing apart, and joined to what is there.
+        for by in [20.0, 1.0] {
+            let mut n = m.clone();
+            n.append(&m, &DAffine3::from_translation(dvec3(0., by, 0.)));
+            assert!(groups(&n).len() == 6, "{by}: {:?}", groups(&n));
+        }
+        assert_eq!(m.edges().filter(|(_, e)| !e.curve && e.group == 0 && !e.soft).count(), 6);
     }
 }

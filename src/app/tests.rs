@@ -10,6 +10,8 @@ use tools::{Pointer, TOOLS};
 mod interaction;
 mod notes;
 mod organise;
+pub mod pictures;
+mod sides;
 
 impl App {
     pub fn headless() -> Self {

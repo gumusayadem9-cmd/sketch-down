@@ -96,14 +96,26 @@ pub fn parse_angle(text: &str) -> Option<f64> {
     v.is_finite().then_some(v.to_radians())
 }
 
+/// What the edges around a shape are.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Outline {
+    Lines,
+    /// One entity with sharp corners.
+    Polygon,
+    Curve,
+}
+
 /// Adds the shape to the model unless it is degenerate. Its size may be retyped.
-pub fn finish(app: &mut App, pts: &[DVec3], curve: bool) -> bool {
+pub fn finish(app: &mut App, pts: &[DVec3], kind: Outline) -> bool {
     app.lock = None;
     if newell(pts).length() < 1e-8 {
         return false;
     }
     let segs: Vec<_> = (0..pts.len()).map(|i| (pts[i], pts[(i + 1) % pts.len()])).collect();
-    app.edit(|m| m.draw(&segs, curve));
+    app.edit(|m| match kind {
+        Outline::Polygon => m.draw_polygon(&segs),
+        _ => m.draw(&segs, kind == Outline::Curve),
+    });
     app.offer_retype();
     true
 }

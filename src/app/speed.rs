@@ -281,7 +281,7 @@ fn ball(n: usize, r: f64) -> Model {
             for k in 0..l.len() {
                 edges.push(crate::model::NewEdge { ends: [l[k], l[(k + 1) % l.len()]], soft: true, curve: 0 });
             }
-            faces.push(crate::model::NewFace { loops: vec![l], n: crate::geom::newell(&at).normalize(), color: None });
+            faces.push(crate::model::NewFace { loops: vec![l], n: crate::geom::newell(&at).normalize(), color: Default::default() });
         }
     }
     Model::assemble(verts, edges, faces).unwrap()

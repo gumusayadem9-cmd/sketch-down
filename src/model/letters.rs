@@ -31,7 +31,7 @@ impl Model {
             }
             at.push(ids);
         }
-        let face = |loops: Vec<Vec<u32>>, n| Face { loops, n, color: None, hidden: 0, tag: 0 };
+        let face = |loops: Vec<Vec<u32>>, n| Face { loops, n, color: Default::default(), hidden: 0, tag: 0 };
         for (_, f) in flat.faces() {
             let on = |level: &HashMap<u32, u32>| f.loops.iter().map(|l| l.iter().map(|v| level[v]).collect()).collect::<Vec<Vec<u32>>>();
             self.faces.push(face(on(&at[at.len() - 1]), DVec3::Z));
@@ -105,7 +105,7 @@ fn region(contours: &[&Outline], filled: bool) -> (Model, HashSet<u32>) {
                 group += 1;
             }
             joined = o.curved[i];
-            m.with_pen(group, |m| m.insert_segment(a, b, false, o.curved[i]));
+            m.with_pen(if o.curved[i] { group } else { 0 }, |m| m.insert_segment(a, b, false, o.curved[i]));
         }
     }
     let ground = Plane::new(DVec3::ZERO, DVec3::Z);

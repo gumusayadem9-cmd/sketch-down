@@ -148,7 +148,7 @@ impl Model {
             let o = bounds[i].0;
             let six: f64 = tris[i].iter().map(|t| (t[0] - o).dot((t[1] - o).cross(t[2] - o))).sum();
             if (six > 0.0) != (depth % 2 == 0) {
-                shell.iter().for_each(|&f| m.reverse(f));
+                shell.iter().for_each(|&f| m.turn(f));
             }
         }
         Ok(m)
@@ -177,7 +177,7 @@ impl Model {
                     if seen.insert(g) {
                         shell.push(g);
                         if !agree {
-                            self.reverse(g);
+                            self.turn(g);
                         }
                     } else if !agree {
                         return None;
@@ -482,7 +482,7 @@ impl Cut {
                 let on = |pl: &Plane, p: &Part| p.loops.iter().flatten().all(|&v| pl.contains(self.graph.at(v)));
                 x.n.dot(y.n) > 0.9 && on(&pl[0], y) && on(&pl[1], x)
             };
-            let alike = Paint::joins(x.f.color, y.f.color, x.n) && x.f.hidden == y.f.hidden;
+            let alike = Paints::joins(x.f.color, y.f.color, x.n) && x.f.hidden == y.f.hidden;
             if one || x.r.solid != y.r.solid && alike && level() {
                 let (i, j) = (find(&mut root, i), find(&mut root, j));
                 root[i.max(j)] = i.min(j);
@@ -533,12 +533,12 @@ impl Cut {
                 Some(e)
             });
             let plain = Edge { a: k.0, b: k.1, soft: false, curve: false, group: 0, hidden: 0, tag: 0 };
-            let curve = src.iter().flatten().find(|e| e.curve);
+            let curve = src.iter().flatten().find(|e| e.curve || e.group > 0);
             // Smooth or hidden only as far as the faces beside it are still the ones it joined.
             let mut whole = src.iter().enumerate().filter(|(s, e)| e.is_some() && beside[k].iter().all(|b| b == s));
             let own = whole.next().and_then(|x| *x.1);
             Edge {
-                curve: curve.is_some(),
+                curve: curve.is_some_and(|e| e.curve),
                 group: curve.map_or(0, |e| e.group),
                 soft: own.is_some_and(|e| e.soft),
                 hidden: own.map_or(0, |e| e.hidden),

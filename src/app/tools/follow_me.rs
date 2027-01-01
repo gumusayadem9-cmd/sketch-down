@@ -8,6 +8,7 @@ use crate::app::selection::Parts;
 use crate::model::{Model, Path, SweepError};
 use crate::render::Item;
 use eframe::egui::{Color32, Painter, Stroke};
+use crate::geom::EPS;
 use glam::DVec3;
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -30,6 +31,8 @@ const RED: Color32 = Color32::from_rgb(225, 30, 40);
 #[derive(Default)]
 struct FollowMe {
     drag: Option<Drag>,
+    /// The face and the whole path of the last sweep, for typing how far to go.
+    last: Option<(u32, Path)>,
 }
 
 struct Drag {
@@ -40,6 +43,33 @@ struct Drag {
     path: Option<Path>,
     /// What came of it.
     result: Result<(), SweepError>,
+}
+
+/// The part of a path that is `len` long in the world; `None` when it is not that long.
+fn cut(app: &App, path: &Path, len: f64) -> Option<Path> {
+    let n = path.points.len();
+    let mut out = Path { points: vec![path.points[0]], ..Path::default() };
+    let mut left = len;
+    for (i, c) in path.curve.iter().enumerate() {
+        let (a, b) = (path.points[i], path.points[(i + 1) % n]);
+        let d = app.dist(a, b);
+        out.curve.push(*c);
+        if left < d - EPS {
+            out.points.push(a.lerp(b, left / d));
+            return Some(out);
+        }
+        left -= d;
+        if left <= EPS {
+            // All the way around is a closed path, not one that comes back.
+            return Some(if path.closed && i + 1 == path.curve.len() { path.clone() } else { Path { points: [out.points, vec![b]].concat(), ..out } });
+        }
+        out.points.push(b);
+    }
+    None
+}
+fn length(app: &App, path: &Path) -> f64 {
+    let n = path.points.len();
+    (0..path.curve.len()).map(|i| app.dist(path.points[i], path.points[(i + 1) % n])).sum()
 }
 
 fn explain(app: &App, e: SweepError) -> &'static str {
@@ -93,9 +123,16 @@ impl Drag {
                 }
             }
         }
-        self.path = self.walked(app, e, p);
+        // Before its far end the last edge only counts up to the pointer.
+        self.path = self.walked(|end| (!near(app, end, e, NEAR + 1.0)).then_some(p));
     }
-    fn walked(&self, app: &App, e: &Pointer, p: DVec3) -> Option<Path> {
+    /// What was gone over, to its end also when the last edge only was in part. Typed lengths
+    /// count along it.
+    fn whole(&self) -> Option<Path> {
+        self.walked(|_| None).or_else(|| self.path.clone())
+    }
+    /// The trail as a path. `stop` is given its far end, and may say where it ends instead.
+    fn walked(&self, stop: impl Fn(DVec3) -> Option<DVec3>) -> Option<Path> {
         let m = &self.still.doc.model;
         let ends = |i: u32| m.edge(i).map(|x| [x.a, x.b]);
         let first = ends(*self.trail.first()?)?;
@@ -118,10 +155,9 @@ impl Drag {
             let x = m.edge(i)?;
             v = x.a ^ x.b ^ v;
             let last = k + 1 == self.trail.len();
-            path.curve.push(x.group);
-            if last && !near(app, m.v(v), e, NEAR + 1.0) {
-                // The last edge only counts up to the pointer.
-                if app.dist(p, *path.points.last()?) < 1e-4 {
+            path.curve.push(if x.curve { x.group } else { 0 });
+            if let Some(p) = stop(m.v(v)).filter(|_| last) {
+                if p.distance(*path.points.last()?) < EPS {
                     path.curve.pop();
                 } else {
                     path.points.push(p);
@@ -197,6 +233,30 @@ fn draw_path(app: &App, p: &Painter, path: &Path) {
     }
 }
 
+impl FollowMe {
+    fn offer(&mut self, app: &mut App, profile: u32, path: Option<Path>) {
+        self.last = path.map(|p| (profile, p));
+        app.offer_retype();
+    }
+    /// Goes along a path as far as typed, and commits that.
+    fn go(&mut self, app: &mut App, profile: u32, path: &Path, text: &str) -> bool {
+        let Some(len) = app.unit.parse(text).filter(|l| *l > EPS) else { return false };
+        let Some(part) = cut(app, path, len) else {
+            app.note = format!("{}: {}", app.t("Yol bu kadar uzun değil", "The path is not that long"), app.unit.fmt(length(app, path)));
+            return false;
+        };
+        let (before, xf) = (app.doc.clone(), app.doc.xf());
+        if let Err(err) = app.doc.model.follow(profile, &part, &xf) {
+            app.note = explain(app, err).into();
+            app.restore(before);
+            return false;
+        }
+        app.commit(before);
+        self.offer(app, profile, Some(path.clone()));
+        true
+    }
+}
+
 impl Tool for FollowMe {
     fn hint(&self) -> (&'static str, &'static str) {
         if self.drag.is_none() {
@@ -206,15 +266,19 @@ impl Tool for FollowMe {
             )
         } else {
             (
-                "Kenarlar boyunca ilerle, bitirmek için tıkla · Alt: yüzeyin çevresini yol yap",
-                "Move along edges, click to finish · Alt: use the outline of a face as the path",
+                "Kenarlar boyunca ilerle, bitirmek için tıkla ya da uzunluk yaz · Alt: yüzeyin çevresini yol yap",
+                "Move along edges, click to finish or type a length · Alt: use the outline of a face as the path",
             )
         }
     }
     fn press(&mut self, app: &mut App, e: &Pointer) {
         if let Some(d) = self.drag.take() {
             match d.result {
-                Ok(()) => app.commit(d.still.doc),
+                Ok(()) => {
+                    let whole = d.whole();
+                    app.commit(d.still.doc);
+                    self.offer(app, d.profile, whole);
+                }
                 Err(err) => {
                     app.note = explain(app, err).into();
                     app.restore(d.still.doc);
@@ -229,8 +293,11 @@ impl Tool for FollowMe {
             return;
         };
         let (before, xf) = (app.doc.clone(), app.doc.xf());
-        match path.and_then(|p| app.doc.model.follow(profile, &p, &xf)) {
-            Ok(()) => app.commit(before),
+        match path.and_then(|p| app.doc.model.follow(profile, &p, &xf).map(|()| p)) {
+            Ok(p) => {
+                app.commit(before);
+                self.offer(app, profile, Some(p));
+            }
             Err(err) => app.note = explain(app, err).into(),
         }
     }
@@ -253,10 +320,31 @@ impl Tool for FollowMe {
             d.preview(app);
         }
     }
+    fn typed(&mut self, app: &mut App, text: &str, _: &Pointer) -> bool {
+        let Some(d) = self.drag.take() else { return false };
+        let Some(whole) = d.whole() else {
+            self.drag = Some(d);
+            return false;
+        };
+        app.restore(d.still.doc.clone());
+        let done = self.go(app, d.profile, &whole, text);
+        if !done {
+            self.drag = Some(d);
+            self.drag.iter_mut().for_each(|d| d.preview(app));
+        }
+        done
+    }
+    fn retyped(&mut self, app: &mut App, text: &str) -> bool {
+        let Some((profile, path)) = self.last.clone() else { return false };
+        self.go(app, profile, &path, text)
+    }
     fn cancel(&mut self, app: &mut App) {
         if let Some(d) = self.drag.take() {
             app.restore(d.still.doc);
         }
+    }
+    fn measure(&self) -> (&'static str, &'static str) {
+        ("Uzunluk", "Length")
     }
     fn busy(&self) -> bool {
         self.drag.is_some()
@@ -270,8 +358,9 @@ impl Tool for FollowMe {
         };
         if let Some(path) = &d.path {
             draw_path(app, p, path);
-            if let Err(err) = d.result {
-                app.tip(p, e, explain(app, err));
+            match d.result {
+                Ok(()) => app.measured(p, e, &app.unit.fmt(length(app, path))),
+                Err(err) => app.tip(p, e, explain(app, err)),
             }
         }
     }

@@ -42,7 +42,14 @@ fn run(path: Option<std::path::PathBuf>, settings: Settings, multisampling: u16)
     eframe::run_native("sketch-down", options, Box::new(|cc| Ok(Box::new(app::App::new(cc, path, settings)?))))
 }
 
+/// Limits the memory of the process that reads SketchUp files; otherwise the system's own.
+#[global_allocator]
+static ALLOCATOR: import::skp::worker::Bounded = import::skp::worker::Bounded;
+
 fn main() -> eframe::Result {
+    if import::skp::worker::serve(std::env::args_os().skip(1)) {
+        return Ok(());
+    }
     let path = std::env::args_os().nth(1).map(std::path::PathBuf::from);
     let settings = Settings::load();
     match run(path.clone(), settings.clone(), 4) {

@@ -1,9 +1,10 @@
 //! What is selected: its name, size and properties, and the size of the model. All in world units.
 
 use crate::app::App;
+use crate::app::history::Ongoing;
 use crate::app::selection::Parts;
 use crate::app::ui::side::Section;
-use super::tags;
+use super::{materials, tags};
 use crate::note::What;
 use crate::render::Item;
 use eframe::egui::{TextEdit, Ui};
@@ -19,6 +20,9 @@ fn show(app: &mut App, ui: &mut Ui) {
         }
         names(app, ui);
         sizes(app, ui);
+        if !app.selected_faces().is_empty() {
+            materials::sides(app, ui);
+        }
         ui.horizontal(|ui| {
             ui.label(app.t("Etiket", "Tag"));
             tags::choose(app, ui);
@@ -107,11 +111,12 @@ fn names(app: &mut App, ui: &mut Ui) {
     let Some(def) = app.doc.insts.get(i as usize).map(|x| x.def) else { return };
     let mut name = app.doc.name(def).to_owned();
     ui.label(if app.doc.is_component(def) { app.t("Bileşen", "Component") } else { app.t("Grup", "Group") });
-    if ui.add(TextEdit::singleline(&mut name).desired_width(f32::INFINITY)).changed() {
-        app.doc.rename(def, name);
-        app.unsaved_change();
-        // Repeating the last operation would bring the old name back.
-        app.retypable = false;
+    let r = ui.add(TextEdit::singleline(&mut name).desired_width(f32::INFINITY));
+    if r.gained_focus() {
+        app.ongoing = None;
+    }
+    if r.changed() {
+        app.edit_on(Ongoing::Name(def), |d| d.rename(def, name));
     }
     let n = app.doc.count(def);
     if n > 1 {

@@ -5,7 +5,7 @@
 use super::{Progress, Raw, RawDef, RawMaterial, Trouble, Up, sound};
 use crate::doc::{Doc, NewDef};
 use crate::geom::{Basis, EPS, inside, newell, triangulate};
-use crate::material::{self, Material, Materials, Paint, Picture, Texture, Uv};
+use crate::material::{self, Material, Materials, Paint, Paints, Picture, Texture, Uv};
 use crate::model::{Model, NewEdge, NewFace};
 use glam::{DAffine3, DMat3, DVec2, DVec3};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -120,9 +120,9 @@ pub fn build(mut raw: Raw, o: &Options, p: &Progress) -> Result<(Doc, Report), T
     Ok((doc, report))
 }
 
-type Paints = (Vec<Option<Paint>>, Materials, HashMap<u32, DVec2>);
+type Found = (Vec<Option<Paint>>, Materials, HashMap<u32, DVec2>);
 
-fn paints(list: Vec<RawMaterial>, raw: &Raw, unit: f64, p: &Progress, report: &mut Report) -> Result<Paints, Trouble> {
+fn paints(list: Vec<RawMaterial>, raw: &Raw, unit: f64, p: &Progress, report: &mut Report) -> Result<Found, Trouble> {
     // How large one copy of a picture is on the first face that shows it.
     let mut sizes: HashMap<u32, DVec2> = HashMap::new();
     for d in &raw.defs {
@@ -194,7 +194,7 @@ fn lay(verts: &[DVec3], l: &[u32], uv: &[DVec2], size: DVec2) -> Option<Uv> {
 struct Part {
     loops: Vec<Vec<u32>>,
     n: DVec3,
-    color: Option<Paint>,
+    color: Paints,
 }
 
 struct Work<'a> {
@@ -244,13 +244,18 @@ impl Work<'_> {
                 key.sort_unstable();
                 match seen.get(&key) {
                     Some(&k) => {
-                        // Written once more for the other side; one of them may be the painted one.
-                        faces[k].color = faces[k].color.or(color);
+                        // Written once more: the other way round for the back, or by mistake.
+                        let old = &mut faces[k];
+                        if n.dot(old.n) < 0.0 {
+                            old.color.back = color;
+                        } else {
+                            old.color = old.color.or(color);
+                        }
                         report.dropped += 1;
                     }
                     None => {
                         seen.insert(key, faces.len());
-                        faces.push(Part { loops, n, color });
+                        faces.push(Part { loops, n, color: color.into() });
                     }
                 }
             }
@@ -349,7 +354,11 @@ impl Work<'_> {
     }
     /// The same paint, with the picture running on from one to the other.
     fn alike(&self, a: &Part, b: &Part, verts: &[DVec3]) -> bool {
-        let (Some(x), Some(y)) = (a.color, b.color) else { return a.color == b.color };
+        let side = |x: Option<Paint>, y: Option<Paint>| self.alike_on(x, y, b, verts);
+        side(a.color.front, b.color.front) && side(a.color.back, b.color.back)
+    }
+    fn alike_on(&self, x: Option<Paint>, y: Option<Paint>, b: &Part, verts: &[DVec3]) -> bool {
+        let (Some(x), Some(y)) = (x, y) else { return x == y };
         if x.bare() != y.bare() {
             return false;
         }
@@ -511,6 +520,7 @@ fn orient(faces: &mut [Part], verts: &[DVec3], report: &mut Report) {
     for (f, _) in faces.iter_mut().zip(flip).filter(|(_, t)| *t == Some(true)) {
         f.loops.iter_mut().for_each(|l| l.reverse());
         f.n = -f.n;
+        f.color = f.color.turned();
         report.turned += 1;
     }
 }

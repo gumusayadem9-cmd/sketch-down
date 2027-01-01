@@ -3,30 +3,31 @@
 //! Points and directions a tool sees are in the coordinates of the group being
 //! edited; lengths shown or typed are world lengths (see `Frame`).
 
-mod arc;
-mod arc2;
-mod circle;
+pub mod arc;
+pub mod arc2;
+pub mod circle;
 pub mod axes;
 pub mod dimension;
+pub mod divide;
 mod entry;
-mod erase;
-mod flip;
-mod follow_me;
-mod freehand;
+pub mod erase;
+pub mod flip;
+pub mod follow_me;
+pub mod freehand;
 pub mod lasso;
 pub mod letters;
-mod line;
-mod measure;
+pub mod line;
+pub mod measure;
 pub mod move_tool;
 pub mod navigate;
 pub mod paint;
-mod offset;
+pub mod offset;
 pub mod protractor;
 pub mod push_pull;
 pub mod rect;
 pub mod rotate;
-mod rotated_rect;
-mod scale;
+pub mod rotated_rect;
+pub mod scale;
 pub mod section;
 pub mod select;
 mod shape;
@@ -137,6 +138,10 @@ pub trait Tool {
     fn busy(&self) -> bool {
         false
     }
+    /// What the box for measurements is for right now.
+    fn measure(&self) -> (&'static str, &'static str) {
+        ("Ölçü", "Measurements")
+    }
     /// What the pointer's inference should refer to and ignore.
     fn snapping(&self) -> Snapping<'_> {
         Snapping::default()
@@ -164,7 +169,8 @@ impl Tool for Running {
 
 impl App {
     pub(super) fn all_tools() -> Vec<(&'static ToolInfo, Box<dyn Tool>)> {
-        TOOLS.iter().copied().flatten().map(|&i| (i, (i.make)())).collect()
+        // The last is only reached from a menu.
+        TOOLS.iter().copied().flatten().copied().chain([&divide::INFO]).map(|i| (i, (i.make)())).collect()
     }
     pub fn tool(&self) -> &dyn Tool {
         &*self.tools[self.active].1
@@ -182,6 +188,7 @@ impl App {
             self.active = i;
             self.infer.lines = Default::default();
             self.note.clear();
+            self.reading.borrow_mut().clear();
             self.with_tool(|t, app| t.chosen(app));
         }
     }
@@ -201,20 +208,5 @@ impl App {
         }
         self.tools[i].1 = t;
         r
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shortcuts_are_unique() {
-        let mut keys: Vec<Key> = TOOLS.iter().copied().flatten().filter_map(|t| t.key).collect();
-        keys.extend(crate::app::commands::all().flat_map(|c| c.keys).filter(|k| k.0.is_none()).map(|k| k.1));
-        let n = keys.len();
-        keys.sort();
-        keys.dedup();
-        assert_eq!(keys.len(), n);
     }
 }

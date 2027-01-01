@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use crate::app::organise::Naming;
-use crate::app::ui::rows::{COLOURS, EYE, FOLDER, PLUS, SHUT, button, mark, name_field};
+use crate::app::ui::rows::{COLOURS, EYE, FOLDER, NO_PEN, PEN, PLUS, SHUT, button, mark, name_field};
 use crate::app::ui::side::Section;
 use eframe::egui::{Button, Ui};
 
@@ -31,6 +31,14 @@ fn show(app: &mut App, ui: &mut Ui) {
         ui.weak(app.t("Etiketler, bir arada gizlenip gösterilecek şeyleri işaretler", "Tags mark what is to be shown and hidden together"));
         return;
     }
+    if !app.doc.tags.list.is_empty() {
+        ui.horizontal(|ui| {
+            // Under the others: an eye and a colour take this much.
+            ui.add_space(18.0 + 20.0 + 2.0 * ui.spacing().item_spacing.x);
+            pen(ui, app, 0);
+            ui.label(app.t("Etiketsiz", "Untagged"));
+        });
+    }
     let tags = app.doc.tags.clone();
     for f in &tags.folders {
         ui.horizontal(|ui| {
@@ -58,13 +66,26 @@ fn tag(ui: &mut Ui, app: &mut App, id: u32) {
         let mut c = t.color;
         let swatch = ui.scope(|ui| {
             ui.spacing_mut().interact_size.x = 20.0;
-            ui.color_edit_button_srgb(&mut c).changed()
+            ui.color_edit_button_srgb(&mut c)
         });
-        if swatch.inner {
+        if swatch.inner.clicked() {
+            app.ongoing = None;
+        }
+        if swatch.inner.changed() {
             app.colour_tag(id, c);
         }
+        pen(ui, app, id);
         name(ui, app, Naming::Tag(id), &t.name);
     });
+}
+
+/// Shows and chooses which tag new things get.
+fn pen(ui: &mut Ui, app: &mut App, id: u32) {
+    let on = app.current_tag() == id;
+    let tip = if on { app.t("Yeni çizilenler bu etiketi alır", "New things get this tag") } else { app.t("Yeni çizilenlere bunu ver", "Give this to new things") };
+    if mark(ui, on, if on { PEN } else { NO_PEN }, tip).clicked() && !on {
+        app.draw_on(id);
+    }
 }
 
 fn name(ui: &mut Ui, app: &mut App, what: Naming, text: &str) {
@@ -94,6 +115,9 @@ fn menu(ui: &mut Ui, app: &mut App, what: Naming, text: &str) {
         clicked
     };
     if let Naming::Tag(id) = what {
+        if item(app, app.current_tag() != id, "Yeni çizilenlere ver", "Use for new things") {
+            app.draw_on(id);
+        }
         if item(app, !app.sel.is_empty(), "Seçime ata", "Assign to the selection") {
             app.tag_selection(id);
         }

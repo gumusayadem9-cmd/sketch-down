@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::app::ui::side::Section;
 use crate::material::{Material, Paint, stock};
 use crate::units::Units;
-use eframe::egui::{Button, Color32, DragValue, Popup, Rect, Response, Sense, Slider, Stroke, StrokeKind, TextEdit, TextureHandle, Ui, pos2, vec2};
+use eframe::egui::{Align2, Button, Color32, DragValue, FontId, Popup, Rect, Response, Sense, Slider, Stroke, StrokeKind, TextEdit, TextureHandle, Ui, pos2, vec2};
 use std::sync::Arc;
 
 pub static SECTION: Section = Section { tr: "Malzemeler", en: "Materials", visible: |_| true, show };
@@ -114,6 +114,33 @@ fn show(app: &mut App, ui: &mut Ui) {
 
 fn hex(c: [u8; 3]) -> String {
     format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2])
+}
+
+/// What the selected faces have in front and behind; a click paints that side.
+pub fn sides(app: &mut App, ui: &mut Ui) {
+    let (m, faces) = (&app.doc.model, app.selected_faces());
+    let on = |back: bool| {
+        let mut all = faces.iter().filter_map(|f| m.face(*f)).map(|f| f.color.on(back).map(Paint::bare));
+        let first = all.next().flatten();
+        (first, all.all(|c| c == first))
+    };
+    let found = [on(false), on(true)];
+    ui.horizontal(|ui| {
+        for ((paint, same), back) in found.into_iter().zip([false, true]) {
+            let (rect, r) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+            let style = app.look.style;
+            let l = paint.map_or(Look { rgb: if back { style.back } else { style.front }, alpha: 255, image: None }, |p| look(app, ui, p));
+            if same {
+                draw(ui, rect, &l, false);
+            } else {
+                ui.painter_at(rect).text(rect.center(), Align2::CENTER_CENTER, "?", FontId::proportional(14.0), ui.visuals().weak_text_color());
+            }
+            if r.on_hover_text(app.t("Bu yanı seçili malzemeyle boya", "Paint this side with the chosen material")).clicked() {
+                app.paint_selected(back);
+            }
+            ui.label(if back { app.t("Arka", "Back") } else { app.t("Ön", "Front") });
+        }
+    });
 }
 
 /// What is being painted with, and its details.

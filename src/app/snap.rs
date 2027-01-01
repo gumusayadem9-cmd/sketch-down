@@ -26,7 +26,9 @@ pub const AXIS_COLORS: [Color32; 3] =
 pub enum Kind {
     End,
     Mid,
-    /// Centre of a circle or arc whose rim was hovered before.
+    /// Half way along an arc.
+    ArcMid,
+    /// Centre of a circle, arc or polygon whose rim was hovered before.
     Center,
     /// Where an edge crosses another edge or a face.
     Cross,
@@ -49,6 +51,8 @@ pub enum Rel {
     Extension,
     /// At right angles to a face.
     Normal,
+    /// Touches a circle or arc.
+    Tangent,
     /// Towards a point, kept with Shift.
     Through,
 }
@@ -61,7 +65,7 @@ impl Kind {
     }
     /// One particular point of the geometry.
     pub fn point(self) -> bool {
-        matches!(self, Kind::End | Kind::Mid | Kind::Center | Kind::Cross)
+        matches!(self, Kind::End | Kind::Mid | Kind::ArcMid | Kind::Center | Kind::Cross)
     }
 }
 
@@ -86,10 +90,12 @@ pub struct Via {
     pub under: Option<[DVec3; 2]>,
     /// The active face it is on or refers to.
     pub face: Option<u32>,
-    /// Points hovered before that it is in line with, and the axis along which.
+    /// Points hovered before that it is in line with, and the axis along which, or `infer::ALONG`.
     pub from: [Option<(DVec3, usize)>; 2],
     /// The line it is on, as a point and a direction.
     pub rail: Option<(DVec3, DVec3)>,
+    /// The one of the round things hovered before that it touches.
+    pub rim: Option<usize>,
     /// It is on a guide or an axis.
     pub guide: Option<Guide>,
     /// The line or plane is locked.
@@ -193,7 +199,8 @@ impl App {
     pub fn edge_at(&self, pos: Pos2) -> Option<Item> {
         let ctx = Snapping::default();
         let probe = Probe::new(self, pos, &ctx);
-        let mut near = probe.edges.iter().filter(|e| e.d < 7.0).take(8);
+        // What cannot be picked must not keep what lies next to it from being so.
+        let mut near = probe.edges.iter().filter(|e| e.d < 7.0 && e.owner != Some(Item::Outside)).take(8);
         near.find(|e| !probe.covered(e.at)).map(|e| e.owner.unwrap_or(Item::Edge(e.id)))
     }
     pub fn surface_at(&self, pos: Pos2) -> Option<Item> {
@@ -263,12 +270,22 @@ impl App {
             }
             None => {}
         }
-        if let Some(s) = base.point {
+        if let Some(mut s) = base.point {
+            if let Some(a) = ctx.anchor.filter(|a| ctx.axes && self.infer.relations() && a.distance(s.p) > EPS) {
+                let touching = self.tangents(a).into_iter().find(|(r, t)| t.distance(s.p) < EPS || r.foot(&self.frame(), s.p).distance(s.p) < EPS);
+                s.via.rim = touching.and_then(|(r, _)| r.via.rim);
+            }
             return Snap { n: base.n, ..s };
         }
         let guided = |rails: Vec<(Rail, f32)>| {
             let near = rails.into_iter().filter_map(|(r, bias)| {
                 let p = r.o + r.d * self.along_line(pos, r.o, r.d)?;
+                // Where there still is an edge, nothing is continued.
+                if let (Kind::Along(Rel::Extension), Some([a, b])) = (r.kind, r.via.edge)
+                    && (p - a).dot(p - b) < 0.0
+                {
+                    return None;
+                }
                 Some((probe.near(self.frame().world(p), 9.0)? + bias, r, p))
             });
             let (_, r, p) = near.min_by(|x, y| x.0.total_cmp(&y.0))?;
@@ -317,6 +334,8 @@ struct Near {
     owner: Option<Item>,
     a: DVec3,
     b: DVec3,
+    /// Part of a curve.
+    curve: bool,
     /// The point of it that is under the pointer.
     at: DVec3,
     guide: Option<Guide>,
@@ -373,7 +392,7 @@ impl<'a> Probe<'a> {
     fn collect(&mut self) {
         let (app, ctx, m) = (self.app, self.ctx, &self.app.doc.model);
         let mut edges = vec![];
-        let mut add = |id, owner: Option<Item>, a: DVec3, b: DVec3, guide: Option<Guide>| {
+        let mut add = |id, owner: Option<Item>, a: DVec3, b: DVec3, curve: bool, guide: Option<Guide>| {
             if !self.touches((a + b) * 0.5, a.distance(b) * 0.5) {
                 return;
             }
@@ -390,19 +409,19 @@ impl<'a> Probe<'a> {
             if !held {
                 let len = a.distance(b);
                 let s = app.ray(on).closest_on_line(a, (b - a) / len).unwrap_or(0.0);
-                edges.push(Near { d, id, owner, a, b, at: a + (b - a) / len * s.clamp(0.0, len), guide });
+                edges.push(Near { d, id, owner, a, b, curve, at: a + (b - a) / len * s.clamp(0.0, len), guide });
             }
         };
-        app.scene.own_edges.iter().for_each(|e| add(e.0, None, e.1, e.2, None));
+        app.scene.own_edges.iter().for_each(|e| add(e.0, None, e.1, e.2, m.edge(e.0).is_some_and(|e| e.curve), None));
         for s in [&app.scene, &app.rest] {
-            s.edges.iter().for_each(|e| add(0, Some(e.0), e.1, e.2, None));
-            s.guides.iter().for_each(|e| add(0, Some(e.0), e.1, e.2, Some(Guide::Line)));
+            s.edges.iter().for_each(|e| add(0, Some(e.0), e.1, e.2, e.3, None));
+            s.guides.iter().for_each(|e| add(0, Some(e.0), e.1, e.2, false, Some(Guide::Line)));
         }
         if ctx.on_axes {
             let (o, xf) = (self.f.world(DVec3::ZERO), self.f.guides());
             for (i, a) in AXES.into_iter().enumerate() {
                 let d = xf.transform_vector3(a) * 1000.0;
-                add(u32::MAX, None, o - d, o + d, Some(Guide::Axis(i)));
+                add(u32::MAX, None, o - d, o + d, false, Some(Guide::Axis(i)));
             }
         }
         edges.sort_by(|a, b| a.d.total_cmp(&b.d));
@@ -566,7 +585,8 @@ impl Base {
         });
         let start = hit.zip(n).filter(|_| q.ctx.anchor.is_none());
         let surface = start.map(|(h, n)| Plane::new(f.local(q.ray.at(h.t)), n));
-        Self { hit, n, surface, point: Self::point(q, app, f), edge: Self::edge(q) }
+        let point = Self::arc_middle(q, app, f, Self::point(q, app, f));
+        Self { hit, n, surface, point, edge: Self::edge(q) }
     }
     /// The surface's normal, unless something is about to start next to the surface.
     fn n_at(&self, p: DVec3) -> Option<DVec3> {
@@ -626,9 +646,24 @@ impl Base {
         if let Some(s) = closest_visible(mids.collect()) {
             return Some(s);
         }
-        let centres = app.infer.centres.iter().filter_map(|c| Some((q.near(*c, 10.0)?, *c)));
+        let centres = app.infer.rims.iter().filter_map(|r| Some((q.near(r.centre, 10.0)?, r.centre)));
         let (_, c) = centres.min_by(|x, y| x.0.total_cmp(&y.0))?;
         Some(snap(f.local(c), Kind::Center, None, None))
+    }
+    /// The middle of the arc under the pointer, where that is at least as close as what was found.
+    /// It is a corner or the middle of a segment of it as a rule, but means more.
+    fn arc_middle(q: &Probe, app: &App, f: &Frame, found: Option<Snap>) -> Option<Snap> {
+        let e = q.edges.iter().filter(|e| e.d < 10.0).take(8).find(|e| e.curve && e.guide.is_none());
+        let middle = e.and_then(|e| Some((e.owner, app.rim_through([e.a, e.b])?.middle()?)));
+        let Some((owner, p)) = middle else { return found };
+        let on = q.near(p, 10.0).filter(|_| !q.covered(p));
+        let Some(d) = on else { return found };
+        match found {
+            Some(s) if q.near(f.world(s.p), 100.0).is_some_and(|x| x < d - 0.5) => found,
+            // As exact as what is there.
+            Some(s) if f.world(s.p).distance(p) < EPS => Some(Snap { kind: Kind::ArcMid, ..s }),
+            _ => Some(Snap { p: f.local(p), kind: Kind::ArcMid, n: None, via: Via { owner, ..Via::default() } }),
+        }
     }
     fn edge(q: &Probe) -> Option<Snap> {
         let e = q.edges.iter().filter(|e| e.d < 8.0).take(8).find(|e| !q.covered(e.at))?;

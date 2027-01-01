@@ -7,6 +7,7 @@
 mod beside;
 mod build;
 mod corner;
+mod edges;
 pub mod cross;
 mod letters;
 mod push;
@@ -14,6 +15,7 @@ mod push;
 pub mod same;
 mod settle;
 mod skin;
+mod smooth;
 pub mod solid;
 mod store;
 mod tagged;
@@ -25,7 +27,7 @@ pub use sweep::{Path, SweepError};
 
 use crate::frame::mirrored;
 use crate::geom::*;
-use crate::material::Paint;
+use crate::material::{Paint, Paints};
 use crate::quick::{Boxes, Map, Marks, Spots};
 use beside::Kept;
 use glam::{DAffine3, DMat3, DVec2, DVec3};
@@ -35,6 +37,8 @@ use std::sync::Arc;
 use store::Store;
 
 mod entity;
+#[cfg(test)]
+pub mod fuzz;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Edge {
@@ -46,7 +50,8 @@ pub struct Edge {
     /// Segment of a curve; extruding it yields soft edges.
     #[serde(default)]
     pub curve: bool,
-    /// Segments with the same number are one curve; 0 for edges that are on their own.
+    /// Edges with the same number are one entity, a curve or, without `curve`, a polygon;
+    /// 0 for edges that are on their own.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub group: u32,
     /// 0 while visible, else when it was hidden: later ones have higher numbers.
@@ -74,7 +79,7 @@ pub struct Face {
     pub loops: Vec<Vec<u32>>,
     pub n: DVec3,
     #[serde(default)]
-    pub color: Option<Paint>,
+    pub color: Paints,
     /// Like `Edge::hidden`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub hidden: u32,
@@ -95,9 +100,12 @@ pub struct Model {
     /// The part of the model an operation is at work in.
     #[serde(skip)]
     near: Option<Box<Near>>,
-    /// Curve that edges added with `curve` set belong to, see `with_pen`.
+    /// The curve that added edges belong to, see `with_pen`.
     #[serde(skip)]
     pen: u32,
+    /// Tag that new edges and faces get.
+    #[serde(skip)]
+    pub ink: u32,
     /// What vertices that vanished by welding have become, for the dimensions that hold on to them.
     #[serde(skip)]
     welded: HashMap<u32, u32>,
@@ -117,7 +125,7 @@ struct Near {
 struct Patch {
     loops: Vec<Vec<DVec3>>,
     n: DVec3,
-    color: Option<Paint>,
+    color: Paints,
     /// Union with existing faces instead of toggling them.
     union: bool,
 }
@@ -275,7 +283,9 @@ impl Model {
     /// Checks a deserialised model and restores its index.
     pub fn validated(self) -> Result<Self, String> {
         let mut m = self;
-        let ok = |v: &u32| m.verts.get(*v as usize).is_some_and(|p| p.is_finite());
+        // Far beyond what typing can reach, yet sums and products of such numbers stay finite.
+        let sound = |p: &DVec3| p.is_finite() && p.abs().max_element() < 1e60;
+        let ok = |v: &u32| m.verts.get(*v as usize).is_some_and(sound);
         for (_, e) in m.edges() {
             if !ok(&e.a) || !ok(&e.b) || e.a == e.b {
                 return Err("invalid edge".into());
@@ -374,7 +384,7 @@ impl Model {
         if let Some(&e) = self.lookup.get(&key(a, b)) {
             return e;
         }
-        let i = self.edges.push(Edge { a, b, soft, curve, group: if curve { self.pen } else { 0 }, hidden: 0, tag: 0 });
+        let i = self.edges.push(Edge { a, b, soft, curve, group: self.pen, hidden: 0, tag: self.ink });
         Arc::make_mut(&mut self.lookup).insert(key(a, b), i);
         self.near.iter_mut().for_each(|n| n.edges.push(i));
         i
@@ -503,10 +513,11 @@ impl Model {
         struct Old {
             id: u32,
             loops: Vec<Vec<DVec2>>,
-            key: Vec<u32>,
+            key: Vec<(u32, u32)>,
         }
+        // By sides, not corners: a cut from a hole to the rim changes the face but not its corners.
         let loop_key = |l: &[Vec<u32>]| {
-            let mut k: Vec<u32> = l.iter().flatten().copied().collect();
+            let mut k: Vec<(u32, u32)> = l.iter().flat_map(|l| (0..l.len()).map(|i| key(l[i], l[(i + 1) % l.len()]))).collect();
             k.sort_unstable();
             k
         };
@@ -547,7 +558,8 @@ impl Model {
                     if !sheets.contains(&o.id) {
                         continue;
                     }
-                    (p.n, p.color.or(self.face(o.id).unwrap().color), 0, 0)
+                    let old = self.face(o.id).unwrap();
+                    (p.n, p.color.or(if old.n.dot(p.n) < 0.0 { old.color.turned() } else { old.color }), 0, self.ink)
                 }
                 (Some(o), _) => {
                     if !keep.contains(&o.id) && o.key == loop_key(&loops) {
@@ -557,7 +569,7 @@ impl Model {
                     let f = self.face(o.id).unwrap();
                     (f.n, f.color, f.hidden, f.tag)
                 }
-                (None, Some(p)) => (p.n, p.color, 0, 0),
+                (None, Some(p)) => (p.n, p.color, 0, self.ink),
                 (None, None) => {
                     let l = &loops[0];
                     let touches = (0..l.len()).any(|i| fresh.contains(&self.lookup[&key(l[i], l[(i + 1) % l.len()])]));
@@ -566,7 +578,7 @@ impl Model {
                     }
                     // Fresh faces look up when they can.
                     let up = if plane.n.z.abs() > 1e-6 { plane.n.z } else { -plane.n.y - plane.n.x * 1e-3 };
-                    (if up < 0.0 { -plane.n } else { plane.n }, None, 0, 0)
+                    (if up < 0.0 { -plane.n } else { plane.n }, Paints::default(), 0, self.ink)
                 }
             };
             let mut loops = loops;
@@ -642,6 +654,12 @@ impl Model {
 
     /// Merges a transformed copy of another model in, splitting and joining wherever the two touch.
     pub fn append(&mut self, other: &Model, xf: &DAffine3) {
+        // What it brings has tags of its own, or none.
+        let ink = std::mem::take(&mut self.ink);
+        self.add_all(other, xf);
+        self.ink = ink;
+    }
+    fn add_all(&mut self, other: &Model, xf: &DAffine3) {
         let mut other = other.clone();
         let all: HashSet<u32> = other.verts().map(|v| v.0).collect();
         other.transform(&all, xf);
@@ -757,6 +775,12 @@ impl Model {
         }
     }
 
+    /// Draws a closed outline that is one entity like a curve, but whose corners stay sharp.
+    pub fn draw_polygon(&mut self, segs: &[(DVec3, DVec3)]) {
+        let g = self.next_group();
+        self.with_pen(g, |m| m.draw(segs, false));
+    }
+
     /// Removes edges. Coplanar neighbours merge, other adjacent faces disappear.
     pub fn erase_edges(&mut self, ids: &HashSet<u32>) {
         if ids.is_empty() {
@@ -800,9 +824,16 @@ impl Model {
         self.sweep_orphans();
     }
 
+    /// Paints both sides of a face.
+    #[cfg(test)]
     pub fn paint(&mut self, id: u32, color: Option<Paint>) {
         if let Some(f) = self.faces.get_mut(id as usize) {
-            f.color = color;
+            f.color = color.into();
+        }
+    }
+    pub fn paint_side(&mut self, id: u32, back: bool, color: Option<Paint>) {
+        if let Some(f) = self.faces.get_mut(id as usize) {
+            *f.color.on_mut(back) = color;
         }
     }
 
@@ -810,6 +841,13 @@ impl Model {
         if let Some(f) = self.faces.get_mut(id as usize) {
             f.n = -f.n;
             f.loops.iter_mut().for_each(|l| l.reverse());
+        }
+    }
+    /// The same, with each side keeping its looks.
+    fn turn(&mut self, id: u32) {
+        self.reverse(id);
+        if let Some(f) = self.faces.get_mut(id as usize) {
+            f.color = f.color.turned();
         }
     }
 
@@ -895,7 +933,7 @@ impl Model {
         let held = Marks::of(self.verts.len(), ids);
         self.verts.change(|i, _| held.contains(&i), |_, p| *p = xf.transform_point3(*p));
         let whole = |f: &Face| f.loops.iter().flatten().all(|v| held.contains(v));
-        self.faces.change(|_, f| f.color.is_some_and(|c| c.uv().is_some()) && whole(f), |_, f| f.color = f.color.map(|c| c.moved(xf)));
+        self.faces.change(|_, f| f.color.any().any(|c| c.uv().is_some()) && whole(f), |_, f| f.color = f.color.map(|c| Some(c.moved(xf))));
         if mirrored(xf) {
             // Contours run around the outward normal; mirroring turns them the other way.
             self.faces.change(|_, f| whole(f), |_, f| f.loops.iter_mut().for_each(|l| l.reverse()));
@@ -938,7 +976,13 @@ impl Model {
             let n = n.normalize();
             let pl = Plane::new(self.v(f.loops[0][0]), n);
             if f.loops.iter().flatten().all(|&v| pl.contains(self.v(v))) {
-                if f.n != n {
+                // A hole mirrored without the rest of its face still runs against the contour.
+                let wrong: Vec<usize> = (1..f.loops.len()).filter(|k| self.newell(&f.loops[*k]).dot(n) > 0.0).collect();
+                if !wrong.is_empty() {
+                    let f = self.faces.get_mut(i).unwrap();
+                    f.n = n;
+                    wrong.into_iter().for_each(|k| f.loops[k].reverse());
+                } else if f.n != n {
                     // Which faces there are beside each edge stays as it was.
                     self.faces.touch_up(i, |f| f.n = n);
                 }
@@ -1391,6 +1435,21 @@ mod tests {
         let before = count(&m);
         m.append(&cube(), &DAffine3::IDENTITY);
         assert_eq!(count(&m), before);
+    }
+
+    #[test]
+    fn mirroring_a_hole_alone_keeps_it_a_hole() {
+        let mut m = cube();
+        rect(&mut m, 0.5, 0.5, 1.5, 1., 2.);
+        let window = look(&m, p(1., 0.7, 9.), p(1., 0.7, 2.));
+        m.push_pull(window, -1.);
+        solid(&m, 7.5);
+        let hole: HashSet<u32> = m.verts().filter(|(_, v)| v.x > 0.1 && v.x < 1.9).map(|v| v.0).collect();
+        m.transform(&hole, &DAffine3::from_cols_array(&[-1., 0., 0., 0., 1., 0., 0., 0., 1., 2., 0., 0.]));
+        let top = look(&m, p(0.2, 0.2, 9.), p(0.2, 0.2, 2.));
+        assert!((m.area(m.face(top).unwrap()) - 3.5).abs() < 1e-9, "{}", m.area(m.face(top).unwrap()));
+        m.push_pull(top, 1.);
+        solid(&m, 11.);
     }
 
     #[test]

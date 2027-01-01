@@ -232,6 +232,7 @@ impl Model {
             ids.iter_mut().for_each(|l| l.reverse());
         }
         let ef = self.edge_faces();
+        let lines: Vec<(DVec3, DVec3)> = self.edges().filter(|(i, _)| !ef.contains_key(i)).map(|(_, e)| (self.v(e.a), self.v(e.b))).collect();
         // A line that divides a wall right up to the face goes on dividing it.
         let divided: HashSet<u32> = if grows {
             let own = Marks::of(self.verts.len(), f.loops.iter().flatten());
@@ -245,6 +246,12 @@ impl Model {
         } else {
             HashSet::new()
         };
+        // The corners of all it is connected to.
+        let mut body = Marks::default();
+        if attached && !grows {
+            let whole = self.around(id, &Marks::default());
+            body = Marks::of(self.verts.len(), whole.iter().filter_map(|g| self.face(g)).flat_map(|g| g.loops.iter().flatten()));
+        }
         let corners: Vec<(u32, DVec3)> = f.loops.iter().flatten().map(|&v| (v, self.v(v) + shift)).collect();
         let mut touched = vec![];
         let mut ends: HashSet<u32> = f.loops.iter().flatten().copied().collect();
@@ -256,7 +263,7 @@ impl Model {
         for l in &ids {
             let n = l.len();
             let side: Vec<Option<u32>> = (0..n).map(|i| self.lookup.get(&key(l[i], l[(i + 1) % n])).copied()).collect();
-            let curved: Vec<u32> = side.iter().map(|e| e.and_then(|e| self.edge(e)).map_or(0, |e| e.group)).collect();
+            let curved: Vec<(u32, bool)> = side.iter().map(|e| e.and_then(|e| self.edge(e)).map_or((0, false), |e| (e.group, e.curve))).collect();
             for i in 0..n {
                 let (a, b) = (self.v(l[i]), self.v(l[(i + 1) % n]));
                 let across = (b - a).cross(out).normalize();
@@ -280,10 +287,11 @@ impl Model {
                     Some(w) => w.1.push(wall),
                     None => walls.push((pl, vec![wall])),
                 }
-                edges.push((a, a + shift, curved[i] > 0 && curved[i] == curved[(i + n - 1) % n], 0));
+                let (curve, round) = curved[i];
+                edges.push((a, a + shift, round && curve > 0 && curved[i] == curved[(i + n - 1) % n], 0, false));
                 let next = first + copies.len() as u32;
-                let group = if curved[i] > 0 { *copies.entry(curved[i]).or_insert(next) } else { 0 };
-                edges.push((a + shift, b + shift, false, group));
+                let group = if curve > 0 { *copies.entry(curve).or_insert(next) } else { 0 };
+                edges.push((a + shift, b + shift, false, group, round));
                 if !keep {
                     touched.push((a, b));
                 }
@@ -307,13 +315,13 @@ impl Model {
             }
         } else if f.n.dot(cap_n) > 0.0 {
             // What stays behind closes the new solid.
-            self.reverse(id);
+            self.turn(id);
         }
         let mut rim = vec![];
         let all = corners.iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |b, (_, p)| (b.0.min(p.min(*p - shift)), b.1.max(p.max(*p - shift))));
         self.within(all, |m| {
-            for (a, b, soft, group) in edges {
-                let made = m.with_pen(group, |m| m.insert_segment(a, b, soft, group > 0));
+            for (a, b, soft, group, round) in edges {
+                let made = m.with_pen(group, |m| m.insert_segment(a, b, soft, round));
                 ends.extend(made.iter().filter_map(|&e| m.edge(e)).flat_map(|e| [e.a, e.b]));
                 if !soft {
                     rim.extend(made);
@@ -327,13 +335,22 @@ impl Model {
         let top = Plane::new(new_cap.loops[0][0], cap_n);
         self.replan_over(&top, &none, &[new_cap], &at.sheets);
         if attached && !grows {
-            // Pushed flat against the other side, a solid leaves a sheet rather than nothing.
+            // Pushed flat against the other side, a solid leaves a sheet rather than nothing,
+            // but not where only a part of it is gone.
             let used = self.edge_faces();
-            if !rim.iter().any(|e| used.contains_key(e)) {
+            if !rim.iter().any(|e| used.contains_key(e)) && !self.faces().any(|(_, g)| g.loops.iter().flatten().any(|v| body.contains(v))) {
                 self.replan(&top, &none, &[flat]);
             }
         }
         self.tidy(&touched, ends);
+        // What was drawn on a wall goes with the part of the wall that is gone.
+        let used = self.edge_faces();
+        let on_old = |e: &Edge| lines.iter().any(|&(a, b)| on_segment((self.v(e.a) + self.v(e.b)) * 0.5, a, b));
+        let bare = self.edges().filter(|(i, e)| !used.contains_key(i) && !on_old(e));
+        let bare: HashSet<u32> = bare.map(|x| x.0).collect();
+        if !bare.is_empty() {
+            self.erase_edges(&bare);
+        }
         // To whatever holds on to them, corners that went with the face have moved.
         for (v, to) in corners {
             if let (false, Some(new)) = (self.has_vertex(v), self.vertex_at(to)) {
@@ -366,7 +383,7 @@ impl Model {
                     &[x, y] if x != y => {
                         let (x, y) = (self.face(x).unwrap(), self.face(y).unwrap());
                         let p = self.plane(x);
-                        Paint::joins(x.color, y.color, x.n) && x.n.dot(y.n) > 0.0 && y.loops[0].iter().all(|&v| p.contains(self.v(v)))
+                        Paints::joins(x.color, y.color, x.n) && x.n.dot(y.n) > 0.0 && y.loops[0].iter().all(|&v| p.contains(self.v(v)))
                     }
                     _ => false,
                 };
@@ -514,6 +531,52 @@ mod tests {
         m.extract(&m.solid_shell().iter().collect(), &HashSet::new())
     }
 
+    fn outline(m: &mut Model, c: [DVec3; 4]) {
+        m.draw(&[(c[0], c[1]), (c[1], c[2]), (c[2], c[3]), (c[3], c[0])], false);
+    }
+    fn closed(m: &Model, volume: f64) {
+        let ef = m.edge_faces();
+        assert!(m.edges().all(|(i, _)| ef.get(&i).is_some_and(|f| f.len() == 2)), "open, or with loose lines");
+        solid(m, volume);
+    }
+
+    #[test]
+    fn what_was_drawn_on_a_wall_goes_with_it() {
+        let mut m = cube();
+        outline(&mut m, [p(2., 0.5, 0.2), p(2., 1., 0.2), p(2., 1., 1.), p(2., 0.5, 1.)]);
+        let bottom = look(&m, p(1., 1.5, -5.), p(1., 1.5, 0.));
+        m.push_pull(bottom, -0.5);
+        assert!(m.edges().all(|(_, e)| m.v(e.a).z > 0.49 && m.v(e.b).z > 0.49), "lines are left in the air");
+        let ef = m.edge_faces();
+        assert!(m.edges().all(|(i, _)| ef.contains_key(&i)));
+    }
+
+    #[test]
+    fn carving_from_a_hole_to_the_rim() {
+        // A niche in the far wall, whose floor then goes down through the bottom.
+        let mut m = cube();
+        outline(&mut m, [p(0.5, 2., 0.5), p(1.5, 2., 0.5), p(1.5, 2., 1.5), p(0.5, 2., 1.5)]);
+        let niche = look(&m, p(1., 9., 1.), p(1., 2., 1.));
+        m.push_pull(niche, -1.);
+        closed(&m, 7.);
+        let floor = look(&m, p(1., 1.5, 1.), p(1., 1.5, 0.));
+        m.push_pull(floor, -0.5);
+        closed(&m, 6.5);
+    }
+
+    #[test]
+    fn a_part_pushed_away_leaves_no_sheet() {
+        // A tower on a slab; the slab is pushed up into nothing.
+        let mut m = cube();
+        outline(&mut m, [p(0.5, 0.5, 2.), p(1., 0.5, 2.), p(1., 1., 2.), p(0.5, 1., 2.)]);
+        let around = down(&m, 1.5, 1.5);
+        m.push_pull(around, -1.);
+        closed(&m, 4.25);
+        let bottom = look(&m, p(1.5, 1.5, -5.), p(1.5, 1.5, 0.));
+        m.push_pull(bottom, -1.);
+        closed(&m, 0.25);
+    }
+
     #[test]
     fn slanted_neighbours() {
         // Narrower at the top: straight walls are added or sunk.
@@ -639,8 +702,8 @@ mod tests {
         m.paint(t, blue);
         m.push(t, 1.0, Pull::Move).unwrap();
         assert_eq!(count(&m), (8, 12, 6));
-        let colours: Vec<_> = m.faces().filter_map(|(_, f)| f.color).collect();
-        assert!(colours.len() == 2 && m.faces().any(|(_, f)| f.color == red && (m.area(f) - 6.).abs() < 1e-9));
+        let colours: Vec<_> = m.faces().filter_map(|(_, f)| f.color.front).collect();
+        assert!(colours.len() == 2 && m.faces().any(|(_, f)| f.color.front == red && (m.area(f) - 6.).abs() < 1e-9));
     }
 
     #[test]

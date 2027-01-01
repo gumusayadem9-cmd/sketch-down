@@ -13,6 +13,9 @@ use glam::DVec3;
 /// Seconds the pointer has to rest on something to make it a reference.
 const DWELL: f64 = 0.25;
 
+/// Stands for the edge itself where an axis is expected.
+pub const ALONG: usize = 3;
+
 /// Something to refer to, in the world.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Thing {
@@ -31,11 +34,26 @@ pub enum Lines {
     Relations,
 }
 
+/// A circle, an arc or a polygon, in the world.
+#[derive(Clone, Debug)]
+pub struct Rim {
+    /// Corners in order, when it is in one piece.
+    pub line: Vec<DVec3>,
+    pub closed: bool,
+    pub centre: DVec3,
+    n: DVec3,
+    /// Not a polygon, whose sides are meant to be straight.
+    curve: bool,
+}
+
 #[derive(Default)]
 pub struct Infer {
     /// Latest first.
     points: Vec<DVec3>,
-    pub centres: Vec<DVec3>,
+    /// Edges that end in a point hovered before, each leading there.
+    ends: Vec<[DVec3; 2]>,
+    /// What has a centre and was hovered before.
+    pub rims: Vec<Rim>,
     edge: Option<[DVec3; 2]>,
     face: Option<(DVec3, Option<u32>)>,
     /// The edge or face hovered last.
@@ -195,9 +213,16 @@ impl App {
                 self.infer.points.insert(0, p);
                 self.infer.points.truncate(4);
                 // The rim of a circle has a corner every few pixels.
-                let own = self.scene.own_edges.iter().filter(|(id, ..)| self.doc.model.edge(*id).is_some_and(|e| e.curve));
+                let lead = self.edges_through(self.frame().local(p), &Snapping::default());
+                let lead = lead.into_iter().filter(|e| e.1).map(|(e, _)| if e[0].distance(p) < EPS { [e[1], e[0]] } else { e });
+                for e in lead {
+                    self.infer.ends.retain(|x| *x != e);
+                    self.infer.ends.insert(0, e);
+                }
+                self.infer.ends.truncate(6);
+                let own = self.scene.own_edges.iter().filter(|(id, ..)| self.doc.model.edge(*id).is_some_and(|e| e.group > 0));
                 let own = own.map(|e| [e.1, e.2]);
-                let rest = self.rest.edges.iter().filter(|e| e.3).map(|e| [e.1, e.2]);
+                let rest = self.rest.edges.iter().zip(&self.rest.curves).filter(|e| *e.1 > 0).map(|(e, _)| [e.1, e.2]);
                 let at = own.chain(rest).find(|e| e.iter().any(|q| q.distance(p) < EPS));
                 at.into_iter().for_each(|e| self.show_centre(e));
             }
@@ -209,34 +234,30 @@ impl App {
         }
     }
     fn show_centre(&mut self, e: [DVec3; 2]) {
-        if let Some(c) = self.curve_through(e).and_then(|v| centre(&v)) {
-            self.infer.centres.retain(|q| q.distance(c) > EPS);
-            self.infer.centres.insert(0, c);
-            self.infer.centres.truncate(2);
+        if let Some(rim) = self.rim_through(e) {
+            self.infer.rims.retain(|r| r.centre.distance(rim.centre) > EPS || r.line.first() != rim.line.first());
+            self.infer.rims.insert(0, rim);
+            self.infer.rims.truncate(2);
         }
     }
-    /// Corners, in the world, of the curve that a segment belongs to.
-    fn curve_through(&self, e: [DVec3; 2]) -> Option<Vec<DVec3>> {
+    /// The round thing that a segment, in the world, belongs to.
+    pub fn rim_through(&self, e: [DVec3; 2]) -> Option<Rim> {
         let is = |a: DVec3, b: DVec3| a.distance(e[0]) + b.distance(e[1]) < EPS;
-        if let Some((id, ..)) = self.scene.own_edges.iter().find(|(_, a, b)| is(*a, *b)) {
+        let (segs, curve) = if let Some((id, ..)) = self.scene.own_edges.iter().find(|(_, a, b)| is(*a, *b)) {
             let (m, f) = (&self.doc.model, self.frame());
-            m.edge(*id).filter(|e| e.group > 0)?;
-            let ends = m.curve_of(*id).into_iter().filter_map(|i| m.edge(i)).flat_map(|e| [e.a, e.b]);
-            let ids: std::collections::BTreeSet<u32> = ends.collect();
-            return Some(ids.into_iter().map(|v| f.world(m.v(v))).collect());
-        }
-        let r = &self.rest;
-        let i = r.edges.iter().position(|(_, a, b, _)| is(*a, *b))?;
-        let curve = r.curves.get(i).copied().filter(|c| *c > 0)?;
-        let mut pts: Vec<DVec3> = vec![];
-        for (e, _) in r.edges.iter().zip(&r.curves).filter(|x| *x.1 == curve) {
-            for p in [e.1, e.2] {
-                if !pts.contains(&p) {
-                    pts.push(p);
-                }
-            }
-        }
-        Some(pts)
+            let curve = m.edge(*id).filter(|e| e.group > 0)?.curve;
+            let edges = m.curve_of(*id).into_iter().filter_map(|i| m.edge(i));
+            (edges.map(|e| [e.a, e.b].map(|v| f.world(m.v(v)))).collect(), curve)
+        } else {
+            let r = &self.rest;
+            let i = r.edges.iter().position(|(_, a, b, _)| is(*a, *b))?;
+            let group = r.curves.get(i).copied().filter(|c| *c > 0)?;
+            let same = r.edges.iter().zip(&r.curves).filter(|x| *x.1 == group);
+            (same.map(|(e, _)| [e.1, e.2]).collect::<Vec<_>>(), r.edges[i].3)
+        };
+        let (line, closed) = string(&segs);
+        let (centre, n) = centre(&line)?;
+        Some(Rim { line, closed, centre, n, curve })
     }
 
     // ---- locks -----------------------------------------------------------------------
@@ -359,6 +380,7 @@ impl App {
                     }
                     v.extend(self.square(a, e, n).into_iter().map(|r| (r, 0.0)));
                 }
+                v.extend(self.tangents(a).into_iter().map(|(r, _)| (r, 0.0)));
                 if let Some((n, id)) = self.infer.face {
                     let d = f.local(f.world(a) + n) - a;
                     let r = Rail::new(a, d, Kind::Along(Rel::Normal));
@@ -373,10 +395,11 @@ impl App {
                         v.push((Rail::new(a, q - p, Kind::Along(Rel::Parallel)).about([p, q]), 0.0));
                         v.extend(self.square(a, e, n).into_iter().map(|r| (r, 0.0)));
                     }
-                    Some(_) => {}
-                    None => v.push((Rail::new(q, q - p, Kind::Along(Rel::Extension)).about([p, q]), 1.0)),
+                    _ => {}
                 }
             }
+            let about = self.extensions().filter(|[_, q]| anchor.is_none_or(|a| a.distance(*q) > EPS));
+            v.extend(about.map(|[p, q]| (Rail::new(q, q - p, Kind::Along(Rel::Extension)).about([p, q]), 1.0)));
         }
         if self.infer.lines == Lines::All {
             // Something held without a line to follow is only moved by what it is brought onto.
@@ -390,22 +413,72 @@ impl App {
         }
         v
     }
+    /// Edges whose continuation is on offer, in active coordinates: the one hovered last, and
+    /// those that end in a point hovered before. Along the axes that point itself does as much.
+    fn extensions(&self) -> impl Iterator<Item = [DVec3; 2]> + '_ {
+        let f = self.frame();
+        let along = |[p, q]: [DVec3; 2]| AXES.iter().any(|a| (q - p).normalize_or_zero().dot(*a).abs() > 1.0 - 1e-9);
+        let ends = self.infer.ends.iter().map(move |e| e.map(|p| f.local(p))).filter(move |e| !along(*e));
+        self.infer.edge.into_iter().map(move |e| e.map(|p| f.local(p))).chain(ends)
+    }
+    /// Lines through `a` that touch a round thing hovered before, and where they do: at `a`
+    /// itself when it is a corner there, else at the corner they pass without cutting in.
+    pub fn tangents(&self, a: DVec3) -> Vec<(Rail, DVec3)> {
+        let f = self.frame();
+        let w = f.world(a);
+        let mut out = vec![];
+        for (i, rim) in self.infer.rims.iter().enumerate().filter(|(_, r)| r.curve) {
+            let rail = |d: DVec3| {
+                let r = Rail::new(a, f.local(w + d) - a, Kind::Along(Rel::Tangent));
+                Rail { via: Via { rim: Some(i), ..r.via }, ..r }
+            };
+            let out_to = w - rim.centre;
+            if rim.line.iter().any(|p| p.distance(w) < EPS) {
+                out.push((rail(rim.n.cross(out_to)), a));
+                continue;
+            }
+            let radius = rim.line[0].distance(rim.centre);
+            if out_to.dot(rim.n).abs() > EPS || out_to.length() < radius + EPS {
+                continue;
+            }
+            // Seen from there, the outermost corners to both sides.
+            let side = |p: &DVec3| out_to.cross(*p - w).dot(rim.n).atan2(-out_to.dot(*p - w));
+            let by_side = |x: &(usize, &DVec3), y: &(usize, &DVec3)| side(x.1).total_cmp(&side(y.1));
+            let all = || rim.line.iter().enumerate();
+            for (k, p) in [all().min_by(by_side), all().max_by(by_side)].into_iter().flatten() {
+                // Past the end of an arc nothing is touched.
+                if rim.closed || k > 0 && k + 1 < rim.line.len() {
+                    out.push((rail(*p - w), f.local(*p)));
+                }
+            }
+        }
+        out
+    }
     /// Points hovered before.
     fn references(&self) -> impl Iterator<Item = DVec3> + '_ {
         let f = self.frame();
         self.infer.points.iter().map(move |p| f.local(*p))
     }
     /// Places on a line that are level, along an axis, with a point hovered before:
-    /// that point, the axis, and the place.
+    /// that point, the axis, and the place. Also where edges hovered before would meet the
+    /// line if they went on, with `ALONG` instead of an axis.
     pub fn levels(&self, r: Rail) -> impl Iterator<Item = (DVec3, usize, DVec3)> + '_ {
         let wanted = self.infer.lines == Lines::All || r.via.locked;
-        self.references().filter(move |_| wanted).flat_map(move |q| {
+        let on = self.infer.relations() || r.via.locked;
+        let beyond = self.extensions().filter(move |_| on).filter_map(move |[p, q]| {
+            let (s, t) = segment_cross(r.o, r.o + r.d, p, q)?;
+            let (at, from) = (r.at(s), if t > 0.5 { q } else { p });
+            let meets = at.distance(p + (q - p) * t) < EPS && !(-1e-9..=1.0 + 1e-9).contains(&t);
+            (meets && at.distance(r.o) > EPS).then_some((from, ALONG, at))
+        });
+        let level = self.references().filter(move |_| wanted).flat_map(move |q| {
             (0..3).filter_map(move |i| {
                 let (s, t) = segment_cross(r.o, r.o + r.d, q, q + AXES[i])?;
                 let p = r.at(s);
                 (p.distance(q + AXES[i] * t) < EPS && t.abs() > EPS && p.distance(r.o) > EPS).then_some((q, i, p))
             })
-        })
+        });
+        level.chain(beyond)
     }
     /// Straight edges that the anchor lies on, in the world, and whether at an end.
     fn edges_through(&self, a: DVec3, ctx: &Snapping) -> Vec<([DVec3; 2], bool)> {
@@ -451,9 +524,57 @@ impl App {
     }
 }
 
-/// Centre of the circle through the corners of a circle or arc. Some of them may lie on a
-/// side, where something was joined to it later.
-fn centre(v: &[DVec3]) -> Option<DVec3> {
+/// Puts segments in order, when they are one line without branches, and tells whether it is closed.
+/// Otherwise gives their ends in any order.
+fn string(segs: &[[DVec3; 2]]) -> (Vec<DVec3>, bool) {
+    let mut pts: Vec<DVec3> = vec![];
+    let mut id = |p: DVec3| {
+        pts.iter().position(|q| q.distance(p) < EPS).unwrap_or_else(|| {
+            pts.push(p);
+            pts.len() - 1
+        })
+    };
+    let ids: Vec<[usize; 2]> = segs.iter().map(|s| s.map(&mut id)).collect();
+    let mut next = vec![vec![]; pts.len()];
+    for [a, b] in ids {
+        next[a].push(b);
+        next[b].push(a);
+    }
+    let end = next.iter().position(|n| n.len() == 1);
+    let (mut at, mut order, mut seen) = (end.unwrap_or(0), vec![], vec![false; pts.len()]);
+    while !std::mem::replace(&mut seen[at], true) {
+        order.push(at);
+        match next[at].iter().find(|v| !seen[**v]) {
+            Some(v) => at = *v,
+            None => break,
+        }
+    }
+    let whole = order.len() == pts.len() && next.iter().all(|n| n.len() < 3);
+    if whole { (order.into_iter().map(|i| pts[i]).collect(), end.is_none()) } else { (pts, true) }
+}
+
+impl Rim {
+    /// Half way along an arc.
+    pub fn middle(&self) -> Option<DVec3> {
+        if self.closed || !self.curve {
+            return None;
+        }
+        let whole: f64 = self.line.windows(2).map(|w| w[0].distance(w[1])).sum();
+        let mut left = whole * 0.5;
+        self.line.windows(2).find_map(|w| {
+            let d = w[0].distance(w[1]);
+            if left <= d + EPS {
+                return Some(w[0].lerp(w[1], (left / d).min(1.0)));
+            }
+            left -= d;
+            None
+        })
+    }
+}
+
+/// Centre of the circle through the corners of a circle or arc, and the direction it turns
+/// around. Some of them may lie on a side, where something was joined to it later.
+fn centre(v: &[DVec3]) -> Option<(DVec3, DVec3)> {
     let n = v.len();
     if n < 3 {
         return None;
@@ -469,6 +590,6 @@ fn centre(v: &[DVec3]) -> Option<DVec3> {
         let (r, m) = (o.distance(a), m.normalize());
         let tol = EPS + r * 1e-6;
         let on = v.iter().filter(|p| (p.distance(o) - r).abs() < tol && (**p - o).dot(m).abs() < tol).count();
-        (on >= 3.max(n * 2 / 3)).then_some(o)
+        (on >= 3.max(n * 2 / 3)).then_some((o, m))
     })
 }

@@ -3,7 +3,7 @@
 
 use super::{Def, Doc, Inst, Look};
 use crate::frame::usable;
-use crate::material::{Materials, Paint};
+use crate::material::{Materials, Paint, Paints};
 use crate::model::{Edge, Face, Model};
 use crate::tags::Tags;
 use glam::DAffine3;
@@ -23,7 +23,7 @@ pub struct Node<'a> {
 
 impl<'a> Node<'a> {
     /// Visible faces with their number and what they are painted with.
-    pub fn faces(&self) -> impl Iterator<Item = (u32, &'a Face, Option<Paint>)> + use<'a> {
+    pub fn faces(&self) -> impl Iterator<Item = (u32, &'a Face, Paints)> + use<'a> {
         let (base, tags) = (self.base, self.tags);
         self.model.faces().filter(|(_, f)| f.hidden == 0 && tags.shows(f.tag)).map(move |(i, f)| (i, f, f.color.or(base)))
     }
@@ -84,7 +84,8 @@ impl Doc {
         doc
     }
     /// Puts all of another document here as one group and returns its number.
-    pub fn bring_in(&mut self, from: Self, name: &str) -> u32 {
+    pub fn bring_in(&mut self, mut from: Self, name: &str) -> u32 {
+        self.adopt_tags(&mut from);
         let (first, refs) = (self.defs.len(), self.refs());
         let mut taken: HashSet<String> = self.defs.iter().zip(refs).filter(|(_, r)| *r > 0).map(|(d, _)| d.name.clone()).collect();
         self.adopt_materials(&from);
@@ -92,7 +93,8 @@ impl Doc {
             let (model, insts) = from.parts(i);
             let stem = if i == 0 { name } else { &from.defs[i].name[..] };
             let insts = insts.iter().map(|x| Inst { def: x.def + first, ..*x }).collect();
-            let def = Def { name: free(stem, &mut taken), component: from.defs[i].component, model: model.clone(), insts, ..Def::default() };
+            let (notes, sections) = self.adopted(&from, i);
+            let def = Def { name: free(stem, &mut taken), component: from.defs[i].component, model: model.clone(), insts, notes, sections, ..Def::default() };
             self.defs.push(Arc::new(def));
         }
         self.insts.push(Inst::new(first, DAffine3::IDENTITY));

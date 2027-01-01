@@ -272,8 +272,8 @@ mod tests {
         d.solid_op(SolidOp::Subtract, &[0, 1], "S").unwrap();
         let m = d.flat()[1].0.clone();
         assert_eq!(d.insts[0].color, None);
-        assert_eq!(m.faces().filter(|(_, f)| f.color == red).count(), 3);
-        assert_eq!(m.faces().filter(|(_, f)| f.color == blue).count(), 6);
+        assert_eq!(m.faces().filter(|(_, f)| f.color.front == red).count(), 3);
+        assert_eq!(m.faces().filter(|(_, f)| f.color.front == blue).count(), 6);
     }
 
     /// Faces with a picture in the scene: normal, a corner and the picture's place at any point.
@@ -282,7 +282,7 @@ mod tests {
         let mut all: Vec<Papered> = vec![];
         d.visit_looks(0, DAffine3::IDENTITY, Look::default(), &mut |m, xf, look| {
             for (_, f) in m.faces() {
-                let uv = f.color.or(look.color).unwrap().uv().unwrap_or_else(|| Uv::aligned(f.n)).on(f.n);
+                let uv = f.color.front.or(look.color).unwrap().uv().unwrap_or_else(|| Uv::aligned(f.n)).on(f.n);
                 let corners = f.loops[0].iter().map(|&v| xf.transform_point3(m.v(v))).collect();
                 all.push((xf.transform_vector3(f.n), corners, Box::new(move |p| uv.at(xf.inverse().transform_point3(p)))));
             }

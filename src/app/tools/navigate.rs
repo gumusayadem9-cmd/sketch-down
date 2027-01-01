@@ -124,7 +124,7 @@ impl Tool for Zoom {
     }
     fn overlay(&self, app: &App, p: &Painter, e: &Pointer) {
         if !app.camera.parallel() {
-            app.tip(p, e, &format!("{}: {:.1}°", app.t("Görüş açısı", "Field of view"), app.camera.fov));
+            app.measured(p, e, &format!("{}: {:.1}°", app.t("Görüş açısı", "Field of view"), app.camera.fov));
         }
     }
     fn cursor(&self) -> CursorIcon {
@@ -153,6 +153,9 @@ impl Tool for ZoomWindow {
     }
     fn cancel(&mut self, _: &mut App) {
         self.from = None;
+    }
+    fn measure(&self) -> (&'static str, &'static str) {
+        ("Görüş açısı", "Field of view")
     }
     fn busy(&self) -> bool {
         self.from.is_some()

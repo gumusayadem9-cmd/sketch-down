@@ -4,13 +4,15 @@
 //! `Material` of the document. Pictures stay in their PNG or JPEG form and are decoded
 //! only to be shown.
 
+mod paints;
 pub mod picture;
 pub mod stock;
 
 use crate::geom::{Basis, Plane};
 use crate::look::Rgb;
 use glam::{DAffine3, DMat3, DVec2, DVec3};
-pub use picture::Picture;
+pub use paints::Paints;
+pub use picture::{Picture, to_base64};
 use serde::{Deserialize, Serialize};
 use std::hash::{BuildHasher, Hasher};
 use std::sync::Arc;

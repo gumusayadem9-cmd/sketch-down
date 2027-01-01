@@ -1,6 +1,6 @@
 //! Freehand curves.
 
-use super::shape::{NEAR, Start, finish, finish_open, near, on_point, parse_segments, polyline};
+use super::shape::{NEAR, Outline, Start, finish, finish_open, near, on_point, parse_segments, polyline};
 use super::{Pointer, Tool, ToolInfo};
 use crate::app::snap::{AXES, AXIS_COLORS, Snapping};
 use crate::app::{App, PREVIEW};
@@ -83,7 +83,7 @@ impl Freehand {
         let mut pts = d.points();
         let done = if d.closed {
             pts.pop();
-            finish(app, &pts, true)
+            finish(app, &pts, Outline::Curve)
         } else {
             finish_open(app, &pts, &[])
         };

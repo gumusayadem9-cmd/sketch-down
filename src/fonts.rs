@@ -1,12 +1,13 @@
 //! Outlines of text, from the fonts that come with the program and those of the system.
 
-use eframe::egui::FontDefinitions;
+use eframe::egui::{FontDefinitions, FontFamily};
 use glam::{DVec2, dvec2};
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::raw::tables::name::Name;
 use skrifa::raw::{FontData, FontRead};
 use skrifa::{FontRef, MetadataProvider};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -221,6 +222,38 @@ fn line(fonts: &[FontRef], text: &str, height: f64) -> (Vec<Outline>, f64) {
     (out, x)
 }
 
+/// The letters of the program's own texts, as outlines.
+pub struct Letters {
+    /// Files of the fonts tried one after the other, and how much larger than asked for each is drawn.
+    fonts: Vec<(Vec<u8>, f64)>,
+    known: HashMap<char, Vec<Outline>>,
+}
+
+impl Letters {
+    pub fn new() -> Self {
+        let d = FontDefinitions::default();
+        let names = d.families.get(&FontFamily::Proportional).into_iter().flatten();
+        let fonts = names.filter_map(|n| d.font_data.get(n)).map(|f| (f.font.as_ref().as_ref().to_vec(), f.tweak.scale as f64)).collect();
+        Self { fonts, known: HashMap::new() }
+    }
+    /// A letter of size 1 standing at the origin, with Y up.
+    pub fn of(&mut self, c: char) -> &[Outline] {
+        let fonts = &self.fonts;
+        self.known.entry(c).or_insert_with(|| {
+            let draw = |(bytes, scale): &(Vec<u8>, f64)| {
+                let f = FontRef::from_index(bytes, 0).ok()?;
+                let g = f.charmap().map(c).filter(|g| g.to_u32() != 0)?;
+                let em = f.metrics(Size::unscaled(), LocationRef::default()).units_per_em.max(1) as f64;
+                let mut pen = Pen { scale: scale / em, rough: 0.002, ..Default::default() };
+                f.outline_glyphs().get(g)?.draw(DrawSettings::unhinted(Size::unscaled(), LocationRef::default()), &mut pen).ok()?;
+                pen.finish();
+                Some(pen.out)
+            };
+            fonts.iter().find_map(draw).unwrap_or_default()
+        })
+    }
+}
+
 /// Collects contours as lines and curves given by two to four points.
 #[derive(Default)]
 struct Pen {
@@ -322,6 +355,16 @@ mod tests {
             assert!(lo.abs() < 0.01 && (hi - 2.0).abs() < 0.1, "{} {lo} {hi}", f.family);
             assert!(o.iter().all(|o| o.smooth.iter().all(|s| !s)), "an H has no curves");
         }
+    }
+    #[test]
+    fn letters_of_the_program() {
+        let mut l = Letters::new();
+        // With a hole, with marks, empty and unknown.
+        for (c, n) in [('O', 2), ('İ', 2), ('ş', 1), ('ğ', 3), (' ', 0), ('\u{e000}', 0)] {
+            assert_eq!(l.of(c).len(), n, "{c}");
+        }
+        let high = l.of('H').iter().flat_map(|o| &o.points).map(|p| p.y).fold(0.0, f64::max);
+        assert!((0.6..0.75).contains(&high), "{high}");
     }
     #[test]
     fn letters_have_holes_and_lines_go_down() {

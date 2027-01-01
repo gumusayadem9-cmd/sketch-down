@@ -85,20 +85,29 @@ impl Model {
             None
         }
     }
-    /// Faces that run through others instead of meeting them in an edge.
-    fn crossing(&self) -> Vec<u32> {
+    /// Where faces run through others instead of meeting them in an edge: both, and the line.
+    fn crossings(&self, mut f: impl FnMut([u32; 2], DVec3, DVec3)) {
         let (ids, sheets) = self.sheets();
         let around = boxes(&sheets, 0.0);
-        let mut bad = HashSet::new();
         overlaps(&around, &around, |i, j| {
             if i < j {
-                meet(&sheets[i], &sheets[j], EPS, &mut |_, _, through| {
+                meet(&sheets[i], &sheets[j], EPS, &mut |p, q, through| {
                     if through {
-                        bad.extend([ids[i], ids[j]]);
+                        f([ids[i], ids[j]], p, q);
                     }
                 });
             }
         });
+    }
+    /// The lines along which faces run through each other.
+    pub fn crossing_lines(&self) -> Vec<(DVec3, DVec3)> {
+        let mut lines = vec![];
+        self.crossings(|_, p, q| lines.push((p, q)));
+        lines
+    }
+    fn crossing(&self) -> Vec<u32> {
+        let mut bad = HashSet::new();
+        self.crossings(|faces, _, _| bad.extend(faces));
         let mut bad: Vec<u32> = bad.into_iter().collect();
         bad.sort_unstable();
         bad

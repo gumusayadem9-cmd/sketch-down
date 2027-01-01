@@ -6,11 +6,13 @@
 //! in that definition's own coordinates.
 
 mod clip;
+mod inspect;
 mod intersect;
 mod sections;
 mod solids;
 
 pub use clip::Clip;
+pub use inspect::{Fault, FaultKind, Findings};
 pub use intersect::With;
 pub use solids::{Refusal, SolidOp};
 

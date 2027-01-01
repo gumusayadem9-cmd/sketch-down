@@ -42,6 +42,7 @@ impl App {
         self.dirty = false;
         self.forget_views();
         self.tabs = Tabs::default();
+        self.inspector = None;
         self.look = Look { style: self.settings.style, ..Look::default() };
     }
     pub fn save(&mut self, ask: bool) -> bool {

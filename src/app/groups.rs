@@ -42,7 +42,9 @@ impl App {
     }
     pub fn open_group(&mut self, i: u32) {
         self.cancel();
+        let def = self.doc.insts.get(i as usize).map(|x| x.def);
         self.doc.enter(i as usize);
+        def.into_iter().for_each(|d| self.follow_inspection(d));
         self.reframe();
         self.set_tool(&select::INFO);
     }

@@ -17,6 +17,7 @@ mod groups;
 mod history;
 mod infer;
 mod input;
+mod inspector;
 mod marks;
 mod nav;
 mod pages;
@@ -110,6 +111,7 @@ pub struct App {
     dirty: bool,
     pending: Option<Pending>,
     naming: Option<sections::Naming>,
+    inspector: Option<inspector::Inspector>,
     quitting: bool,
     /// Message shown instead of the tool's hint.
     note: String,
@@ -175,6 +177,7 @@ impl App {
             dirty: false,
             pending: None,
             naming: None,
+            inspector: None,
             quitting: false,
             note: String::new(),
             title: String::new(),

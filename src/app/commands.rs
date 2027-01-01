@@ -8,7 +8,7 @@ use super::cutting;
 use super::clipboard::{COPY, CUT, PASTE, PASTE_IN_PLACE};
 use super::files::Pending;
 use super::tools::{ToolInfo, lasso};
-use super::{sections, ui, views};
+use super::{inspector, sections, ui, views};
 use eframe::egui::{Context, Key, Modifiers, Ui};
 
 pub struct Command {
@@ -61,7 +61,7 @@ pub static MENUS: &[Menu] = &[
             Sub(&cutting::INTERSECT),
         ],
     },
-    Menu { tr: "Grup", en: "Group", entries: &[Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Line, Sub(&cutting::SOLIDS)] },
+    Menu { tr: "Grup", en: "Group", entries: &[Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Line, Sub(&cutting::SOLIDS), Cmd(&inspector::INSPECT)] },
     Menu {
         tr: "Görünüm",
         en: "View",
@@ -75,7 +75,7 @@ pub static MENUS: &[Menu] = &[
 /// Right click in the viewport.
 pub static CONTEXT: &[Entry] = &[
     Custom(ui::menu::edit_inside), Custom(sections::context),
-    Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Line,
+    Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Cmd(&inspector::INSPECT), Line,
     Cmd(&CONNECTED), Cmd(&REVERSE), Sub(&cutting::INTERSECT), Line,
     Cmd(&HIDE), Custom(ui::menu::unhide), Cmd(&SOFTEN), Cmd(&UNSOFTEN), Line,
     Cmd(&views::ZOOM_SELECTION), Line,

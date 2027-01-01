@@ -120,3 +120,31 @@ fn intersecting_from_the_menu() {
     app.step(true);
     assert!(app.doc.model.is_empty());
 }
+
+#[test]
+fn the_inspector_follows_the_model() {
+    let mut app = blocks(&TWO);
+    app.sel = HashSet::from([Item::Inst(0)]);
+    app.inspect();
+    let faults = |app: &App| app.inspector.as_ref().map(|i| i.faults());
+    assert_eq!(faults(&app), Some(0));
+    app.open_group(0);
+    let top = app.doc.model.faces().find(|(_, f)| f.n.z.abs() > 0.5).unwrap().0;
+    app.edit(|m| m.erase_faces([top]));
+    app.inspect_again();
+    assert_eq!(faults(&app), Some(1));
+    app.show_fault(0);
+    app.show_fault(7);
+    app.exit_group();
+    app.inspect_again();
+    assert_eq!(faults(&app), Some(1));
+    app.step(true);
+    app.inspect_again();
+    assert_eq!(faults(&app), Some(0));
+    // Undone to inside the group, where it happened.
+    app.exit_group();
+    app.sel = HashSet::from([Item::Inst(0)]);
+    app.delete();
+    app.inspect_again();
+    assert_eq!(faults(&app), None);
+}

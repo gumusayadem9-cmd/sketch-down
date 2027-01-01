@@ -200,6 +200,10 @@ impl App {
             self.fly_to(self.framed(self.camera, Some(b)), QUICK);
         }
     }
+    /// Flies to where a box in the world fills the view.
+    pub fn go_to(&mut self, b: (DVec3, DVec3)) {
+        self.fly_to(self.framed(self.camera, Some(b)), QUICK);
+    }
     fn selection_bounds(&self) -> Option<(DVec3, DVec3)> {
         let f = self.frame();
         let own = self.item_verts(&self.sel).into_iter().map(|v| self.doc.model.v(v));

@@ -142,6 +142,7 @@ impl App {
         let p = ui.painter_at(rect);
         self.paint_model(&p, ctx.pixels_per_point());
         self.draw_symbols(&p);
+        self.draw_faults(&p);
         if (inside && !moving) || self.tool().busy() {
             self.tool().overlay(self, &p, &e);
         }

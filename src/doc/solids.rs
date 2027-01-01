@@ -44,7 +44,7 @@ impl Doc {
         if insts.is_empty() { self.placed(x, &DAffine3::IDENTITY, m).flaw().map(Refusal::Flaw) } else { Some(Refusal::Nested) }
     }
     /// The model of an instance in the coordinates `frame` has in the active definition.
-    fn placed(&self, x: &Inst, frame: &DAffine3, m: &Model) -> Model {
+    pub(super) fn placed(&self, x: &Inst, frame: &DAffine3, m: &Model) -> Model {
         let to = frame.inverse() * x.xf;
         let mut m = m.clone();
         if !to.abs_diff_eq(DAffine3::IDENTITY, 1e-12) {

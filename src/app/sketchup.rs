@@ -31,6 +31,15 @@ impl App {
         }
     }
 
+    pub(super) fn skp_failed(&mut self, name: &str) -> Option<Stage> {
+        let why = self.t(
+            "dosya bozuk ya da okunamayan bir biçimde; SketchUp'ta başka bir sürümle kaydetmek yardımcı olabilir",
+            "the file is damaged or in a form that cannot be read; saving it as another version in SketchUp may help",
+        );
+        self.note = format!("{}: {name} — {why}", self.t("Açılamadı", "Could not open"));
+        None
+    }
+
     /// Whether the report stays open.
     pub(super) fn skp_report(&self, ctx: &Context, name: &str, r: &Report, open: bool) -> bool {
         let t = |tr, en| self.t(tr, en);

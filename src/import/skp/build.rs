@@ -236,28 +236,27 @@ impl<'a> Builder<'a> {
         let mut faces: Vec<NewFace> = vec![];
         let (mut out_of_sight, mut tags) = (vec![], vec![]);
         for f in d.faces.values() {
-            let Some((loops, n)) = contours(d, f, &ids, &verts) else {
+            let Some((mut loops, n)) = contours(d, f, &ids, &verts) else {
                 self.report.add(Loss::Faces, 1);
                 continue;
             };
             let color = self.paints.face(f, n, &loops, &verts, shift, &mut self.report);
             let first = faces.len();
-            match flat(&loops, n, &verts) {
-                Some(n) => faces.push(NewFace { loops, n, color }),
-                None => {
-                    self.report.add(Loss::Bent, 1);
-                    for t in triangles(&loops, n, &verts) {
-                        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-                            at.entry((a.min(b), a.max(b))).or_insert_with(|| {
-                                edges.push(NewEdge { ends: [a, b], soft: true, curve: 0 });
-                                hidden.push(false);
-                                tagged.push(0);
-                                edges.len() - 1
-                            });
-                        }
-                        let n = newell(&t.map(|v| verts[v as usize])).normalize();
-                        faces.push(NewFace { loops: vec![t.to_vec()], n, color });
+            if flat(&mut loops, n, &verts) {
+                faces.push(NewFace { loops, n, color });
+            } else {
+                self.report.add(Loss::Bent, 1);
+                for t in triangles(&loops, n, &verts) {
+                    for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                        at.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                            edges.push(NewEdge { ends: [a, b], soft: true, curve: 0 });
+                            hidden.push(false);
+                            tagged.push(0);
+                            edges.len() - 1
+                        });
                     }
+                    let n = newell(&t.map(|v| verts[v as usize])).normalize();
+                    faces.push(NewFace { loops: vec![t.to_vec()], n, color });
                 }
             }
             for k in first..faces.len() {
@@ -482,12 +481,18 @@ fn contours(d: &Definition, f: &Face, ids: &HashMap<i64, u32>, verts: &[DVec3]) 
     Some((out.into_iter().map(|x| x.0).collect(), n))
 }
 
-/// The normal to use for a face if it is flat enough for that.
-fn flat(loops: &[Vec<u32>], n: DVec3, verts: &[DVec3]) -> Option<DVec3> {
+/// Whether a face is flat enough for the modelling here. Its plane goes through its first
+/// corner, for which one in the middle of a slight bend is taken.
+fn flat(loops: &mut [Vec<u32>], n: DVec3, verts: &[DVec3]) -> bool {
     let o = verts[loops[0][0] as usize];
-    let off = loops.iter().flatten().map(|v| (verts[*v as usize] - o).dot(n));
-    let (lo, hi) = off.fold((0.0f64, 0.0f64), |(lo, hi), x| (lo.min(x), hi.max(x)));
-    (hi - lo < EPS * 2.0 && hi < EPS && lo > -EPS).then_some(n)
+    let off = |v: u32| (verts[v as usize] - o).dot(n);
+    let (lo, hi) = loops.iter().flatten().fold((0.0f64, 0.0f64), |(lo, hi), v| (lo.min(off(*v)), hi.max(off(*v))));
+    let bend = |v: u32| (off(v) - lo).max(hi - off(v));
+    if bend(loops[0][0]) >= EPS {
+        let best = (0..loops[0].len()).min_by(|a, b| bend(loops[0][*a]).total_cmp(&bend(loops[0][*b])));
+        loops[0].rotate_left(best.unwrap_or(0));
+    }
+    bend(loops[0][0]) < EPS
 }
 fn triangles(loops: &[Vec<u32>], n: DVec3, verts: &[DVec3]) -> Vec<[u32; 3]> {
     let b = crate::geom::Basis::new(verts[loops[0][0] as usize], n);

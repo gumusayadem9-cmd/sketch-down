@@ -136,6 +136,7 @@ impl App {
                     self.place_skp(doc, &path, open);
                     Some(Stage::SkpDone(report, open))
                 }
+                Some(Err(Trouble::Damaged)) => self.skp_failed(&name),
                 Some(Err(e)) => self.import_failed(&name, e),
                 None => self.waiting(ctx, &name, &w.progress).then_some(Stage::Skp(w, open)),
             },

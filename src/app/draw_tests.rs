@@ -483,7 +483,7 @@ fn pushing_through_stops_and_says_so() {
     app.click(dvec3(0.9, 1.2, 2.));
     app.measure("-7", dvec3(0.9, 1.2, 2.));
     near(app.doc.model.volume().unwrap(), 6.0);
-    assert!(app.note.contains("2.000"));
+    assert!(app.note.contains(&app.unit.fmt(2.0)));
 }
 
 // ---- follow me -----------------------------------------------------------------------------------

@@ -3,6 +3,7 @@
 use super::{Def, Doc, Id, Inst};
 use crate::frame::usable;
 use glam::{DAffine3, DVec3};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -23,6 +24,17 @@ impl Clip {
     pub fn content(&self) -> &Doc {
         &self.content
     }
+    /// With the numbers that its tags have in `doc`, which is given those it lacks.
+    fn retagged(&self, doc: &mut Doc) -> Cow<'_, Self> {
+        let used = self.content.used_tags();
+        if Arc::ptr_eq(&self.content.tags, &doc.tags) || used.iter().all(|t| self.content.tags.get(*t) == doc.tags.get(*t)) {
+            return Cow::Borrowed(self);
+        }
+        let new = Arc::make_mut(&mut doc.tags).adopt(&self.content.tags, &used);
+        let mut clip = self.clone();
+        clip.content.retag(|t| new.get(&t).copied().unwrap_or(0));
+        Cow::Owned(clip)
+    }
     /// Puts it into `doc`'s active definition exactly where it was copied.
     pub fn in_place(&self, doc: &Doc) -> DAffine3 {
         doc.xf().inverse() * self.xf
@@ -30,10 +42,16 @@ impl Clip {
 }
 
 impl Doc {
+    #[cfg(test)]
     pub fn copy(&self, faces: &HashSet<u32>, edges: &HashSet<u32>, insts: &HashSet<u32>) -> Clip {
+        self.copy_with(faces, edges, insts, &HashSet::new())
+    }
+    pub fn copy_with(&self, faces: &HashSet<u32>, edges: &HashSet<u32>, insts: &HashSet<u32>, notes: &HashSet<u32>) -> Clip {
+        let notes = self.loose_notes(notes);
         let mut content = self.clone();
         content.check_in();
         content.path.clear();
+        (content.root, content.notes) = (DAffine3::IDENTITY, notes);
         content.model = self.model.extract(faces, edges);
         let held = self.insts.iter().enumerate().filter(|(i, _)| insts.contains(&(*i as u32)));
         content.insts = held.map(|(_, x)| *x).collect();
@@ -43,11 +61,12 @@ impl Doc {
     /// nothing, when a component would end up inside itself or something would be flat.
     pub fn paste(&mut self, clip: &Clip, by: &DAffine3) -> Option<Vec<u32>> {
         let mut d = self.clone();
+        let clip = &clip.retagged(&mut d);
         let mut known = HashMap::new();
         let first = d.insts.len() as u32;
         for x in &clip.content.insts {
             let mut new = *x;
-            (new.def, new.xf) = (d.adopt(&clip.content, x.def, &mut known), *by * x.xf);
+            (new.def, new.xf, new.key) = (d.adopt(&clip.content, x.def, &mut known), *by * x.xf, 0);
             if !usable(&new.xf) || !d.can_place(new.def) {
                 return None;
             }
@@ -59,6 +78,7 @@ impl Doc {
             }
             d.model.append(&clip.content.model, by);
         }
+        d.put_notes(&clip.content.notes, by);
         *self = d;
         Some((first..self.insts.len() as u32).collect())
     }

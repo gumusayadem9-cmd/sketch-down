@@ -21,6 +21,7 @@ pub struct Grab {
     items: HashSet<Item>,
     pub verts: HashSet<u32>,
     pub insts: HashSet<u32>,
+    pub notes: HashSet<u32>,
     xf: DAffine3,
     /// Leaves the originals behind.
     copy: bool,
@@ -42,13 +43,14 @@ impl Grab {
     }
     pub fn of(app: &App, items: HashSet<Item>) -> Option<Self> {
         let g = Self::hold(app, items);
-        (!g.verts.is_empty() || !g.insts.is_empty()).then_some(g)
+        (!g.verts.is_empty() || !g.insts.is_empty() || !g.notes.is_empty()).then_some(g)
     }
     fn hold(app: &App, items: HashSet<Item>) -> Self {
         Self {
             base: app.doc.clone(),
             verts: app.item_verts(&items),
-            insts: Parts::of(&items).insts,
+            insts: app.unlocked(&Parts::of(&items).insts),
+            notes: app.movable_notes(&items),
             items,
             xf: DAffine3::IDENTITY,
             copy: false,
@@ -74,6 +76,12 @@ impl Grab {
         if !self.copy && app.doc.transform_insts(&self.insts, &self.xf) {
             let m = &mut app.doc.model;
             if last { m.transform(&self.verts, &self.xf) } else { _ = m.drag(&self.verts, &self.xf) }
+            if !self.notes.is_empty() {
+                if last {
+                    app.doc.relink();
+                }
+                app.doc.transform_notes(&self.base, &self.notes, &self.xf);
+            }
         }
         app.touch_model();
         app.stale_rest |= !self.insts.is_empty();
@@ -123,7 +131,7 @@ impl Grab {
         app.lock = None;
         if self.copy {
             let mut taken = vec![DAffine3::IDENTITY];
-            let held = self.held_model();
+            let (held, notes) = (self.held_model(), self.base.loose_notes(&self.notes));
             app.doc = self.base.clone();
             for xf in at {
                 let free = taken.iter().all(|t| !t.abs_diff_eq(*xf, 1e-8));
@@ -131,6 +139,7 @@ impl Grab {
                     taken.push(*xf);
                     app.doc.model.append(&held, xf);
                     app.sel = app.doc.copy_insts(&self.insts, xf).into_iter().map(Item::Inst).collect();
+                    app.sel.extend(app.doc.put_notes(&notes, xf).into_iter().map(Item::Note));
                 }
             }
             if let Some(xf) = taken[1..].last() {

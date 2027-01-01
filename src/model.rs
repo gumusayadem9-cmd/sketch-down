@@ -7,6 +7,7 @@
 mod corner;
 mod push;
 mod settle;
+mod tagged;
 mod sweep;
 
 pub use push::Pull;
@@ -36,6 +37,9 @@ pub struct Edge {
     /// 0 while visible, else when it was hidden: later ones have higher numbers.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub hidden: u32,
+    /// See `tags`; 0 for none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tag: u32,
 }
 
 impl Edge {
@@ -59,6 +63,9 @@ pub struct Face {
     /// Like `Edge::hidden`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub hidden: u32,
+    /// See `tags`; 0 for none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tag: u32,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -71,6 +78,9 @@ pub struct Model {
     /// Curve that edges added with `curve` set belong to, see `with_pen`.
     #[serde(skip)]
     pen: u32,
+    /// What vertices that vanished by welding have become, for the dimensions that hold on to them.
+    #[serde(skip)]
+    welded: HashMap<u32, u32>,
 }
 
 /// Polygon toggled into a plane by `replan`.
@@ -272,7 +282,7 @@ impl Model {
             return e;
         }
         let i = self.edges.len() as u32;
-        self.edges.push(Some(Edge { a, b, soft, curve, group: if curve { self.pen } else { 0 }, hidden: 0 }));
+        self.edges.push(Some(Edge { a, b, soft, curve, group: if curve { self.pen } else { 0 }, hidden: 0, tag: 0 }));
         self.lookup.insert(key(a, b), i);
         i
     }
@@ -413,12 +423,12 @@ impl Model {
             let Some(p) = interior_point(&l2) else { continue };
             let was = olds.iter().find(|o| inside(p, o.loops.iter().map(|l| &l[..])));
             let patch = patches.iter().zip(&patches2).find(|(_, l)| inside(p, l.iter().map(|l| &l[..])));
-            let (mut n, color, hidden) = match (was, patch) {
+            let (mut n, color, hidden, tag) = match (was, patch) {
                 (Some(o), Some((p, _))) if !p.union => {
                     if !sheets.contains(&o.id) {
                         continue;
                     }
-                    (p.n, p.color.or(self.face(o.id).unwrap().color), 0)
+                    (p.n, p.color.or(self.face(o.id).unwrap().color), 0, 0)
                 }
                 (Some(o), _) => {
                     if !keep.contains(&o.id) && o.key == loop_key(&loops) {
@@ -426,9 +436,9 @@ impl Model {
                         continue;
                     }
                     let f = self.face(o.id).unwrap();
-                    (f.n, f.color, f.hidden)
+                    (f.n, f.color, f.hidden, f.tag)
                 }
-                (None, Some((p, _))) => (p.n, p.color, 0),
+                (None, Some((p, _))) => (p.n, p.color, 0, 0),
                 (None, None) => {
                     let l = &loops[0];
                     let touches = (0..l.len()).any(|i| fresh.contains(&self.lookup[&key(l[i], l[(i + 1) % l.len()])]));
@@ -437,7 +447,7 @@ impl Model {
                     }
                     // Fresh faces look up when they can.
                     let up = if plane.n.z.abs() > 1e-6 { plane.n.z } else { -plane.n.y - plane.n.x * 1e-3 };
-                    (if up < 0.0 { -plane.n } else { plane.n }, None, 0)
+                    (if up < 0.0 { -plane.n } else { plane.n }, None, 0, 0)
                 }
             };
             let mut loops = loops;
@@ -447,7 +457,7 @@ impl Model {
             } else {
                 n = plane.n;
             }
-            made.push(Face { loops, n, color, hidden });
+            made.push(Face { loops, n, color, hidden, tag });
         }
         for o in old {
             if !keep.contains(&o) {
@@ -542,7 +552,7 @@ impl Model {
             if used.contains_key(&i) {
                 let n = self.edges.len() as u32;
                 let along = self.with_pen(e.group, |m| m.insert_segment(a, b, e.soft, e.curve));
-                self.hide_edges(along.into_iter().filter(|i| *i >= n), e.hidden);
+                self.mark_edges(along.into_iter().filter(|i| *i >= n), e);
             } else {
                 loose.push((a, b, *e));
             }
@@ -550,14 +560,14 @@ impl Model {
         for (_, f) in other.faces() {
             let loops = other.loops3(f);
             let pl = Plane::new(loops[0][0], f.n);
-            let within = interior_point(&other.loops2(f, &pl.basis())).filter(|_| f.hidden > 0);
+            let within = interior_point(&other.loops2(f, &pl.basis())).filter(|_| f.hidden > 0 || f.tag > 0);
             let n = self.faces.len();
             self.replan(&pl, &HashSet::new(), &[Patch { loops, n: f.n, color: f.color, union: true }]);
             if let Some(p) = within {
                 let b = pl.basis();
                 let of = |g: &Face| pl.contains(self.v(g.loops[0][0])) && inside(p, self.loops2(g, &b).iter().map(|l| &l[..]));
                 let made = (n..self.faces.len()).find(|&i| self.faces[i].as_ref().is_some_and(of));
-                made.and_then(|i| self.faces[i].as_mut()).into_iter().for_each(|g| g.hidden = f.hidden);
+                made.and_then(|i| self.faces[i].as_mut()).into_iter().for_each(|g| (g.hidden, g.tag) = (f.hidden, f.tag));
             }
         }
         for (a, b, e) in loose {
@@ -565,7 +575,7 @@ impl Model {
             self.with_pen(e.group, |m| m.draw(&[(a, b)], e.curve));
             let along = self.edges().filter(|(i, x)| *i >= n && on_segment((self.v(x.a) + self.v(x.b)) * 0.5, a, b));
             let along: Vec<u32> = along.map(|x| x.0).collect();
-            self.hide_edges(along, e.hidden);
+            self.mark_edges(along, &e);
         }
     }
 
@@ -692,7 +702,7 @@ impl Model {
         let (a, b) = (x.a ^ x.b ^ v, y.a ^ y.b ^ v);
         let (p, q, m) = (self.v(a), self.v(b), self.v(v));
         let straight = (p - m).normalize().dot((q - m).normalize()) < -1.0 + 1e-10;
-        let alike = (x.soft, x.curve, x.group, x.hidden) == (y.soft, y.curve, y.group, y.hidden);
+        let alike = (x.soft, x.curve, x.group, x.hidden, x.tag) == (y.soft, y.curve, y.group, y.hidden, y.tag);
         if !straight || !alike || self.lookup.contains_key(&key(a, b)) {
             return;
         }
@@ -810,10 +820,11 @@ impl Model {
                 for k in 0..3 {
                     self.add_edge(t[k], t[(k + 1) % 3], false, false);
                 }
-                self.faces.push(Some(Face { loops: vec![t.to_vec()], n: m.normalize(), color: f.color, hidden: f.hidden }));
+                self.faces.push(Some(Face { loops: vec![t.to_vec()], n: m.normalize(), color: f.color, hidden: f.hidden, tag: f.tag }));
             }
         }
         self.sweep_orphans();
+        self.welded.extend(&remap);
         remap.into_values().collect()
     }
 }

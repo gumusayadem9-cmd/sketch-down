@@ -2,6 +2,7 @@
 
 use super::App;
 use super::tools::select;
+use crate::doc::Inst;
 use crate::model::{Edge, Face};
 use crate::render::Item;
 use eframe::egui::{Modifiers, Pos2, Response};
@@ -13,6 +14,7 @@ pub struct Parts {
     pub faces: HashSet<u32>,
     pub edges: HashSet<u32>,
     pub insts: HashSet<u32>,
+    pub notes: HashSet<u32>,
 }
 
 impl Parts {
@@ -23,6 +25,7 @@ impl Parts {
                 Item::Face(f) => p.faces.insert(f),
                 Item::Edge(e) => p.edges.insert(e),
                 Item::Inst(i) => p.insts.insert(i),
+                Item::Note(i) => p.notes.insert(i),
                 Item::Outside => false,
             };
         }
@@ -65,10 +68,13 @@ impl App {
     // ---- entities -------------------------------------------------------------------
 
     pub fn sees_edge(&self, e: &Edge) -> bool {
-        self.show_hidden || e.visible()
+        (self.show_hidden || e.visible()) && self.doc.tags.shows(e.tag)
     }
     pub fn sees_face(&self, f: &Face) -> bool {
-        self.show_hidden || f.hidden == 0
+        (self.show_hidden || f.hidden == 0) && self.doc.tags.shows(f.tag)
+    }
+    pub fn sees_inst(&self, i: &Inst) -> bool {
+        (self.show_hidden || i.hidden == 0) && self.doc.tags.shows(i.tag)
     }
     /// Everything that goes with an item: the rest of its curve, or of its smooth surface
     /// with the soft edges inside. Showing hidden geometry takes surfaces apart.
@@ -117,10 +123,11 @@ impl App {
     fn everything(&self) -> HashSet<Item> {
         let m = &self.doc.model;
         // Soft edges belong to their surfaces, seen or not.
-        let edges = m.edges().filter(|(_, e)| self.show_hidden || e.hidden == 0).map(|x| Item::Edge(x.0));
+        let edges = m.edges().filter(|(_, e)| (self.show_hidden || e.hidden == 0) && self.doc.tags.shows(e.tag)).map(|x| Item::Edge(x.0));
         let faces = m.faces().filter(|(_, f)| self.sees_face(f)).map(|x| Item::Face(x.0));
-        let insts = self.doc.insts.iter().enumerate().filter(|(_, i)| self.show_hidden || i.hidden == 0);
-        edges.chain(faces).chain(insts.map(|x| Item::Inst(x.0 as u32))).collect()
+        let insts = self.doc.insts.iter().enumerate().filter(|(_, i)| self.sees_inst(i));
+        let notes = self.doc.notes.iter().enumerate().filter(|(_, n)| self.sees_note(n)).map(|x| Item::Note(x.0 as u32));
+        edges.chain(faces).chain(insts.map(|x| Item::Inst(x.0 as u32))).chain(notes).collect()
     }
     pub fn invert_selection(&mut self) {
         self.set_tool(&select::INFO);
@@ -152,7 +159,7 @@ impl App {
             match *i {
                 Item::Edge(e) => v.extend(self.doc.model.edge(e).map(|e| [e.a, e.b]).into_iter().flatten()),
                 Item::Face(f) => v.extend(self.doc.model.face(f).into_iter().flat_map(|f| f.loops.iter().flatten())),
-                Item::Inst(_) | Item::Outside => {}
+                Item::Inst(_) | Item::Note(_) | Item::Outside => {}
             }
         }
         v
@@ -179,13 +186,15 @@ impl App {
     pub fn delete(&mut self) {
         self.cancel();
         let p = Parts::of(&std::mem::take(&mut self.sel));
-        if p.faces.is_empty() && p.edges.is_empty() && p.insts.is_empty() {
+        if p.faces.is_empty() && p.edges.is_empty() && self.unlocked(&p.insts).is_empty() && p.notes.is_empty() {
+            self.note_locked(&p.insts);
             return;
         }
         self.edit_doc(|d| {
             d.model.erase_faces(p.faces);
             d.model.erase_edges(&p.edges);
             d.remove_insts(&p.insts);
+            d.remove_notes(&p.notes);
         });
     }
     pub fn reverse(&mut self) {

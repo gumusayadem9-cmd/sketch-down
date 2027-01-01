@@ -7,10 +7,17 @@ use eframe::egui::{Context, Grid, Id, Modal, ScrollArea, Ui};
 
 impl App {
     pub fn dialogs(&mut self, ctx: &Context) {
+        self.writing_field(ctx);
         if let Some(p) = self.pending {
             let r = Modal::new(Id::unique("unsaved")).show(ctx, |ui| self.unsaved(ui, p));
             if r.should_close() {
                 self.pending = None;
+            }
+        }
+        if let Some(k) = self.rescale {
+            let r = Modal::new(Id::unique("rescale")).show(ctx, |ui| self.rescaling(ui, k));
+            if r.should_close() {
+                self.rescale = None;
             }
         }
         if self.help {
@@ -34,6 +41,33 @@ impl App {
             }
             if ui.button(self.t("Vazgeç", "Cancel")).clicked() {
                 self.pending = None;
+            }
+        });
+    }
+
+    fn rescaling(&mut self, ui: &mut Ui, k: f64) {
+        let inside = self.doc.depth() > 0;
+        ui.heading(if inside {
+            self.t("Grup yeniden boyutlandırılsın mı?", "Resize the group?")
+        } else {
+            self.t("Model yeniden boyutlandırılsın mı?", "Resize the model?")
+        });
+        ui.label(if !inside {
+            self.t("Her şey ölçtüğün uzunluk yazdığın değere gelecek biçimde büyütülür ya da küçültülür.", "Everything is scaled so that the length you measured becomes the one you typed.")
+        } else if self.doc.edits_elsewhere() {
+            self.t("Yalnızca düzenlediğin bileşen ve bütün kopyaları değişir.", "Only the component you are editing changes, with all of its copies.")
+        } else {
+            self.t("Yalnızca düzenlediğin grup değişir.", "Only the group you are editing changes.")
+        });
+        ui.label(format!("{}: × {}", self.t("Oran", "Factor"), format!("{k:.4}").trim_end_matches('0').trim_end_matches('.')));
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui.button(self.t("Boyutlandır", "Resize")).clicked() {
+                self.rescale = None;
+                self.resize_all(k);
+            }
+            if ui.button(self.t("Vazgeç", "Cancel")).clicked() {
+                self.rescale = None;
             }
         });
     }

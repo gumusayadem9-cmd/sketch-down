@@ -1,7 +1,7 @@
 //! How an inference is shown: markers, guiding lines and names.
 
 use super::infer::Lines;
-use super::snap::{AXES, AXIS_COLORS, Kind, Rel, Snap, clip};
+use super::snap::{AXES, AXIS_COLORS, Guide, Kind, Rel, Snap, clip};
 use super::tools::Pointer;
 use super::{App, PREVIEW};
 use crate::geom::Basis;
@@ -82,6 +82,12 @@ impl App {
     fn snap_name(&self, s: &Snap) -> Option<(String, Color32)> {
         let (name, c) = match s.kind {
             Kind::End if s.p == DVec3::ZERO => (self.t("Başlangıç noktası (orijin)", "Origin"), Color32::from_rgb(30, 170, 80)),
+            Kind::End if matches!(s.via.owner, Some(Item::Note(_))) => (self.t("Kılavuz noktası", "Guide point"), Color32::from_rgb(30, 170, 80)),
+            Kind::Edge if s.via.guide == Some(Guide::Line) => (self.t("Kılavuz üzerinde", "On guide"), Color32::from_rgb(120, 80, 190)),
+            Kind::Edge if let Some(Guide::Axis(i)) = s.via.guide => (
+                [self.t("X ekseni üzerinde", "On the X axis"), self.t("Y ekseni üzerinde", "On the Y axis"), self.t("Z ekseni üzerinde", "On the Z axis")][i],
+                AXIS_COLORS[i],
+            ),
             Kind::End => (self.t("Uç nokta", "Endpoint"), Color32::from_rgb(30, 170, 80)),
             Kind::Mid => (self.t("Orta nokta", "Midpoint"), Color32::from_rgb(20, 170, 200)),
             Kind::Center => (self.t("Merkez", "Center"), Color32::from_rgb(20, 90, 160)),
@@ -107,8 +113,8 @@ impl App {
         };
         Some(match s.via.owner {
             Some(Item::Outside) => (format!("{name} ({})", self.t("grubun dışında", "outside active")), c),
-            Some(_) => (format!("{name} ({})", self.t("grup içinde", "in group")), MAGENTA),
-            None => (name.into(), c),
+            Some(Item::Inst(_)) => (format!("{name} ({})", self.t("grup içinde", "in group")), MAGENTA),
+            _ => (name.into(), c),
         })
     }
 

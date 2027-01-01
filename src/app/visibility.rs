@@ -17,6 +17,7 @@ impl App {
             d.model.hide_edges(p.edges, stamp);
             d.model.hide_faces(p.faces, stamp);
             d.hide_insts(&p.insts, stamp);
+            d.hide_notes(&p.notes, stamp);
         });
         if !self.show_hidden {
             self.sel.retain(|i| !items.contains(i));
@@ -33,6 +34,7 @@ impl App {
             d.model.hide_edges(p.edges, 0);
             d.model.hide_faces(p.faces, 0);
             d.hide_insts(&p.insts, 0);
+            d.hide_notes(&p.notes, 0);
         });
     }
     /// Whether some of the items are hidden.
@@ -41,6 +43,7 @@ impl App {
             Item::Edge(e) => self.doc.model.edge(e).is_some_and(|e| e.hidden > 0),
             Item::Face(f) => self.doc.model.face(f).is_some_and(|f| f.hidden > 0),
             Item::Inst(i) => self.doc.insts.get(i as usize).is_some_and(|i| i.hidden > 0),
+            Item::Note(i) => self.doc.notes.get(i as usize).is_some_and(|n| n.hidden > 0),
             Item::Outside => false,
         })
     }
@@ -63,6 +66,7 @@ impl App {
         back.extend(m.edges().filter(|(_, e)| e.hidden >= since).map(|x| Item::Edge(x.0)));
         back.extend(m.faces().filter(|(_, f)| f.hidden >= since).map(|x| Item::Face(x.0)));
         back.extend(insts.iter().enumerate().filter(|(_, i)| i.hidden >= since).map(|x| Item::Inst(x.0 as u32)));
+        back.extend(self.doc.notes.iter().enumerate().filter(|(_, n)| n.hidden >= since).map(|x| Item::Note(x.0 as u32)));
         self.edit_doc(|d| d.unhide_since(since));
         self.pick(back, Pick::Replace);
     }
@@ -77,6 +81,7 @@ impl App {
                 Item::Edge(e) => m.edge(e).is_none_or(|e| e.hidden > 0),
                 Item::Face(f) => m.face(f).is_none_or(|f| f.hidden > 0),
                 Item::Inst(i) => self.doc.insts.get(i as usize).is_none_or(|i| i.hidden > 0),
+                Item::Note(i) => self.doc.notes.get(i as usize).is_none_or(|n| n.hidden > 0),
                 Item::Outside => true,
             });
             let gone: HashSet<Item> = gone.collect();

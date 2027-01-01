@@ -1,6 +1,7 @@
 //! The View and Camera menus.
 
 use super::App;
+use super::notes;
 use super::commands::{Command, Entry, Menu, command, toggle};
 use super::tools::{navigate, walk};
 use crate::camera::Projection;
@@ -10,7 +11,7 @@ use eframe::egui::{Key, Modifiers};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 pub static VIEW: &[Entry] = &[
-    Cmd(&AXES), Cmd(&GRID), Cmd(&HIDDEN), Line,
+    Cmd(&AXES), Cmd(&notes::GUIDES), Cmd(&GRID), Cmd(&HIDDEN), Line,
     Cmd(&SHADOWS), Cmd(&FOG), Line,
     Sub(&Menu {
         tr: "Kenar stili",

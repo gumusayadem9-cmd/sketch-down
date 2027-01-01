@@ -2,14 +2,15 @@
 //! A missing or damaged file, or a damaged entry, simply means the defaults.
 
 use crate::look::Style;
-use crate::units::Unit;
+use crate::units::{Unit, Units};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Settings {
     pub turkish: bool,
-    pub unit: Unit,
+    /// For new documents; a file brings its own.
+    pub unit: Units,
     /// For new documents; a file brings its own.
     pub style: Style,
     pub axes: bool,
@@ -25,7 +26,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             turkish: true,
-            unit: Unit::M,
+            unit: Units::default(),
             style: Style::default(),
             axes: true,
             grid: false,
@@ -74,7 +75,7 @@ impl Settings {
     fn to_json(&self) -> String {
         let v = json!({
             "language": if self.turkish { "tr" } else { "en" },
-            "unit": self.unit.name(),
+            "units": self.unit,
             "style": self.style,
             "axes": self.axes,
             "grid": self.grid,
@@ -94,7 +95,12 @@ impl Settings {
             }
         }
         r.turkish = v["language"] != "en";
-        r.unit = Unit::ALL.into_iter().find(|u| v["unit"] == u.name()).unwrap_or(r.unit);
+        // Older versions only knew the unit.
+        if let Some(u) = Unit::ALL.into_iter().find(|u| v["unit"] == u.name()) {
+            r.unit = Units::of(u);
+        }
+        read(&v, "units", &mut r.unit);
+        r.unit = r.unit.checked();
         read(&v, "style", &mut r.style);
         read(&v, "axes", &mut r.axes);
         read(&v, "grid", &mut r.grid);
@@ -115,7 +121,7 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let mut s = Settings { turkish: false, unit: Unit::Mm, grid: true, side_width: 300.0, ..Settings::default() };
+        let mut s = Settings { turkish: false, unit: Units::of(Unit::Mm), grid: true, side_width: 300.0, ..Settings::default() };
         s.style.xray = true;
         s.hidden_panels = vec!["Fog".into()];
         assert_eq!(Settings::from_json(&s.to_json()), s);
@@ -127,6 +133,6 @@ mod tests {
             assert_eq!(Settings::from_json(s), Settings::default(), "{s}");
         }
         let s = Settings::from_json(r#"{"unit":"cm","window":[1e30,-4],"side_width":1,"grid":"yes"}"#);
-        assert_eq!((s.unit, s.window, s.side_width, s.grid), (Unit::Cm, [8000.0, 480.0], 180.0, false));
+        assert_eq!((s.unit, s.window, s.side_width, s.grid), (Units::of(Unit::Cm), [8000.0, 480.0], 180.0, false));
     }
 }

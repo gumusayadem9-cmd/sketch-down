@@ -90,10 +90,19 @@ pub struct Via {
     pub from: [Option<(DVec3, usize)>; 2],
     /// The line it is on, as a point and a direction.
     pub rail: Option<(DVec3, DVec3)>,
+    /// It is on a guide or an axis.
+    pub guide: Option<Guide>,
     /// The line or plane is locked.
     pub locked: bool,
     /// Point of the geometry under the pointer that was brought onto what is locked.
     pub foot: Option<DVec3>,
+}
+
+/// A line without ends that is there to be snapped to.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Guide {
+    Line,
+    Axis(usize),
 }
 
 /// What a tool wants from the inference.
@@ -105,6 +114,8 @@ pub struct Snapping<'a> {
     pub axes: bool,
     /// Geometry being dragged must not attract the pointer.
     pub held: Option<&'a Grab>,
+    /// The axes can be snapped to like guides.
+    pub on_axes: bool,
 }
 
 impl Snapping<'_> {
@@ -118,6 +129,7 @@ impl Snapping<'_> {
         self.moving().is_some_and(|g| match i {
             Item::Face(f) => app.doc.model.face(f).is_none_or(|f| f.loops.iter().flatten().any(|v| g.verts.contains(v))),
             Item::Inst(i) => g.insts.contains(&i),
+            Item::Note(i) => g.notes.contains(&i),
             _ => false,
         })
     }
@@ -195,7 +207,8 @@ impl App {
         if let Some(Item::Face(f)) = self.surface_at(pos) { Some(f) } else { None }
     }
     pub fn item_at(&self, pos: Pos2) -> Option<Item> {
-        self.edge_at(pos).or_else(|| self.surface_at(pos)).filter(|i| *i != Item::Outside)
+        let drawn = self.sign_at(pos).or_else(|| self.edge_at(pos)).or_else(|| self.surface_at(pos));
+        drawn.filter(|i| *i != Item::Outside)
     }
     /// World point the camera moves around.
     pub fn focus(&self, pos: Pos2) -> DVec3 {
@@ -296,6 +309,7 @@ struct Near {
     b: DVec3,
     /// The point of it that is under the pointer.
     at: DVec3,
+    guide: Option<Guide>,
 }
 
 /// Everything around the pointer's ray, collected once so that the many questions
@@ -349,7 +363,7 @@ impl<'a> Probe<'a> {
     fn collect(&mut self) {
         let (app, ctx, m) = (self.app, self.ctx, &self.app.doc.model);
         let mut edges = vec![];
-        let mut add = |id, owner: Option<Item>, a: DVec3, b: DVec3| {
+        let mut add = |id, owner: Option<Item>, a: DVec3, b: DVec3, guide: Option<Guide>| {
             if !self.touches((a + b) * 0.5, a.distance(b) * 0.5) {
                 return;
             }
@@ -361,16 +375,26 @@ impl<'a> Probe<'a> {
             }
             let held = match owner {
                 Some(o) => ctx.skips(app, o),
-                None => m.edge(id).is_none_or(|e| ctx.skips_vert(e.a) || ctx.skips_vert(e.b)),
+                None => guide.is_none() && m.edge(id).is_none_or(|e| ctx.skips_vert(e.a) || ctx.skips_vert(e.b)),
             };
             if !held {
                 let len = a.distance(b);
                 let s = app.ray(on).closest_on_line(a, (b - a) / len).unwrap_or(0.0);
-                edges.push(Near { d, id, owner, a, b, at: a + (b - a) / len * s.clamp(0.0, len) });
+                edges.push(Near { d, id, owner, a, b, at: a + (b - a) / len * s.clamp(0.0, len), guide });
             }
         };
-        app.scene.own_edges.iter().for_each(|e| add(e.0, None, e.1, e.2));
-        app.rest.edges.iter().for_each(|e| add(0, Some(e.0), e.1, e.2));
+        app.scene.own_edges.iter().for_each(|e| add(e.0, None, e.1, e.2, None));
+        for s in [&app.scene, &app.rest] {
+            s.edges.iter().for_each(|e| add(0, Some(e.0), e.1, e.2, None));
+            s.guides.iter().for_each(|e| add(0, Some(e.0), e.1, e.2, Some(Guide::Line)));
+        }
+        if ctx.on_axes {
+            let (o, xf) = (self.f.world(DVec3::ZERO), self.f.guides());
+            for (i, a) in AXES.into_iter().enumerate() {
+                let d = xf.transform_vector3(a) * 1000.0;
+                add(u32::MAX, None, o - d, o + d, Some(Guide::Axis(i)));
+            }
+        }
         edges.sort_by(|a, b| a.d.total_cmp(&b.d));
         let mut tris = vec![];
         for (i, t) in app.scene.pick.iter().chain(&app.rest.pick) {
@@ -411,7 +435,7 @@ impl<'a> Probe<'a> {
     fn local(&self, e: &Near) -> [DVec3; 2] {
         let m = &self.app.doc.model;
         match m.edge(e.id) {
-            Some(own) if e.owner.is_none() => [m.v(own.a), m.v(own.b)],
+            Some(own) if e.owner.is_none() && e.guide.is_none() => [m.v(own.a), m.v(own.b)],
             _ => [self.f.local(e.a), self.f.local(e.b)],
         }
     }
@@ -548,7 +572,7 @@ impl Base {
         let own = own.filter_map(|(v, w)| Some((q.near(*w, 10.0)?, *w, snap(m.v(*v), Kind::End, None, None))));
         let marks = [(DVec3::ZERO, 10.0)].into_iter().chain(q.ctx.anchor.map(|a| (a, 6.0)));
         let marks = marks.filter_map(|(p, r)| Some((q.near(f.world(p), r)?, f.world(p), snap(p, Kind::End, None, None))));
-        let around = app.rest.verts.iter().filter(|v| q.touches(v.1, 0.0) && !q.ctx.skips(app, v.0));
+        let around = app.scene.verts.iter().chain(&app.rest.verts).filter(|v| q.touches(v.1, 0.0) && !q.ctx.skips(app, v.0));
         let around = around.filter_map(|v| Some((q.near(v.1, 10.0)?, v.1, snap(f.local(v.1), Kind::End, Some(v.0), None))));
         if let Some(s) = closest_visible(own.chain(marks).chain(around).collect()) {
             return Some(s);
@@ -574,7 +598,7 @@ impl Base {
         if let Some(s) = closest_visible(cross) {
             return Some(s);
         }
-        let mids = on.iter().filter_map(|e| {
+        let mids = on.iter().filter(|e| e.guide.is_none()).filter_map(|e| {
             let [a, b] = q.local(e);
             let w = (e.a + e.b) * 0.5;
             Some((q.near(w, 8.0)?, w, snap((a + b) * 0.5, Kind::Mid, e.owner, Some([a, b]))))
@@ -588,7 +612,7 @@ impl Base {
     }
     fn edge(q: &Probe) -> Option<Snap> {
         let e = q.edges.iter().filter(|e| e.d < 8.0).take(8).find(|e| !q.covered(e.at))?;
-        let via = Via { owner: e.owner, edge: Some(q.local(e)), ..Via::default() };
+        let via = Via { owner: e.owner, edge: Some(q.local(e)), guide: e.guide, ..Via::default() };
         Some(Snap { p: q.f.local(e.at), kind: Kind::Edge, n: None, via })
     }
 }

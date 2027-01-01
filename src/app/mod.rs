@@ -16,6 +16,8 @@ mod infer;
 mod input;
 mod marks;
 mod nav;
+mod notes;
+mod organise;
 mod pages;
 mod selection;
 mod snap;
@@ -35,7 +37,7 @@ use crate::gl::Renderer;
 use crate::look::{Look, Style};
 use crate::render::{Item, Scene};
 use crate::settings::{SIDE_WIDTH, Settings};
-use crate::units::Unit;
+use crate::units::Units;
 use eframe::egui::{self, Color32, Modifiers, Pos2, Rect, vec2};
 use eframe::glow;
 use files::Pending;
@@ -108,11 +110,21 @@ pub struct App {
     note: String,
     title: String,
     turkish: bool,
-    unit: Unit,
+    unit: Units,
     grid: bool,
     axes: bool,
     /// Show hidden and soft geometry, so that it can be picked.
     show_hidden: bool,
+    hide_guides: bool,
+    /// Shows everything in the colour of its tag.
+    color_by_tag: bool,
+    /// Text being edited in the view.
+    writing: Option<notes::Writing>,
+    /// A factor to scale everything by, waiting for confirmation.
+    rescale: Option<f64>,
+    sights: notes::Sights,
+    /// For measuring text outside of drawing; absent in tests.
+    fonts: Option<egui::Context>,
     help: bool,
     /// The style for new documents, window and panels. `remember` adds language, unit, grid and axes.
     settings: Settings,
@@ -125,6 +137,7 @@ impl App {
         let gl = cc.gl.as_ref().ok_or("OpenGL is not available")?;
         cc.egui_ctx.set_theme(egui::Theme::Light);
         let mut app = Self::with_renderer(Some(Arc::new(Mutex::new(Renderer::new(gl)?))), settings);
+        app.fonts = Some(cc.egui_ctx.clone());
         if let Some(p) = path {
             app.load(p);
         }
@@ -171,10 +184,16 @@ impl App {
             note: String::new(),
             title: String::new(),
             turkish: settings.turkish,
-            unit: settings.unit,
+            unit: Units { comma: settings.turkish, ..settings.unit },
             grid: settings.grid,
             axes: settings.axes,
             show_hidden: false,
+            hide_guides: false,
+            color_by_tag: false,
+            writing: None,
+            rescale: None,
+            sights: notes::Sights::default(),
+            fonts: None,
             help: false,
             saved: settings.clone(),
             settings,
@@ -202,7 +221,7 @@ impl App {
                 s.window = [r.width(), r.height()];
             }
         });
-        (s.turkish, s.unit, s.grid, s.axes) = (self.turkish, self.unit, self.grid, self.axes);
+        (s.turkish, s.grid, s.axes) = (self.turkish, self.grid, self.axes);
         let old = &self.saved;
         let calm = Settings { window: old.window, maximized: old.maximized, side_width: old.side_width, ..s.clone() };
         // Not at every step of a slider.
@@ -216,6 +235,7 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.unit.comma = self.turkish;
         if ctx.input(|i| i.viewport().close_requested()) && self.dirty && !self.quitting {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.pending = Some(Pending::Quit);

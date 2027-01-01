@@ -11,11 +11,13 @@ mod gl;
 mod icons;
 mod look;
 mod model;
+mod note;
 mod offset;
 mod page;
 mod render;
 mod settings;
 mod sun;
+mod tags;
 mod units;
 
 use settings::Settings;

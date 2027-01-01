@@ -70,7 +70,7 @@ impl App {
             self.note = self.t("Önce bir şey seç", "Select something first").into();
             return false;
         }
-        self.clip = Some(Arc::new(self.doc.copy(&p.faces, &p.edges, &p.insts)));
+        self.clip = Some(Arc::new(self.doc.copy_with(&p.faces, &p.edges, &p.insts, &p.notes)));
         // Without any text on the system's clipboard, Ctrl+V would not be reported.
         ctx.copy_text("sketch-down".into());
         true

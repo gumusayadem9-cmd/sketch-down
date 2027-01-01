@@ -6,13 +6,17 @@
 //! in that definition's own coordinates.
 
 mod clip;
+mod notes;
+mod organise;
 
 pub use clip::Clip;
 
 use crate::frame::usable;
 use crate::geom::EPS;
 use crate::model::Model;
+use crate::note::Note;
 use crate::page::Page;
+use crate::tags::Tags;
 use glam::{DAffine3, DVec3};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -43,11 +47,20 @@ pub struct Inst {
     /// Like `Edge::hidden`.
     #[serde(skip_serializing_if = "is_zero")]
     pub hidden: u32,
+    /// See `tags`; 0 for none.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub tag: u32,
+    /// Cannot be moved, changed or erased until it is unlocked.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    /// Tells it from the others beside it, when something refers to it; else 0.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub key: u32,
 }
 
 impl Inst {
     pub fn new(def: usize, xf: DAffine3) -> Self {
-        Self { def, xf, color: None, hidden: 0 }
+        Self { def, xf, color: None, hidden: 0, tag: 0, locked: false, key: 0 }
     }
 }
 
@@ -60,12 +73,21 @@ fn is_zero(n: &u32) -> bool {
 pub struct Look {
     pub color: Option<[u8; 3]>,
     pub hidden: bool,
+    /// The tag of what it is in, for what has none of its own.
+    pub tag: u32,
+    /// One of the tags around it is switched off.
+    pub off: bool,
 }
 
 impl Look {
     /// The look inside an instance that itself has this look around it.
-    fn within(self, i: &Inst) -> Self {
-        Self { color: i.color.or(self.color), hidden: self.hidden || i.hidden > 0 }
+    fn within(self, i: &Inst, tags: &Tags) -> Self {
+        Self {
+            color: i.color.or(self.color),
+            hidden: self.hidden || i.hidden > 0,
+            tag: if i.tag > 0 { i.tag } else { self.tag },
+            off: self.off || !tags.shows(i.tag),
+        }
     }
 }
 
@@ -78,13 +100,20 @@ struct InstFile {
     color: Option<[u8; 3]>,
     #[serde(default)]
     hidden: u32,
+    #[serde(default)]
+    tag: u32,
+    #[serde(default)]
+    locked: bool,
+    #[serde(default)]
+    key: u32,
 }
 
 impl TryFrom<InstFile> for Inst {
     type Error = &'static str;
     fn try_from(f: InstFile) -> Result<Self, Self::Error> {
         let xf = f.xf.or(f.at.map(DAffine3::from_translation)).ok_or("instance without a position")?;
-        if usable(&xf) { Ok(Self { def: f.def, xf, color: f.color, hidden: f.hidden }) } else { Err("invalid instance transform") }
+        let InstFile { def, color, hidden, tag, locked, key, .. } = f;
+        if usable(&xf) { Ok(Self { def, xf, color, hidden, tag, locked, key }) } else { Err("invalid instance transform") }
     }
 }
 
@@ -97,6 +126,9 @@ pub struct Def {
     pub model: Model,
     #[serde(default)]
     pub insts: Vec<Inst>,
+    /// Guides, dimensions and texts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::note::lenient")]
+    notes: Vec<Note>,
     #[serde(skip)]
     id: Id,
 }
@@ -107,8 +139,12 @@ pub struct Doc {
     defs: Vec<Arc<Def>>,
     /// Instance indices leading from the scene to the active definition.
     path: Vec<usize>,
+    /// Places the scene's own axes in the world.
+    root: DAffine3,
     pub model: Model,
     pub insts: Vec<Inst>,
+    pub notes: Vec<Note>,
+    pub tags: Arc<Tags>,
     /// Saved views, shown as tabs.
     pub pages: Arc<Vec<Page>>,
     /// The view when the file was saved; not kept up to date in between.
@@ -133,6 +169,10 @@ struct File {
     pages: Vec<Page>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     view: Option<Page>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    axes: Option<DAffine3>,
+    #[serde(default, skip_serializing_if = "Tags::is_empty")]
+    tags: Tags,
 }
 
 impl Default for Doc {
@@ -143,7 +183,17 @@ impl Default for Doc {
 
 impl Doc {
     pub fn from_model(model: Model) -> Self {
-        Self { defs: vec![Arc::default()], path: vec![], model, insts: vec![], pages: Arc::default(), last_view: None }
+        Self {
+            defs: vec![Arc::default()],
+            path: vec![],
+            root: DAffine3::IDENTITY,
+            model,
+            insts: vec![],
+            notes: vec![],
+            tags: Arc::default(),
+            pages: Arc::default(),
+            last_view: None,
+        }
     }
 
     // ---- structure --------------------------------------------------------
@@ -154,7 +204,7 @@ impl Doc {
     /// Places the active definition in the world.
     pub fn xf(&self) -> DAffine3 {
         let mut d = 0;
-        let mut xf = DAffine3::IDENTITY;
+        let mut xf = self.root;
         for &i in &self.path {
             let inst = self.defs[d].insts[i];
             xf *= inst.xf;
@@ -196,10 +246,11 @@ impl Doc {
         let d = Arc::make_mut(&mut self.defs[a]);
         d.model = self.model.clone();
         d.insts = self.insts.clone();
+        d.notes = self.notes.clone();
     }
     fn check_out(&mut self) {
         let d = &self.defs[self.active()];
-        (self.model, self.insts) = (d.model.clone(), d.insts.clone());
+        (self.model, self.insts, self.notes) = (d.model.clone(), d.insts.clone(), d.notes.clone());
     }
     /// How often each definition is referenced by something still in use.
     fn refs(&self) -> Vec<usize> {
@@ -261,7 +312,7 @@ impl Doc {
         let (m, insts) = self.parts(def);
         f(m, xf, look);
         for i in insts {
-            self.visit_looks(i.def, xf * i.xf, look.within(i), f);
+            self.visit_looks(i.def, xf * i.xf, look.within(i, &self.tags), f);
         }
     }
     /// Look of the active definition where it is being edited.
@@ -269,32 +320,32 @@ impl Doc {
         let (mut d, mut look) = (0, Look::default());
         for &i in &self.path {
             let inst = &self.defs[d].insts[i];
-            look = look.within(inst);
+            look = look.within(inst, &self.tags);
             d = inst.def;
         }
         look
     }
     /// Visits everything except the active model itself, in world coordinates.
     pub fn visit_rest<'a>(&'a self, f: &mut dyn FnMut(&'a Model, DAffine3, Place, Look)) {
-        let (mut d, mut xf, mut look) = (0, DAffine3::IDENTITY, Look::default());
+        let (mut d, mut xf, mut look) = (0, self.root, Look::default());
         for &step in &self.path {
             let def = &self.defs[d];
             f(&def.model, xf, Place::Outside, look);
             for (_, x) in def.insts.iter().enumerate().filter(|(i, _)| *i != step) {
-                self.visit_looks(x.def, xf * x.xf, look.within(x), &mut |m, p, l| f(m, p, Place::Outside, l));
+                self.visit_looks(x.def, xf * x.xf, look.within(x, &self.tags), &mut |m, p, l| f(m, p, Place::Outside, l));
             }
-            look = look.within(&def.insts[step]);
+            look = look.within(&def.insts[step], &self.tags);
             xf *= def.insts[step].xf;
             d = def.insts[step].def;
         }
         for (i, x) in self.insts.iter().enumerate() {
-            self.visit_looks(x.def, xf * x.xf, look.within(x), &mut |m, p, l| f(m, p, Place::Inst(i), l));
+            self.visit_looks(x.def, xf * x.xf, look.within(x, &self.tags), &mut |m, p, l| f(m, p, Place::Inst(i), l));
         }
     }
     /// Like `flat`, with colours of instances given to the faces that show them.
     pub fn painted(&self) -> Vec<(Cow<'_, Model>, DAffine3)> {
         let mut v = vec![];
-        self.visit_looks(0, DAffine3::IDENTITY, Look::default(), &mut |m, xf, look| {
+        self.visit_looks(0, self.root, Look::default(), &mut |m, xf, look| {
             v.push((look.color.map_or(Cow::Borrowed(m), |c| Cow::Owned(m.with_base_colour(c))), xf));
         });
         v
@@ -302,7 +353,7 @@ impl Doc {
     /// The complete scene in world coordinates.
     pub fn flat(&self) -> Vec<(&Model, DAffine3)> {
         let mut v = vec![];
-        self.visit(0, DAffine3::IDENTITY, &mut |m, xf| v.push((m, xf)));
+        self.visit(0, self.root, &mut |m, xf| v.push((m, xf)));
         v
     }
     fn def_bounds(&self, def: usize, xf: DAffine3) -> Option<(DVec3, DVec3)> {
@@ -364,7 +415,7 @@ impl Doc {
         self.path.pop();
         self.check_out();
         let d = &self.defs[def];
-        if d.model.is_empty() && d.insts.is_empty() {
+        if d.model.is_empty() && d.insts.is_empty() && d.notes.is_empty() {
             self.insts.retain(|x| x.def != def);
         }
         true
@@ -421,33 +472,50 @@ impl Doc {
         let outer = outer.into_iter().map(|(_, x)| *x).collect();
         let name = self.next_name(stem);
         self.insts = outer;
-        self.defs.push(Arc::new(Def { name, component, model, insts: inner, id: Id::default() }));
+        self.defs.push(Arc::new(Def { name, component, model, insts: inner, notes: vec![], id: Id::default() }));
         self.insts.push(Inst::new(self.defs.len() - 1, DAffine3::from_translation(at)));
         Some(self.insts.len() - 1)
     }
     /// Dissolves instances into the active definition.
     pub fn explode(&mut self, which: &HashSet<u32>) {
         let old = std::mem::take(&mut self.insts);
-        let mut add = vec![];
+        let (mut add, mut notes) = (vec![], vec![]);
         for (i, x) in old.into_iter().enumerate() {
-            if which.contains(&(i as u32)) {
+            if which.contains(&(i as u32)) && !x.locked {
                 let d = self.defs[x.def].clone();
-                match x.color {
-                    Some(c) => self.model.append(&d.model.with_base_colour(c), &x.xf),
-                    None => self.model.append(&d.model, &x.xf),
+                let mut m = match x.color {
+                    Some(c) => Cow::Owned(d.model.with_base_colour(c)),
+                    None => Cow::Borrowed(&d.model),
+                };
+                // What had no tag was seen by that of the group.
+                let tag = |t: u32| if t > 0 { t } else { x.tag };
+                if x.tag > 0 {
+                    m.to_mut().tag_untagged(x.tag);
                 }
-                add.extend(d.insts.iter().map(|y| Inst { xf: x.xf * y.xf, color: y.color.or(x.color), ..*y }));
+                self.model.append(&m, &x.xf);
+                let inner = |y: &Inst| Inst { xf: x.xf * y.xf, color: y.color.or(x.color), tag: tag(y.tag), ..*y };
+                add.extend(d.insts.iter().map(inner));
+                let loose = d.notes.iter().map(|n| self.placed(x.def, n).loose());
+                notes.extend(loose.map(|n| (Note { tag: tag(n.tag), ..n }, x.xf)));
             } else {
                 self.insts.push(x);
             }
         }
-        self.insts.extend(add);
+        for mut x in add {
+            if self.insts.iter().any(|y| y.key == x.key) {
+                x.key = 0;
+            }
+            self.insts.push(x);
+        }
+        for (n, xf) in notes {
+            self.put_notes(&[n], &xf);
+        }
     }
     pub fn remove_insts(&mut self, which: &HashSet<u32>) {
         let mut i = 0;
-        self.insts.retain(|_| {
+        self.insts.retain(|x| {
             i += 1;
-            !which.contains(&(i - 1))
+            x.locked || !which.contains(&(i - 1))
         });
     }
     /// Applies a transform given in active coordinates. Refuses, changing nothing,
@@ -455,7 +523,7 @@ impl Doc {
     pub fn transform_insts(&mut self, which: &HashSet<u32>, by: &DAffine3) -> bool {
         let mut new = self.insts.clone();
         for &i in which {
-            if let Some(x) = new.get_mut(i as usize) {
+            if let Some(x) = new.get_mut(i as usize).filter(|x| !x.locked) {
                 x.xf = *by * x.xf;
             }
         }
@@ -472,7 +540,7 @@ impl Doc {
             .iter()
             .enumerate()
             .filter(|(i, _)| which.contains(&(*i as u32)))
-            .map(|(_, x)| Inst { xf: *by * x.xf, ..*x })
+            .map(|(_, x)| Inst { xf: *by * x.xf, key: 0, ..*x })
             .filter(|x| usable(&x.xf))
             .collect();
         let first = self.insts.len() as u32;
@@ -480,12 +548,14 @@ impl Doc {
         (first..self.insts.len() as u32).collect()
     }
     pub fn last_hidden(&self) -> u32 {
-        self.insts.iter().map(|i| i.hidden).max().unwrap_or(0).max(self.model.last_hidden())
+        let own = self.insts.iter().map(|i| i.hidden).chain(self.notes.iter().map(|n| n.hidden));
+        own.max().unwrap_or(0).max(self.model.last_hidden())
     }
     /// Shows everything in the active definition hidden at `stamp` or later.
     pub fn unhide_since(&mut self, stamp: u32) {
         self.model.unhide_since(stamp);
         self.insts.iter_mut().filter(|i| i.hidden >= stamp).for_each(|i| i.hidden = 0);
+        self.notes.iter_mut().filter(|n| n.hidden >= stamp).for_each(|n| n.hidden = 0);
     }
     pub fn hide_insts(&mut self, which: &HashSet<u32>, stamp: u32) {
         for &i in which {
@@ -494,14 +564,14 @@ impl Doc {
     }
     pub fn paint_insts(&mut self, which: &HashSet<u32>, color: Option<[u8; 3]>) {
         for &i in which {
-            self.insts.get_mut(i as usize).into_iter().for_each(|i| i.color = color);
+            self.insts.get_mut(i as usize).into_iter().filter(|i| !i.locked).for_each(|i| i.color = color);
         }
     }
     pub fn is_empty(&self) -> bool {
-        self.model.is_empty() && self.insts.is_empty()
+        self.model.is_empty() && self.insts.is_empty() && self.notes.is_empty()
     }
     pub fn bytes(&self) -> usize {
-        self.model.bytes() + self.insts.len() * 112 + self.defs.len() * 8 + 256
+        self.model.bytes() + self.insts.len() * 128 + self.notes.len() * 320 + self.defs.len() * 8 + 256
     }
 
     // ---- persistence --------------------------------------------------------------
@@ -525,7 +595,8 @@ impl Doc {
             })
             .collect();
         let (pages, view) = (d.pages.to_vec(), d.last_view.as_deref().cloned());
-        serde_json::to_string(&File { version: 3, defs, pages, view })
+        let axes = Some(d.root).filter(|r| *r != DAffine3::IDENTITY);
+        serde_json::to_string(&File { version: 3, defs, pages, view, axes, tags: (*d.tags).clone() })
     }
 
     pub fn from_json(s: &str) -> Result<Self, String> {
@@ -570,11 +641,19 @@ impl Doc {
             defs,
             pages: Arc::new(file.pages.into_iter().map(Page::checked).collect()),
             last_view: file.view.map(|v| Arc::new(v.checked())),
+            tags: Arc::new(file.tags.checked()),
+            root: file.axes.filter(rigid).unwrap_or(DAffine3::IDENTITY),
             ..Self::default()
         };
         doc.check_out();
         Ok(doc)
     }
+}
+
+/// Turns and shifts only.
+fn rigid(xf: &DAffine3) -> bool {
+    let m = &xf.matrix3;
+    xf.is_finite() && (m.transpose() * *m).abs_diff_eq(glam::DMat3::IDENTITY, 1e-9) && m.determinant() > 0.0
 }
 
 /// Twelve edges of a box, slightly inflated to stand clear of the content.
@@ -936,7 +1015,7 @@ mod tests {
         let colours: Vec<_> = d.painted().iter().filter_map(|(m, _)| Some(m.faces().next()?.1.color)).collect();
         assert_eq!(colours, [red, blue]);
         d.enter(0);
-        assert_eq!(d.look(), Look { color: red, hidden: false });
+        assert_eq!(d.look(), Look { color: red, ..Look::default() });
         assert_eq!(d.last_hidden(), 1);
         d.unhide_since(1);
         assert_eq!(d.last_hidden(), 0);

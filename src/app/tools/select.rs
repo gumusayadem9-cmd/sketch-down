@@ -82,6 +82,10 @@ fn click_select(app: &mut App, e: &Pointer) {
         app.open_group(i);
         return;
     }
+    if let (2, Pick::Replace, Some(Item::Note(i))) = (e.clicks, how, hit) {
+        app.write(i, false);
+        return;
+    }
     let mut items = hit.map(|i| app.unit(i)).unwrap_or_default();
     match e.clicks {
         1 => return app.pick(items, how),
@@ -191,6 +195,7 @@ pub fn region_select(app: &mut App, r: &impl Region, window: bool, how: Pick) {
         }
     }
     items.extend(insts.into_iter().filter(|x| x.1).map(|x| Item::Inst(x.0)));
+    items.extend(app.notes_within(hit, window));
     app.pick(items, how);
 }
 

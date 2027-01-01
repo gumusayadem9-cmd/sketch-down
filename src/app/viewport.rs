@@ -21,6 +21,7 @@ impl App {
         let look = Look { hidden: false, ..self.doc.look() };
         let mut scene = Scene::new(self.rev);
         (scene.outlines, scene.show_hidden, scene.look) = (outlines, show_hidden, look);
+        (scene.off, scene.tag_colors) = (self.doc.tags.off(), self.tag_colors());
         scene.add(&self.doc.model, &xf, None, &self.sel);
         self.units.take();
         for &i in &Parts::of(&self.sel).insts {
@@ -32,14 +33,16 @@ impl App {
             Some(i) => self.doc.inst_volume(i as usize),
             None => self.doc.model.volume(),
         };
+        self.show_notes(&mut scene, true);
         self.volume = volume.map(|v| self.frame().volume(v));
         self.scene = Arc::new(scene);
         if self.stale_rest {
             let mut rest = Scene::new(self.rev);
             (rest.outlines, rest.show_hidden) = (outlines, show_hidden);
+            (rest.off, rest.tag_colors) = (self.doc.tags.off(), self.tag_colors());
             let none = HashSet::new();
             self.doc.visit_rest(&mut |m, xf, place, look| {
-                if look.hidden && !show_hidden {
+                if look.hidden && !show_hidden || look.off {
                     return;
                 }
                 rest.look = look;
@@ -49,6 +52,7 @@ impl App {
                 };
                 rest.add(m, &xf, Some(owner), &none);
             });
+            self.show_notes(&mut rest, false);
             self.rest = Arc::new(rest);
         }
         self.stale = false;
@@ -78,7 +82,7 @@ impl App {
         let ctx = ui.ctx().clone();
         self.advance_play(&ctx);
         self.advance_view(&ctx);
-        let blocked = self.pending.is_some() || self.help;
+        let blocked = self.pending.is_some() || self.help || self.rescale.is_some();
         let (pos, mods) = ui.input(|i| (i.pointer.latest_pos().unwrap_or(rect.center()), i.modifiers));
         // Inference costs time on large models and means nothing while the view turns.
         let moving = self.nav.dragging || self.flying();
@@ -128,6 +132,7 @@ impl App {
 
         let p = ui.painter_at(rect);
         self.paint_model(&p, ctx.pixels_per_point());
+        self.paint_signs(&p, moving);
         if (inside && !moving) || self.tool().busy() {
             self.tool().overlay(self, &p, &e);
         }
@@ -270,6 +275,7 @@ impl App {
                     self.seg(p, a, b, Stroke::new(1.5, blue));
                 }
             }
+            Item::Note(i) => self.tint_note(p, i, blue),
             Item::Outside => {}
         }
     }

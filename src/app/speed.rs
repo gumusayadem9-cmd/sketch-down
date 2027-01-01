@@ -332,7 +332,22 @@ fn speed_textures() {
     });
 }
 
-/// Only to be looked at: how long the steps of a kernel operation take on the field.
+#[test]
+#[ignore = "benchmark"]
+fn speed_scene() {
+    use crate::render::Scene;
+    let m = field(60);
+    for outlines in [true, false] {
+        frames(if outlines { "scene with profiles" } else { "scene without" }, 20, |_| {
+            let mut s = Scene::new(1);
+            s.outlines = outlines;
+            s.add(&m, &DAffine3::IDENTITY, None, &HashSet::new());
+            black_box(s);
+        });
+    }
+}
+
+/// How long the steps of a kernel operation take on the field.
 #[test]
 #[ignore = "benchmark"]
 fn speed_kernel() {

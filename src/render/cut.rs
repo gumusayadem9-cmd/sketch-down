@@ -70,12 +70,32 @@ impl Scene {
         // Numbers that change along a face, and its colour and flags, which do not.
         type Vertex = ([f32; 8], [u32; 2]);
         let at = |v: &Vertex| DVec3::new(v.0[0] as f64, v.0[1] as f64, v.0[2] as f64);
+        // What a plane has nothing to do with needs no cutting: true for what stays, false for what goes.
+        let clear = |p: &[DVec3], cuts: &[Plane]| {
+            let mut whole = true;
+            for pl in cuts {
+                let n = p.iter().filter(|p| hides(pl, **p)).count();
+                if n == p.len() {
+                    return Some(false);
+                }
+                whole &= n == 0;
+            }
+            whole.then_some(true)
+        };
         let mix = |a: &Vertex, b: &Vertex, t: f64| (from_fn(|i| a.0[i] + (b.0[i] - a.0[i]) * t as f32), a.1);
         // Drawn coordinates are rounded; what lies in a plane must stay all the same.
         let far = self.bounds.map_or(0.0, |(lo, hi)| lo.abs().max(hi.abs()).max_element());
         let loose: Vec<Plane> = cuts.iter().map(|pl| Plane { d: pl.d + far * 3e-7, ..*pl }).collect();
         for (tris, from) in [(&mut self.tris, from.tris), (&mut self.clear, from.clear)] {
-            for t in tris.split_off(from).chunks_exact(3 * TRI_WORDS) {
+            let all = tris.split_off(from);
+            tris.reserve(all.len());
+            for t in all.chunks_exact(3 * TRI_WORDS) {
+                if let Some(stays) = clear(&[0, 1, 2].map(|k| point(&t[k * TRI_WORDS..])), &loose) {
+                    if stays {
+                        tris.extend_from_slice(t);
+                    }
+                    continue;
+                }
                 let v: [Vertex; 3] = from_fn(|k| {
                     let w = &t[k * TRI_WORDS..];
                     (from_fn(|i| f32::from_bits(w[if i < 6 { i } else { i + 2 }])), [w[6], w[7]])
@@ -88,19 +108,24 @@ impl Scene {
             }
         }
         for (i, t) in self.pick.split_off(from.pick) {
-            let parts = cut_triangle(t, cuts, |p| *p, |a, b, t| *a + (*b - *a) * t);
             // A sliver has no direction of its own.
             let wide = |t: &[DVec3; 3]| (t[1] - t[0]).cross(t[2] - t[0]).length_squared() > 1e-20;
+            if let Some(stays) = clear(&t, cuts) {
+                if stays && wide(&t) {
+                    self.pick.push((i, t));
+                }
+                continue;
+            }
+            let parts = cut_triangle(t, cuts, |p| *p, |a, b, t| *a + (*b - *a) * t);
             self.pick.extend(parts.into_iter().filter(wide).map(|t| (i, t)));
         }
-        for mut l in self.lines.split_off(from.lines).chunks_exact(LINE_WORDS).map(<[u32]>::to_vec) {
-            let (a, b) = (point(&l), point(&l[3..]));
-            if let Some((p, q)) = clip_seg(a, b, &loose) {
-                let mut ends = vec![];
-                push3(&mut ends, p.as_vec3());
-                push3(&mut ends, q.as_vec3());
-                l[..6].copy_from_slice(&ends);
-                self.lines.extend(l);
+        let all = self.lines.split_off(from.lines);
+        self.lines.reserve(all.len());
+        for l in all.chunks_exact(LINE_WORDS) {
+            if let Some((p, q)) = clip_seg(point(l), point(&l[3..]), &loose) {
+                push3(&mut self.lines, p.as_vec3());
+                push3(&mut self.lines, q.as_vec3());
+                self.lines.extend_from_slice(&l[6..]);
             }
         }
         let curves = self.curves.split_off(from.edges);

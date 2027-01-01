@@ -139,8 +139,9 @@ pub fn slice(m: &Model, xf: &DAffine3, pl: &Plane) -> Vec<(DVec3, DVec3)> {
         return out;
     }
     let normals = normal_matrix(xf);
+    let mut on = vec![];
     for (_, f) in m.faces() {
-        let mut on = vec![];
+        on.clear();
         for l in &f.loops {
             for i in 0..l.len() {
                 let (Some((a, h)), Some((b, k))) = (at[l[i] as usize], at[l[(i + 1) % l.len()] as usize]) else { continue };

@@ -18,7 +18,7 @@ pub struct Store<T> {
     /// Slots beyond the end are empty.
     blocks: Vec<Arc<Block<T>>>,
     len: usize,
-    /// Differs whenever the contents may.
+    /// Differs whenever the contents may, except for what `touch_up` changed.
     stamp: u64,
 }
 
@@ -42,9 +42,6 @@ impl<T> Store<T> {
     }
     pub fn get(&self, i: usize) -> Option<&T> {
         self.blocks.get(i / BLOCK)?[i % BLOCK].as_ref()
-    }
-    pub fn blocks(&self) -> &[Arc<Block<T>>] {
-        &self.blocks
     }
     fn slots(&self) -> impl Iterator<Item = &Option<T>> {
         self.blocks.iter().flat_map(|b| b.iter()).take(self.len)
@@ -74,6 +71,14 @@ impl<T: Clone> Store<T> {
         // Without writing to an empty slot's block.
         self.get(i)?;
         self[i].as_mut()
+    }
+    /// Changes something the stamp does not stand for.
+    pub fn touch_up(&mut self, i: usize, f: impl FnOnce(&mut T)) {
+        let stamp = self.stamp;
+        if let Some(x) = self.get_mut(i) {
+            f(x);
+        }
+        self.stamp = stamp;
     }
     pub fn take(&mut self, i: usize) -> Option<T> {
         self.get(i)?;

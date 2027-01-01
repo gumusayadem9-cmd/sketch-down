@@ -138,7 +138,7 @@ pub fn simple(l: &[DVec2]) -> Option<&'static [[usize; 3]]> {
     let turn = |i: usize| (l[(i + 1) % l.len()] - l[i]).perp_dot(l[(i + 2) % l.len()] - l[i]);
     match l.len() {
         3 if turn(0) > 0.0 => Some(&[[0, 1, 2]]),
-        4 if (0..4).all(|i| turn(i) > 0.0) => Some(&[[0, 1, 2], [0, 2, 3]]),
+        4 if turn(0) > 0.0 && turn(1) > 0.0 && turn(2) > 0.0 && turn(3) > 0.0 => Some(&[[0, 1, 2], [0, 2, 3]]),
         _ => None,
     }
 }

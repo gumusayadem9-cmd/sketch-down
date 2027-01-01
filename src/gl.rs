@@ -989,7 +989,8 @@ impl Sorted {
                 self.data.clear();
                 // The active model last, so that it wins where faces coincide.
                 for s in [scenes[1], scenes[0]] {
-                    self.data.extend(s.tris.iter().filter(|_| all).chain(&s.clear));
+                    self.data.extend_from_slice(if all { &s.tris } else { &[] });
+                    self.data.extend_from_slice(&s.clear);
                 }
                 upload(gl, &mut self.stream, &self.data, TRI_WORDS);
             }

@@ -123,7 +123,10 @@ fn rgba(c: [u8; 4]) -> u32 {
     u32::from_ne_bytes(c)
 }
 fn push3(out: &mut Vec<u32>, p: Vec3) {
-    out.extend(p.to_array().map(f32::to_bits));
+    out.extend(bits(p));
+}
+fn bits(p: Vec3) -> [u32; 3] {
+    [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()]
 }
 fn shorts(v: [i16; 4]) -> [u32; 2] {
     let pair = |a: i16, b: i16| {
@@ -159,57 +162,14 @@ impl LineLook {
 /// Appends start, end, rgba, width, and two times four shorts: a normal with the number of
 /// faces, and the other normal with the flags (1 soft, 2 curve, 4 faded, 8 dotted).
 pub fn line(out: &mut Vec<u32>, a: DVec3, b: DVec3, l: LineLook) {
-    let (a, b) = (a.as_vec3(), b.as_vec3());
-    let [a0, a1, a2, b0, b1, b2, width] = [a.x, a.y, a.z, b.x, b.y, b.z, l.width].map(f32::to_bits);
+    let ([a0, a1, a2], [b0, b1, b2]) = (bits(a.as_vec3()), bits(b.as_vec3()));
     let flags = l.soft as i16 | (l.curve as i16) << 1 | (l.faded as i16) << 2 | (l.dotted as i16) << 3;
     let side = |n: Vec3, w: i16| {
-        let [x, y, z] = n.to_array().map(|c| (c * 32767.0) as i16);
-        shorts([x, y, z, w])
+        let short = |c: f32| (c * 32767.0) as i16;
+        shorts([short(n.x), short(n.y), short(n.z), w])
     };
     let ([n0, n1], [n2, n3]) = (side(l.normals[0], l.faces.min(3) as i16), side(l.normals[1], flags));
-    out.extend_from_slice(&[a0, a1, a2, b0, b1, b2, rgba(l.color), width, n0, n1, n2, n3]);
-}
-
-/// The faces beside each edge. Laid out in arrays, since it is rebuilt on every change.
-struct Sides {
-    /// Where the entries of each vertex begin, a vertex holding those edges for which it is the lower one.
-    start: Vec<u32>,
-    /// Higher vertex, face, and whether the face's contour runs from the lower to the higher one.
-    entries: Vec<(u32, u32, bool)>,
-}
-
-impl Sides {
-    fn new(m: &Model) -> Self {
-        let around = |f: &mut dyn FnMut(u32, u32, u32, bool)| {
-            for (i, face) in m.faces() {
-                for l in &face.loops {
-                    for k in 0..l.len() {
-                        let (a, b) = (l[k], l[(k + 1) % l.len()]);
-                        f(a.min(b), a.max(b), i, a < b);
-                    }
-                }
-            }
-        };
-        let mut start = vec![0u32; m.verts().last().map_or(0, |v| v.0 as usize + 1) + 1];
-        around(&mut |low, _, _, _| start[low as usize + 1] += 1);
-        for i in 1..start.len() {
-            start[i] += start[i - 1];
-        }
-        let mut next = start.clone();
-        let mut entries = vec![(0, 0, false); start.last().map_or(0, |n| *n as usize)];
-        around(&mut |low, high, f, forward| {
-            let at = &mut next[low as usize];
-            entries[*at as usize] = (high, f, forward);
-            *at += 1;
-        });
-        Self { start, entries }
-    }
-    /// Faces using the edge, and whether their contours run from `a` to `b`.
-    fn of(&self, a: u32, b: u32) -> impl Iterator<Item = (u32, bool)> + '_ {
-        let (low, high) = (a.min(b), a.max(b));
-        let r = self.start[low as usize] as usize..self.start[low as usize + 1] as usize;
-        self.entries[r].iter().filter(move |e| e.0 == high).map(move |e| (e.1, e.2 == (a < b)))
-    }
+    out.extend_from_slice(&[a0, a1, a2, b0, b1, b2, rgba(l.color), l.width.to_bits(), n0, n1, n2, n3]);
 }
 
 /// A paint as the renderer needs it.
@@ -298,12 +258,12 @@ impl Scene {
             }
         }
         let soft = m.edges().any(|(_, e)| e.soft);
-        let sides = (soft || s.outlines).then(|| Sides::new(m));
+        let sides = (soft || s.outlines).then(|| m.edge_faces());
         // Average normals across soft edges.
         let mut smooth: Map<(u32, u32), DVec3> = Map::default();
         if let (true, Some(sides)) = (soft, &sides) {
-            for (_, e) in m.edges().filter(|(_, e)| e.soft) {
-                let mut fs = sides.of(e.a, e.b).map(|x| x.0);
+            for (i, e) in m.edges().filter(|(_, e)| e.soft) {
+                let mut fs = sides.sides(i, e).map(|x| x.0);
                 if let (Some(f), Some(g), None) = (fs.next(), fs.next(), fs.next()) {
                     let [nf, ng] = [f, g].map(|x| normal(m.face(x).unwrap().n));
                     for (x, nx, ny) in [(f, nf, ng), (g, ng, nf)] {
@@ -340,24 +300,23 @@ impl Scene {
                 }
             }
             let flat = normal(f.n);
+            let flat3 = bits(flat.as_vec3());
             let paint = [rgba(c), (flags as f32).to_bits()];
             m.each_triangle(f, |mut t| {
                 if flip {
                     t.swap(1, 2);
                 }
-                let corners = t.map(at);
+                let corners = [at(t[0]), at(t[1]), at(t[2])];
                 s.pick.push((owner.unwrap_or(Item::Face(i)), corners));
                 if ghost && !picked {
                     return;
                 }
                 let out = if clear { &mut s.clear } else { &mut s.tris };
-                for (v, p) in t.into_iter().zip(corners) {
+                for (v, p) in [(t[0], corners[0]), (t[1], corners[1]), (t[2], corners[2])] {
                     let smooth = if smooth.is_empty() { None } else { smooth.get(&(i, v)) };
-                    let n = smooth.map_or(flat, |n| n.normalize_or(flat)).as_vec3();
+                    let ([x, y, z], [i, j, k]) = (bits(p.as_vec3()), smooth.map_or(flat3, |n| bits(n.normalize_or(flat).as_vec3())));
                     let uv = skin.as_ref().map_or(DVec2::ZERO, |k| k.1(m.v(v))).as_vec2();
-                    let p = p.as_vec3();
-                    let [x, y, z, nx, ny, nz, u, v] = [p.x, p.y, p.z, n.x, n.y, n.z, uv.x, uv.y].map(f32::to_bits);
-                    out.extend_from_slice(&[x, y, z, nx, ny, nz, paint[0], paint[1], u, v]);
+                    out.extend_from_slice(&[x, y, z, i, j, k, paint[0], paint[1], uv.x.to_bits(), uv.y.to_bits()]);
                 }
             });
         }
@@ -399,7 +358,7 @@ impl Scene {
                 (l.color, l.width) = (SELECTED, 2.6);
             }
             if let (true, Some(sides)) = (s.outlines, &sides) {
-                for (f, forward) in sides.of(e.a, e.b) {
+                for (f, forward) in sides.sides(i, e) {
                     let Some(f) = m.face(f).filter(|f| f.hidden == 0 && on(f.tag)) else { continue };
                     if let Some(n) = l.normals.get_mut(l.faces) {
                         *n = normal(f.n).as_vec3() * if forward { 1.0 } else { -1.0 };

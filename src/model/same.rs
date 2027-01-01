@@ -104,7 +104,7 @@ pub fn work(m: &mut Model, d: &mut Dice) -> String {
 }
 
 /// The same for models that differ in nothing but the order and numbers of their parts.
-pub fn digest(m: &Model) -> (u64, u64) {
+pub fn digest(m: &Model) -> u64 {
     let p = |v: u32| (m.v(v) * 1e7).round().to_array().map(|x| x as i64);
     let hash = |mut all: Vec<String>| {
         all.sort();
@@ -122,8 +122,29 @@ pub fn digest(m: &Model) -> (u64, u64) {
         loops[1..].sort();
         format!("{loops:?} {:?} {:?} {} {}", (f.n * 1e6).round().to_array().map(|x| x as i64), f.color, f.hidden, f.tag)
     };
-    let alike = hash(m.edges().map(|e| edge(e.1)).chain(m.faces().map(|f| face(f.1))).chain(m.verts().map(|v| format!("{:?}", p(v.0)))).collect());
-    (alike, hash(vec![serde_json::to_string(m).unwrap()]))
+    hash(m.edges().map(|e| edge(e.1)).chain(m.faces().map(|f| face(f.1))).chain(m.verts().map(|v| format!("{:?}", p(v.0)))).collect())
+}
+
+/// What is drawn and picked of a model.
+fn picture(m: &Model) -> u64 {
+    use crate::render::{Item, Scene};
+    let mut m = m.clone();
+    let some = |n: usize| (0..n as u32).filter(|i| i % 5 == 1).collect::<Vec<u32>>();
+    let (faces, edges) = (some(m.faces().count()), some(m.edges().count()));
+    m.hide_faces(faces.iter().copied().filter(|f| f % 2 == 0), 1);
+    m.hide_edges(edges.iter().copied().filter(|f| f % 2 == 0), 1);
+    let mut h = DefaultHasher::new();
+    for i in 0..8 {
+        let look = crate::doc::Look { cuts: if i > 5 { vec![Plane::new(DVec3::splat(1.7), DVec3::new(1., 2., 0.5).normalize())] } else { vec![] }, ..Default::default() };
+        let mut s = Scene::new(1);
+        (s.outlines, s.show_hidden, s.look) = (i & 1 > 0, i & 2 > 0, look);
+        let xf = if i & 4 > 0 { DAffine3::from_scale(DVec3::new(-1., 2., 0.7)) } else { DAffine3::IDENTITY };
+        let sel = faces.iter().map(|f| Item::Face(*f)).chain(edges.iter().map(|e| Item::Edge(*e))).collect();
+        s.add(&m, &xf, if i == 3 { Some(Item::Inst(4)) } else { None }, &sel);
+        (&s.tris, &s.lines, &s.curves).hash(&mut h);
+        format!("{:?} {:?} {:?} {:?} {:?} {:?}", s.pick, s.verts, s.edges, s.own_verts, s.own_edges, s.bounds).hash(&mut h);
+    }
+    h.finish()
 }
 
 /// Prints what comes out of random work, for comparing two versions of the kernel. Each step
@@ -135,9 +156,10 @@ pub fn digest(m: &Model) -> (u64, u64) {
 fn digests() {
     use std::io::{BufRead, Write};
     let show = |name: &str, m: &mut Model, d: &mut Dice| {
+        let seen = picture(m);
         let what = work(m, d);
-        let (a, b) = digest(m);
-        println!("{name} {a:x} {b:x} {} {what}", m.faces().count());
+        let a = digest(m);
+        println!("{name} {a:x} {seen:x} {} {what}", m.faces().count());
     };
     let path = std::env::var("STEPS").unwrap();
     if let Ok(f) = std::fs::File::open(&path) {

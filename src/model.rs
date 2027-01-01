@@ -181,9 +181,9 @@ impl Model {
             && let 3 | 4 = l.len()
         {
             // Most faces, without putting anything on the heap.
-            let p = [0, 1, 2, l.len() - 1].map(|i| b.to2(self.v(l[i])));
-            if let Some(t) = simple(&p[..l.len()]) {
-                return t.iter().for_each(|t| out(t.map(|i| l[i])));
+            let at = |i: usize| b.to2(self.v(l[i]));
+            if let Some(t) = simple(&[at(0), at(1), at(2), at(l.len() - 1)][..l.len()]) {
+                return t.iter().for_each(|t| out([l[t[0]], l[t[1]], l[t[2]]]));
             }
         }
         let l2 = self.loops2(f, &b);
@@ -933,7 +933,8 @@ impl Model {
             let pl = Plane::new(self.v(f.loops[0][0]), n);
             if f.loops.iter().flatten().all(|&v| pl.contains(self.v(v))) {
                 if f.n != n {
-                    self.faces[i].as_mut().unwrap().n = n;
+                    // Which faces there are beside each edge stays as it was.
+                    self.faces.touch_up(i, |f| f.n = n);
                 }
                 continue;
             }

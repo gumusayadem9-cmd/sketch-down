@@ -12,6 +12,8 @@ pub struct Beside {
     /// Where the faces of each edge begin.
     start: Vec<u32>,
     faces: Vec<u32>,
+    /// For each of `faces` whether its contour runs from the lower corner of the edge to the higher one.
+    forward: Vec<bool>,
     closed: OnceLock<Marks>,
 }
 
@@ -20,28 +22,38 @@ impl Beside {
         let mut start = vec![0u32; m.edges.len() + 1];
         let mut sides = Vec::with_capacity(m.edges.len() * 2);
         for (i, f) in m.faces() {
-            for e in m.face_edges(f) {
-                start[e as usize + 1] += 1;
-                sides.push((e, i));
+            for l in &f.loops {
+                for k in 0..l.len() {
+                    let (a, b) = (l[k], l[(k + 1) % l.len()]);
+                    let Some(&e) = m.lookup.get(&super::key(a, b)) else { continue };
+                    start[e as usize + 1] += 1;
+                    sides.push((e, i, a < b));
+                }
             }
         }
         for k in 1..start.len() {
             start[k] += start[k - 1];
         }
         let mut next = start.clone();
-        let mut faces = vec![0; sides.len()];
-        for (e, f) in sides {
+        let (mut faces, mut forward) = (vec![0; sides.len()], vec![false; sides.len()]);
+        for (e, f, up) in sides {
             let at = &mut next[e as usize];
-            faces[*at as usize] = f;
+            (faces[*at as usize], forward[*at as usize]) = (f, up);
             *at += 1;
         }
-        Self { start, faces, closed: OnceLock::new() }
+        Self { start, faces, forward, closed: OnceLock::new() }
     }
     fn of(&self, e: u32) -> &[u32] {
         match self.start.get(e as usize..) {
             Some(&[a, b, ..]) => &self.faces[a as usize..b as usize],
             _ => &[],
         }
+    }
+    /// The faces beside an edge, and whether their contours run the way the edge does.
+    pub fn sides(&self, i: u32, e: &super::Edge) -> impl Iterator<Item = (u32, bool)> {
+        let at = self.start[i as usize] as usize..self.start[i as usize + 1] as usize;
+        let up = e.a < e.b;
+        self.faces[at.clone()].iter().zip(&self.forward[at]).map(move |(f, d)| (*f, *d == up))
     }
     /// A face that runs along the edge twice counts twice.
     pub fn count(&self, e: u32) -> usize {

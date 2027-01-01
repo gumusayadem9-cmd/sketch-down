@@ -15,7 +15,7 @@ mod sides;
 
 impl App {
     pub fn headless() -> Self {
-        let mut app = Self::with_renderer(None, Settings::default());
+        let mut app = Self::with_renderer(None, Settings { unit: Units::default(), ..Settings::default() });
         app.rect = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0));
         app.rebuild();
         app
@@ -562,4 +562,39 @@ fn speed() {
     time("push/pull", &mut || { m.push_pull(match hit.unwrap().item { Item::Face(f) => f, _ => unreachable!() }, 1.0); });
     assert!((m.volume().unwrap() - 3601.0).abs() < 1e-6);
     time("draw a line", &mut || m.draw(&[(DVec3::new(60.0, 60.0, 2.0), DVec3::new(61.0, 61.0, 2.0))], false));
+}
+
+#[test]
+fn line_centimetres_and_explicit_last_edit() {
+    use crate::units::Unit;
+    let mut app = App::headless();
+    app.unit = Settings::default().unit;
+    assert_eq!(app.unit.base(), Unit::Cm);
+    app.keys_typed("l");
+    app.click(DVec3::ZERO);
+    app.measure("120", DVec3::X);
+    sized(&app, 1.2, 0., 0.);
+    app.with_tool(|t, _| t.edit_last_line());
+    app.measure("85,5 cm", DVec3::Y);
+    sized(&app, 0.855, 0., 0.);
+    assert_eq!(app.undo.len(), 1);
+    app.measure("250mm", dvec3(0.855, 1., 0.));
+    sized(&app, 0.855, 0.25, 0.);
+    app.step(true);
+    sized(&app, 0.855, 0., 0.);
+}
+
+#[test]
+fn line_edit_cancel_and_invalid_input_preserve_geometry() {
+    let mut app = App::headless();
+    app.keys_typed("l");
+    app.click(DVec3::ZERO);
+    app.click(DVec3::X);
+    app.with_tool(|t, _| t.edit_last_line());
+    app.measure("0cm", DVec3::Y);
+    sized(&app, 1., 0., 0.);
+    app.keys_typed("40cm");
+    app.escape();
+    sized(&app, 1., 0., 0.);
+    assert!(!app.tool().busy());
 }

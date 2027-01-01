@@ -73,6 +73,8 @@ impl App {
         if hit(Modifiers::NONE, Key::ArrowDown) {
             self.lock_relation();
         }
+        // A fast final keystroke can arrive in the same frame as Enter.
+        self.text(&text, ctx);
         if hit(Modifiers::NONE, Key::Enter) {
             self.enter(e);
         }
@@ -88,7 +90,6 @@ impl App {
                 }
             }
         }
-        self.text(&text, ctx);
     }
     /// Tells the tool about modifier keys. Between operations Ctrl counts when it is let go
     /// again, because until then it may belong to a shortcut or a click; so does Alt, always.

@@ -22,6 +22,7 @@ pub static INFO: ToolInfo = ToolInfo {
 #[derive(Default)]
 struct Line {
     from: Option<DVec3>,
+    editing: bool,
     /// The segment drawn last, for retyping its length.
     last: Option<(DVec3, DVec3)>,
 }
@@ -31,6 +32,7 @@ impl Line {
         if app.dist(a, b) < 1e-4 {
             return false;
         }
+        self.editing = false;
         let before = app.doc.model.faces().count();
         app.edit(|m| m.draw(&[(a, b)], false));
         app.lock = None;
@@ -42,27 +44,44 @@ impl Line {
         true
     }
     fn finish_typed(&mut self, app: &mut App, from: DVec3, towards: DVec3, text: &str) -> bool {
-        if let Some(to) = app.coordinates(text, from) {
-            return self.finish(app, from, to);
+        Self::endpoint(app, from, towards, text).is_some_and(|to| self.finish(app, from, to))
+    }
+
+    fn endpoint(app: &App, from: DVec3, towards: DVec3, text: &str) -> Option<DVec3> {
+        let to = app.coordinates(text, from).or_else(|| {
+            let length = app.unit.parse(text)?;
+            Some(from + app.frame().along(towards - from, length)?)
+        })?;
+        (to.is_finite() && app.dist(from, to) >= 1e-4).then_some(to)
+    }
+
+    fn target(&self, app: &App, e: &Pointer) -> Option<(DVec3, DVec3, bool)> {
+        if app.retypable && let Some((a,b)) = self.last
+            && (self.editing || (!app.typed.is_empty() && (self.from.is_none() || app.dist(b,e.snap.p) < 1e-4))) {
+            return Some((a,b,true));
         }
-        let len = app.unit.parse(text);
-        let Some(d) = len.and_then(|l| app.frame().along(towards - from, l)) else { return false };
-        self.finish(app, from, from + d)
+        Some((self.from?, e.snap.p, false))
     }
 }
 
 impl Tool for Line {
+    fn edit_last_line(&mut self) {
+        self.editing = self.last.is_some();
+    }
     fn hint(&self) -> (&'static str, &'static str) {
-        if self.from.is_none() {
+        if self.editing {
+            ("Yeni uzunluğu yaz ve Enter’a bas · Esc: iptal", "Type a new length and press Enter · Esc: cancel")
+        } else if self.from.is_none() {
             ("Başlangıç noktasını tıkla · Ok tuşları: eksene kilitle", "Click the start point · Arrows: lock axis")
         } else {
             (
-                "Bitişi tıkla ya da yaz: uzunluk, [x;y;z], <x;y;z> · Oklar: eksen, aşağı ok: paralel/dik · Shift: yönü tut · Alt: çıkarım · Esc: bitir",
-                "Click the end or type a length, [x,y,z], <x,y,z> · Arrows: axis, down arrow: parallel/square · Shift: hold direction · Alt: inference · Esc: finish",
+                "Yön ver, uzunluk yaz ve Enter’a bas (120 cm) · Oklar: eksen · Shift: yönü tut · Esc: bitir",
+                "Point, type a length (120 cm) and press Enter · Arrows: axis · Shift: hold direction · Esc: finish",
             )
         }
     }
     fn press(&mut self, app: &mut App, e: &Pointer) {
+        self.editing = false;
         match self.from {
             Some(from) => {
                 self.finish(app, from, e.snap.p);
@@ -71,6 +90,7 @@ impl Tool for Line {
         }
     }
     fn typed(&mut self, app: &mut App, text: &str, e: &Pointer) -> bool {
+        if self.editing { return false; }
         let Some(from) = self.from else { return false };
         // While the pointer has not left the end of the last segment, that is what is meant.
         let just_drawn = app.retypable && self.last.is_some_and(|l| l.1 == from);
@@ -90,21 +110,62 @@ impl Tool for Line {
         };
     }
     fn cancel(&mut self, _: &mut App) {
+        self.editing = false;
         self.from = None;
     }
     fn measure(&self) -> (&'static str, &'static str) {
         ("Uzunluk", "Length")
     }
     fn busy(&self) -> bool {
-        self.from.is_some()
+        self.editing || self.from.is_some()
     }
     fn snapping(&self) -> Snapping<'_> {
         Snapping { anchor: self.from, axes: true, ..Default::default() }
     }
     fn overlay(&self, app: &App, p: &Painter, e: &Pointer) {
-        if let Some(from) = self.from {
-            app.rubber_band(p, from, e);
+        use eframe::egui::{Color32, Stroke, vec2};
+        let Some((a, toward, previous)) = self.target(app,e) else {
+            app.mark_snap(p,e);
+            return;
+        };
+        let typed = Self::endpoint(app,a,toward,&app.typed);
+        let b = typed.unwrap_or(toward);
+        if typed.is_some() || previous {
+            let blue = Color32::from_rgb(10, 107, 225);
+            app.seg(p,a,b,Stroke::new(3.0, blue));
+            if let Some(pos) = app.project(b) { p.circle_filled(pos,4.0,blue); }
+        } else {
+            app.mark_snap(p,e);
+            app.seg(p,a,b,Stroke::new(if e.snap.via.locked {3.8} else {2.2}, e.snap.line_color()));
         }
-        app.mark_snap(p, e);
+        let text = app.unit.fmt(app.dist(a,b));
+        app.reading.replace(text.clone());
+        let f = app.frame();
+        if let Some([u,v]) = app.camera.project_seg(f.world(a),f.world(b),app.rect)
+            .and_then(|[u,v]| crate::app::snap::clip(app.rect,u,v)) {
+            let mid = u.lerp(v,0.5);
+            let at = mid - vec2(26., 28.);
+            let bounds = app.rect.shrink(8.);
+            app.label(p, bounds.clamp(at.min(bounds.max - vec2(92.,20.))), &text);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_matches_committed_length() {
+        let mut app = App::headless();
+        app.keys_typed("l");
+        app.click(DVec3::ZERO);
+        let e = app.at(DVec3::X);
+        app.keys_typed("125,5cm");
+        let preview = Line::endpoint(&app, DVec3::ZERO, e.snap.p, &app.typed).unwrap();
+        assert!(preview.distance(DVec3::X * 1.255) < 1e-6);
+        assert!(app.undo.is_empty());
+        app.enter(&e);
+        assert_eq!(app.tool().snapping().anchor, Some(preview));
     }
 }

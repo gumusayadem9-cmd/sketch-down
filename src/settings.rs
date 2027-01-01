@@ -31,7 +31,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             turkish: true,
-            unit: Units::default(),
+            unit: Units::of(Unit::Cm),
             style: Style::default(),
             axes: true,
             grid: false,

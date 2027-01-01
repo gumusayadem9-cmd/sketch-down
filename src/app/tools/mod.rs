@@ -84,6 +84,8 @@ pub struct Pointer {
 /// A tool keeps its state between uses, so settings such as a segment count can
 /// simply be fields. While one of its methods runs it is taken out of the app.
 pub trait Tool {
+    /// Request explicit editing of the last segment, even after the pointer moved.
+    fn edit_last_line(&mut self) {}
     /// Turkish and English text for the status bar.
     fn hint(&self) -> (&'static str, &'static str);
 

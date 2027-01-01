@@ -8,7 +8,7 @@ use glam::dvec3;
 use tools::TOOLS;
 
 /// Commands that ask for a file, or only change the view.
-const LEFT_OUT: [&str; 12] = ["New", "Open…", "Save", "Save as…", "Import…", "Picture (.png)…", "COLLADA (.dae)…", "OBJ + MTL…", "glTF (.glb)…", "STL (3D printing)…", "DXF (CAD)…", "Selection only"];
+const LEFT_OUT: [&str; 13] = ["New", "Open…", "Save", "Save as…", "Save a copy as…", "Import…", "Picture (.png)…", "COLLADA (.dae)…", "OBJ + MTL…", "glTF (.glb)…", "STL (3D printing)…", "DXF (CAD)…", "Selection only"];
 /// What may change the document without a step to undo.
 const NO_STEP: [&str; 8] = ["Play scenes", "enter", "exit", "escape", "go to scene", "select in tree", "Previous scene", "Next scene"];
 

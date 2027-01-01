@@ -240,6 +240,7 @@ impl App {
             extent,
             grid: self.grid,
             axes: self.axes,
+            lines: true,
             backdrop: true,
             style: look.style,
             fog,

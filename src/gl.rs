@@ -32,6 +32,8 @@ pub struct View {
     pub extent: [f32; 2],
     pub grid: bool,
     pub axes: bool,
+    /// Edges, and everything else made of lines.
+    pub lines: bool,
     /// Sky, ground and background; without them the picture is transparent there.
     pub backdrop: bool,
     pub style: Style,
@@ -269,8 +271,9 @@ void main(){
   if (styled) {
     // Both normals are turned as if the faces ran the same way round the edge, so equal
     // signs mean that both faces lie on the same side of it on the screen.
-    vec3 v = eye.xyz - a*eye.w;
-    bool contour = m.w < 1.5 || (m.w < 2.5 && dot(m.xyz, v)*dot(n.xyz, v) > 0.0);
+    // A face seen exactly from its side counts as turned away.
+    vec3 v = normalize(eye.xyz - a*eye.w)/32767.0;
+    bool contour = m.w < 1.5 || (m.w < 2.5 && dot(m.xyz, v)*dot(n.xyz, v) > -2e-4);
     if (contour && outline > 0.0) width = outline;
     else if ((vf & 1) == 0) width = thin;
     float d = dot(depth, vec4((a + b)*0.5, 1.0));
@@ -789,6 +792,9 @@ impl Renderer {
                     gl.bind_vertex_array(Some(g.vao));
                     gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 4, g.count);
                 }
+            }
+            if !view.lines {
+                return;
             }
             p.fog(gl, view.fog, view.depth);
             p.set(gl, "mvp", &view.mvp.to_cols_array());

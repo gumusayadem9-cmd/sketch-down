@@ -2,10 +2,15 @@
 //! its own; this one holds what they share.
 
 pub mod dae;
+pub mod drawing;
 pub mod dxf;
 pub mod glb;
+mod hidden;
 pub mod obj;
+pub mod pdf;
+pub mod stamp;
 pub mod stl;
+pub mod svg;
 
 use crate::doc::{Node, Tree};
 use crate::frame::{mirrored, normal_matrix};
@@ -174,6 +179,13 @@ pub fn world_triangles(t: &Tree) -> Vec<(DVec3, [DVec3; 3])> {
         }
     });
     out
+}
+
+/// A picture of four bytes per pixel as a PNG file.
+pub fn png(size: [u32; 2], px: &[u8]) -> Option<Vec<u8>> {
+    let mut out = std::io::Cursor::new(vec![]);
+    image::RgbaImage::from_raw(size[0], size[1], px.to_vec())?.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
 }
 
 /// sRGB to linear light, 0 to 1.

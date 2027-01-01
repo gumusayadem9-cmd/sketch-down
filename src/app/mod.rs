@@ -31,6 +31,7 @@ mod recovery;
 mod section_tests;
 mod sections;
 mod selection;
+mod sheets;
 mod snap;
 #[cfg(test)]
 mod tests;

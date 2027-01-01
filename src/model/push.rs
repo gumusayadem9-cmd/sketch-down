@@ -256,6 +256,8 @@ impl Model {
         } else {
             HashSet::new()
         };
+        let body = self.around(id, &HashSet::new());
+        let body: HashSet<u32> = body.iter().filter_map(|&g| self.face(g)).flat_map(|g| g.loops.iter().flatten().copied()).collect();
         let corners: Vec<(u32, DVec3)> = f.loops.iter().flatten().map(|&v| (v, self.v(v) + shift)).collect();
         let mut touched = vec![];
         let mut ends: HashSet<u32> = f.loops.iter().flatten().copied().collect();
@@ -335,9 +337,10 @@ impl Model {
         let top = Plane::new(new_cap.loops[0][0], cap_n);
         self.replan_over(&top, &none, &[new_cap], &at.sheets);
         if attached && !grows {
-            // Pushed flat against the other side, a solid leaves a sheet rather than nothing.
+            // Pushed flat against the other side, a solid leaves a sheet rather than nothing,
+            // but not where only a part of it is gone.
             let used = self.edge_faces();
-            if !rim.iter().any(|e| used.contains_key(e)) {
+            if !rim.iter().any(|e| used.contains_key(e)) && !self.faces().any(|(_, g)| g.loops.iter().flatten().any(|v| body.contains(v))) {
                 self.replan(&top, &none, &[flat]);
             }
         }
@@ -562,6 +565,19 @@ mod tests {
         let floor = look(&m, p(1., 1.5, 1.), p(1., 1.5, 0.));
         m.push_pull(floor, -0.5);
         closed(&m, 6.5);
+    }
+
+    #[test]
+    fn a_part_pushed_away_leaves_no_sheet() {
+        // A tower on a slab; the slab is pushed up into nothing.
+        let mut m = cube();
+        outline(&mut m, [p(0.5, 0.5, 2.), p(1., 0.5, 2.), p(1., 1., 2.), p(0.5, 1., 2.)]);
+        let around = down(&m, 1.5, 1.5);
+        m.push_pull(around, -1.);
+        closed(&m, 4.25);
+        let bottom = look(&m, p(1.5, 1.5, -5.), p(1.5, 1.5, 0.));
+        m.push_pull(bottom, -1.);
+        closed(&m, 0.25);
     }
 
     #[test]

@@ -1,133 +1,184 @@
-# sketch-down
+# SketchDown
 
-[![Windows için indir — x64](https://img.shields.io/badge/Windows_i%C3%A7in_indir-x64-0969da?style=for-the-badge)](https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/SketchDown-Setup-x64.exe)  ·  [Taşınabilir sürüm](https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/SketchDown-Portable.exe)  ·  [Tüm sürümler](https://github.com/gumusayadem9-cmd/sketch-down/releases)
+SketchDown is a free, open-source 3D modeler for Windows and macOS, written in Rust. Draw a closed outline to create a face, then push or pull it into a solid. Open a SketchUp model, take a section through it, and export a scaled drawing.
 
-[![Mac Intel](https://img.shields.io/badge/macOS-Intel-30363d?style=for-the-badge)](https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/SketchDown-Intel.dmg) [![Mac Apple Silicon](https://img.shields.io/badge/macOS-Apple_Silicon-30363d?style=for-the-badge)](https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/SketchDown-AppleSilicon.dmg)
+**[Download v0.1.1](#download)** · [Draw your first model](#draw-your-first-model) · [File formats](#file-formats) · [Keyboard shortcuts](#keyboard-shortcuts) · [Report a bug](https://github.com/gumusayadem9-cmd/sketch-down/issues/new)
 
-**Windows 10/11 x64** · Kurulum sihirbazı Türkçedir. Taşınabilir EXE de tek başına çalışır. v0.1.1 paketleri Visual C++ çalışma zamanını ve Mesa yazılımsal çizim desteğini içerir. OpenGL başlatılamazsa uygulama Mesa ile tekrar açılır. Bu sırada kullanıcı dizininde geçici dosyalar oluşturulur. Yazılımsal çizim büyük sahnelerde daha yavaş olabilir. Yalnızca bu modu denemek için `SKETCHDOWN_GRAPHICS=software` ortam değişkenini ayarlayın.
+## Download
 
-**macOS 12 ve üzeri** · Bu Mac Hakkında ekranında Intel işlemci görüyorsanız Intel, Apple M serisi çip görüyorsanız Apple Silicon paketini indirin. DMG’yi açın ve SketchDown’u Applications klasörüne sürükleyin.
+| Platform | Download | Installation |
+| --- | --- | --- |
+| Windows 10 or 11, x64 | **[Windows installer][setup]** | Run the installer. The setup wizard is in Turkish. |
+| Windows 10 or 11, x64 | **[Portable EXE][portable]** | Run the executable directly. No installation required. |
+| macOS 12 or later, Apple Silicon | **[Apple Silicon DMG][apple]** | For Macs with an Apple M-series chip. |
+| macOS 12 or later, Intel | **[Intel DMG][intel]** | For Macs with an Intel processor. |
 
-Windows dosyaları yayıncı imzası taşımaz. Mac uygulamaları yerel imzalıdır ve Apple noter onayı yoktur. İşletim sistemi uyarı gösterebilir. Dosya özetleri sürüm sayfasındadır.
+**On a Mac**, check **Apple menu → About This Mac** to identify your processor. Open the DMG and drag SketchDown into **Applications**.
 
-SketchUp tarzı, Rust ile yazılmış hızlı ve hafif bir 3B modelleme programı.
-Çiz, yüzey kendiliğinden oluşsun; it/çek, hacme dönüşsün.
+**To switch to English**, open **Ayarlar → English** in SketchDown. You can switch back to Turkish from the same menu.
 
-*A fast, lightweight SketchUp-style push/pull modeler in Rust. The UI is available in English (Ayarlar → English).*
+The Windows executables have no publisher signature. The Mac apps are ad hoc signed and have not been notarized by Apple. Your operating system may display a warning. Compare the downloaded file’s SHA-256 hash with the [published checksums][checksums].
 
-![Ekran görüntüsü](docs/ekran.png)
+[Release notes for v0.1.1][release] · [All releases](https://github.com/gumusayadem9-cmd/sketch-down/releases)
 
-## Kaynak koddan çalıştırma
+![SketchDown modeling workspace](docs/ekran.png)
 
-```sh
-cargo run --release              # boş model
-cargo run --release -- ev.skd    # dosya aç
+## What changed in v0.1.1
+
+- **Windows graphics fallback.** SketchDown tries your normal OpenGL driver first. If graphics initialization fails, it retries with the bundled Mesa software renderer. This runs on the CPU and can be slower on large models.
+- **Windows runtime included.** Both x64 downloads include the Visual C++ runtime needed by SketchDown. You do not need to install it separately.
+- **Mac disk images.** Intel and Apple Silicon Macs now have separate native downloads.
+
+<details>
+<summary>Windows troubleshooting — try software rendering manually</summary>
+
+To test the portable version with Mesa, open PowerShell in the folder containing the EXE and run the following commands.
+
+```powershell
+$env:SKETCHDOWN_GRAPHICS = "software"
+.\SketchDown-Portable.exe
 ```
 
-[Rust](https://rustup.rs) 1.95+ ve OpenGL 3.3 gerekir. Standart Cargo derlemesi Mesa içermez. Windows paketini üretmek için GitHub Actions içindeki Windows Build, Mac için macOS DMG iş akışını kullanın.
+The setting applies to that PowerShell session. Close it and start SketchDown normally to return to automatic selection. Mesa uses temporary files in your user profile and leaves the system graphics driver unchanged.
 
-## Araçlar
+</details>
 
-| Tuş | Araç | |
-|---|---|---|
-| Boşluk | Seç | Çift tık: kenarlarıyla, üç tık: bağlı her şey, sürükle: kutu; Ctrl: ekle, Shift: ekle/çıkar, ikisi: çıkar |
-| Shift+Boşluk | Kement | Serbest çizgiyle ya da köşeleri tıklayarak seç |
-| L | Çizgi | Kapanan düzlemsel döngüler yüzey olur, yüzey üstündeki çizgi onu böler |
-| R / C | Dikdörtgen / Daire | Yüzeylerin üzerine de çizilir; dikdörtgen kare ve altın orana yakalanır, Ctrl: merkezden |
-| A | 2 noktalı yay | Kenar ucunda teğet, iki kenar arasında çift tık: köşeyi yuvarla, Alt: teğet zincir |
-| P | İt/Çek | Hacim, cep, delik; çift tık son mesafeyi tekrarlar. Ctrl: asıl yüzeyi bırak, Alt: komşuları esnet |
-| | Yol İzle | Yolu seçip profili tıkla, ya da profili kenarlar boyunca götür, ya da Alt ile bir yüzeyin çevresini kullan |
-| M | Taşı | Seçim, köşe, kenar ya da yüzey; taşırken Ctrl: kopyala |
-| E | Silgi | Shift: gizle, Ctrl: yumuşat, Alt: geri göster ve sertleştir |
-| B | Boya | Kapalı gruplar da boyanır; Alt: renk al, Ctrl: bağlı aynı renkler, Shift: aynı renklerin hepsi |
-| T | Şerit metre | Ölçer; kenardan paralel, noktadan kılavuz bırakır. Ölçtükten sonra uzunluk yazarsan model ona göre ölçeklenir |
-| G / Ctrl+G | Bileşen / Grup yap | Çift tık: içini düzenle, Esc: çık, Ctrl+Shift+G: dağıt |
-| Q / S / F | Döndür / Ölçekle / Ofset | Aynala araç çubuğunda |
-| O / H / Z | Yörünge / Kaydır / Yakınlaştır | Z'de yaz: `35` derece ya da `50mm`; Shift+Z: tümünü göster |
+## Draw your first model
 
-Araç çubuğunda ayrıca merkezden ve üç noktadan yay, dilim, çokgen, serbest çizim, döndürülmüş dikdörtgen, açıölçer,
-ölçülendirme, metin, eksenler ve 3B metin var.
+1. Press **R** and click two opposite corners to draw a rectangle.
+2. Before changing tools, type `3m;4m` and press **Enter** to set the footprint to 3 × 4 meters.
+3. Press **P**, click the face, move the pointer up, then type `2.5m` and press **Enter**.
+4. Drag with the middle or right mouse button to orbit. Hold **Shift** while dragging to pan. Scroll to zoom.
+5. Save the model as an `.skd` file. Press **Shift+Z** to fit the entire model in view.
 
-- **Kamera:** orta ya da sağ tuşla sürükle: çevresinde dön, Shift ile: kaydır, tekerlek: yakınlaş.
-  Kamera menüsünde standart görünümler, paralel ve iki noktalı perspektif, önceki görünüm, yürüme ve etrafa bakma.
-- **Görünüş:** sağdaki Stiller panelinde hazır stiller, röntgen, tel kafes, kenar ayarları (K: arka kenarlar), karalama çizgisi;
-  stiller adlandırılıp belgede saklanır. Gölgeler panelinde tarih, saat ve konuma göre güneş; Sis.
-- **Sahneler:** kamera ve görünüşü sekme olarak saklar; Page Up / Page Down ile gez, oynat.
-- **Tam ölçü:** işlem sırasında yazıp Enter'a bas: `2,5` · `250cm` · dikdörtgende `3;4` · dairede `36s` (kenar sayısı) · yayda `2r` (yarıçap).
-  Daire, yay, çokgen ve serbest çizgide Ctrl + / Ctrl − kenar sayısını değiştirir.
-  İşlem bittikten sonra da yeni bir ölçü yazıp düzeltebilirsin; başka bir işleme ya da araca geçene kadar geçerlidir.
-  `3' 6"` gibi ayak ve inç, çizerken ve taşırken `[x;y;z]` (nokta) ya da `<x;y;z>` (fark) da yazılabilir.
-- **Çıkarım:** bir noktanın, kenarın ya da yüzeyin üzerinde kısa bir süre durunca ona göre hizalama, paralel, dik,
-  uzantı ve daire merkezi önerilir. Shift o anki yönü ya da düzlemi basılı tutuldukça korur.
-- **Kısayollar:** Pencere → Tercihler'de her komuta istediğin tuş verilebilir.
-- **Kilit:** → X, ← Y, ↑ Z, ↓ son gösterilen kenara paralel, sonra dik. İlk tıktan önce de basılabilir.
-- **Gizleme:** sağ tık → Gizle / Göster; Görünüm → Gizli geometri hepsini kesik çizgilerle gösterir.
-- **Malzemeler:** sağdaki panelde hazır desenler, renkler ve modeldekiler; "Düzenle" ile ad, opaklık, resim (PNG, JPEG) ve
-  resmin gerçek boyutu. Boya yüzeyin görünen tarafına uygulanır, iki taraf ayrı boyanabilir. Sağ tık → Doku → Konumlandır: iğnelerle taşı, döndür, boyutlandır.
-- **Dosyalar:** `.skd` (JSON) kaydeder. COLLADA, OBJ, glTF (`.glb`), STL ve DXF açar ve yazar; görünümü istenen boyda PNG
-  olarak, istenirse saydam arka planla kaydeder. Dosyalar pencereye sürüklenebilir.
-  Kaydedilmemiş çalışmanın iki dakikada bir kopyası alınır, program çökerse sonraki açılışta önerilir.
-- **Kâğıda:** Dosya → Yazdır, ya da PDF ve SVG çizim: A4–A0 kâğıt, paralel izdüşümde 1:50 gibi gerçek ölçekle.
-- **SketchUp dosyaları:** `.skp` (sürüm 3 ve sonrası) Dosya → Aç ile yeni belge, İçe aktar ile bir grup olarak gelir: gruplar,
-  bileşenler, malzemeler ve dokular, etiketler, sahneler, kesit düzlemleri, kılavuzlar, ölçüler, metinler. Açınca nelerin
-  alınamadığı listelenir; 2020 ve öncesinin dosyalarında bazı parçalar belirtisiz eksik kalabilir. `.skp` yazılmaz.
-- **Yüzeyleri kesiştir:** sağ tık → modelle, yalnızca seçimle ya da içinde bulunulan grupla; yüzeylerin buluştuğu
-  yerlere kenar çizer, hiçbir şey silmez.
-- **Katı araçları:** dış kabuk, birleştir, çıkar, kırp, kesiştir, böl. Kapalı grupları sırayla tıkla; katı olmayan
-  grup nedeni söylenerek geri çevrilir. Sağ tık → Katı denetimi delikleri ve fazla yüzeyli kenarları listeler ve gösterir.
-- **Kesit düzlemi:** bir yüzeye tıkla (oklar: eksene dik, Shift: yönü tut), Taşı ile ilerlet. Her grupta en çok bir düzlem
-  keser; çift tık açar kapatır. Sağ tık: ters çevir, görünümü hizala, kesitten grup oluştur. Sahneler hangi düzlemin
-  kestiğini de saklar; dolgu ve çizgi kalınlığı Stiller panelindedir.
-- **Kılavuzlar:** şerit metre ve açıölçer noktalı sonsuz doğrular bırakır; yakalanır, silinir, gizlenir. Düzen → Kılavuzları sil.
-- **Ölçü ve metin:** kenarı, daireyi ya da iki noktayı tıkla, sonra yerini göster. Ölçüler geometriyle birlikte değişir; tuttuğu
-  köşe yok olan kırmızı görünür. Metin aracı bir şeye oklu, boşluğa tıklayınca ekrana sabit yazı koyar; çift tık düzenler.
-- **3B metin:** programla gelen ya da sistemdeki yazı tiplerinden, delikleriyle kapalı bir bileşen yapar; tıkladığın yüzeye yaslanır.
-- **Eksenler:** başlangıcı, kırmızıyı ve yeşilin tarafını tıkla; çizim, yakalama ve yazılan noktalar yeni eksenlere uyar.
-  Yüzeye sağ tık → Eksenleri buna hizala; Görünüm → Eksenleri sıfırla.
-- **Etiketler:** sağdaki panelde görünürlük, renk ve klasör; Öğe Bilgisi'nden atanır. Kapalı etiket çizilmez, seçilmez, yakalanmaz.
-- **Ağaç:** grupların listesi: seç, adlandır, gizle, kilitle, sürükleyip başka grubun içine taşı.
-- **Birimler:** Ayarlar → Birimler ve adımlar: biçim (ondalık, fit ve inç), duyarlık, uzunluk ve açı adımı.
+## File formats
 
-## Grup ve bileşen
+| Format | Open or import | Save or export |
+| --- | --- | --- |
+| SketchDown (`.skd`, JSON) | Yes | Yes, native project format |
+| SketchUp (`.skp`, version 3 and later) | Yes, with limitations | No |
+| COLLADA (`.dae`), OBJ, binary glTF (`.glb`), STL, DXF | Yes | Yes |
+| PNG | As a texture | Current view, optionally with transparency |
+| JPEG | As a texture | — |
+| PDF, SVG | — | Drawings on A4 through A0 paper |
 
-![Bileşen düzenleme](docs/bilesen.png)
+Drag a model into the window to open it. For a drawing at a scale such as 1:50, switch to parallel projection before printing or exporting.
 
-Gruplanan geometri çevresindekilere yapışmaz. Bir **grubun** kopyaları birbirinden bağımsızdır;
-bir **bileşenin** kopyalarından birini değiştirince hepsi değişir. İkisi de iç içe konabilir.
-Sağdaki listeden bir bileşene tıklayınca yeni kopyası yerleştirilir. "Bağımsız yap" bir kopyayı diğerlerinden ayırır.
+### Working with SketchUp files
 
-## Kod
+Use **File → Open** to start a new document or **File → Import** to place the model into the current document as a group. Save your changes in `.skd` format and keep the original `.skp` file.
 
-| Yer | Görev |
-|---|---|
-| `src/model.rs` | Geometri çekirdeği: köşe/kenar/yüzey, bölme, it/çek, silme, dönüştürme |
-| `src/doc.rs` | Gruplar, bileşenler, dosya biçimi |
-| `src/note.rs`, `tags.rs`, `fonts.rs` | Kılavuz, ölçü ve metinler; etiketler; yazı tiplerinden harf çizgileri |
-| `src/section.rs` | Kesit düzlemleri: kesit çizgileri ve dolgusu |
-| `src/frame.rs`, `geom.rs` | Yerel ve dünya koordinatları; düzlem, ışın, üçgenleme |
-| `src/render.rs`, `gl.rs`, `camera.rs` | Çizilecek sahne, OpenGL, kamera |
-| `src/look.rs`, `sun.rs`, `page.rs` | Stil, gölge, sis; güneş; kayıtlı sahneler |
-| `src/app/` | Araçlar, yakalama, menüler, paneller |
-| `src/material.rs` | Malzemeler, resimler ve yüzeydeki yerleri |
-| `src/import.rs`, `export.rs` | Başka programların dosyaları |
-| `src/units.rs`, `icons.rs` | Birimler, simge çizimi |
+The importer reads groups, components, materials, textures, tags, scenes, section planes, guides, dimensions and text. Review the import report and check the geometry. Files from 2020 or earlier can have missing elements that the report does not flag.
 
-Ayrıntılar, yeni araç ya da panel ekleme: [docs/MIMARI.md](docs/MIMARI.md).
+- Radius and diameter dimensions, loose 3D lines and dynamic component rules are not imported.
+- Perspective-distorted textures are approximated. TIFF, TGA and GIF textures retain only their color.
+- The reader runs in a separate process with a five-minute timeout and a 6 GiB allocation limit on 64-bit systems.
+
+## Keyboard shortcuts
+
+| Key | Tool | Tip |
+| --- | --- | --- |
+| Space | Select | Double-click a face to include its edges. Triple-click to select connected geometry. |
+| Shift+Space | Lasso | Drag a freehand outline or click successive corners. |
+| L | Line | Close a planar loop to form a face. Draw across a face to split it. |
+| R / C | Rectangle / Circle | Hold Ctrl with Rectangle to draw from the center. |
+| A | Two-point arc | Double-click between two edges to round a corner. |
+| P | Push/Pull | Double-click to repeat the last distance. Ctrl keeps the original face. |
+| M | Move | Use Ctrl to make a copy. |
+| Q / S / F | Rotate / Scale / Offset | Use the toolbar to mirror a selection. |
+| E | Eraser | Shift hides edges. Ctrl softens them. Alt restores and hardens them. |
+| B | Paint | Alt picks a material. Ctrl paints matching connected faces. |
+| T | Tape measure | Create guides or type a new length after measuring to rescale the model. |
+| G / Ctrl+G | Make component / Make group | Double-click to edit, Esc to exit, Ctrl+Shift+G to explode. |
+| O / H / Z | Orbit / Pan / Zoom | With Zoom active, enter a field of view such as `35` or a focal length such as `50mm`. |
+| K | Back edges | Toggle edges behind faces. |
+| Page Up / Page Down | Scenes | Step through saved views. |
+
+Customize shortcuts in **Window → Preferences: shortcuts…**. Change units, precision and snapping increments in **Settings → Units and steps**.
+
+<details>
+<summary>Precision drawing, selection and additional tools</summary>
+
+- **Selection.** Drag a box to select multiple items. Ctrl adds, Shift toggles, and Ctrl+Shift removes items.
+- **Measurements.** Type a value during an operation or revise it before starting another. Try `250cm`, `3' 6"`, `36s` for circle segments or `2r` for an arc radius. Use `[x;y;z]` for a point and `<x;y;z>` for a displacement.
+- **Snapping.** Hover over a point, edge or face to infer alignments. Hold Shift to lock a direction or plane. Right, left and up lock X, Y and Z respectively. Down cycles between parallel and perpendicular to a referenced edge.
+- **Axes.** Set an origin, the red direction and the green side, or right-click a face to align the axes to it.
+- **Follow Me.** Select a path and click a profile, drag the profile along edges or hold Alt to follow a face perimeter.
+- **More tools.** The toolbar includes center and three-point arcs, pie sectors, polygons, freehand drawing, rotated rectangles, a protractor, dimensions, text and 3D text.
+
+</details>
+
+## Groups and components
+
+Group geometry to keep it separate from nearby edges and faces. Use **groups** for independent copies and **components** for repeated parts. For example, edit one window component to update every instance, or choose **Make unique** to change only one window.
+
+![Editing a component in SketchDown](docs/bilesen.png)
+
+Use the Outliner to select, rename, hide, lock or nest objects. Organize tags into folders and assign them in Entity Info. Hidden tags are excluded from selection and snapping.
+
+## Modeling and presentation
+
+- **Solids.** Combine, subtract, trim, intersect or split closed groups, or create an outer shell. Inspect open boundaries and edges shared by too many faces. Intersect Faces draws edges where surfaces meet without deleting geometry.
+- **Sections.** Place a section plane on a face and move it through the model. Reverse the cut, align the camera or turn the section into a group. Scenes remember active cuts.
+- **Materials.** Paint each side of a face independently. Set texture dimensions and opacity, then use pins to position, rotate and scale the image.
+- **Annotations.** Add guides, linked dimensions, leader text, screen labels or solid 3D lettering. A dimension turns red if it loses its reference.
+- **Views.** Choose standard views, parallel projection or two-point perspective. Save camera positions and styles as scenes. Adjust shadows by date, time and location, or use fog, X-ray, wireframe and sketch effects.
+- **Recovery.** SketchDown backs up unsaved work every two minutes and offers recovery on the next launch after a crash.
+
+## Build from source
+
+Install [Rust](https://rustup.rs/) 1.95 or later. A standard Cargo build requires OpenGL 3.3 and does not bundle Mesa.
 
 ```sh
-cargo test                                            # testler
-cargo test --release -- --ignored --nocapture speed   # hız ölçümü
+git clone https://github.com/gumusayadem9-cmd/sketch-down.git
+cd sketch-down
+cargo run --release
+cargo run --release -- house.skd
 ```
 
-## Henüz yok
+Run the tests or the optional performance benchmarks with Cargo.
 
-`.skp` dosyası yazma. Okurken alınmayanlar: çap ve yarıçap ölçüleri, serbest 3B çizgiler, dinamik bileşenlerin
-kuralları; perspektifle gerilmiş dokular yaklaşık gelir, TIFF, TGA ve GIF dokuların yalnızca rengi kalır.
+```sh
+cargo test --locked
+cargo test --release --locked -- --ignored --nocapture speed
+```
 
-## Lisans
+For packaged builds, see [Windows Build](.github/workflows/windows.yml) and [macOS DMG](.github/workflows/mac.yml). The [Windows Test](.github/workflows/windows-test.yml) workflow checks the published v0.1.1 executables.
 
-SketchDown [MIT Lisansı](LICENSE) ile dağıtılır. Üçüncü taraf kütüphaneleri ve [SKP test dosyaları](src/import/skp/samples/README.md) kendi lisanslarına tabidir.
+<details>
+<summary>Source tree</summary>
 
----
+| Location | Responsibility |
+| --- | --- |
+| `src/model.rs`, `src/model/` | Geometry, topology, push/pull and transformations |
+| `src/doc.rs`, `src/doc/` | Documents, groups, components and serialization |
+| `src/frame.rs`, `src/geom.rs`, `src/section.rs` | Coordinates, triangulation and section cuts |
+| `src/render.rs`, `src/gl.rs`, `src/camera.rs` | Rendering, OpenGL and camera controls |
+| `src/look.rs`, `src/sun.rs`, `src/page.rs` | Styles, lighting and saved scenes |
+| `src/app/` | Tools, snapping, panels and menus |
+| `src/material.rs`, `src/note.rs`, `src/fonts.rs`, `src/tags.rs` | Materials, annotations, fonts and tags |
+| `src/import/`, `src/export/` | File readers and writers |
+| `src/units.rs`, `src/icons.rs` | Measurement input and interface icons |
+| `src/windows_graphics.rs`, `installer/` | Windows graphics fallback and release packaging |
 
-SketchUp, Trimble Inc.'in ticari markasıdır. Bu proje Trimble ile bağlantılı değildir ve onun tarafından onaylanmamıştır.
+See the [architecture guide](docs/MIMARI.md) (in Turkish) for details on adding tools and panels.
+
+</details>
+
+## Feedback
+
+[Open an issue](https://github.com/gumusayadem9-cmd/sketch-down/issues/new) with your operating system, SketchDown version, steps to reproduce the problem and what you expected to happen. For graphics issues, include your GPU model. Share only files you have permission to publish.
+
+## License
+
+SketchDown is licensed under the [MIT License](LICENSE). See the [third-party notices][notices] and [SKP test fixture credits](src/import/skp/samples/README.md) for dependencies and sample files.
+
+SketchUp is a trademark of Trimble Inc. SketchDown is independent of Trimble and is not endorsed by it.
+
+[setup]: https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/SketchDown-Setup-x64.exe
+[portable]: https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/SketchDown-Portable.exe
+[apple]: https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/SketchDown-AppleSilicon.dmg
+[intel]: https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/SketchDown-Intel.dmg
+[checksums]: https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/SHA256SUMS.txt
+[notices]: https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/THIRD-PARTY.txt
+[release]: https://github.com/gumusayadem9-cmd/sketch-down/releases/tag/v0.1.1

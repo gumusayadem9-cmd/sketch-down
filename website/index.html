@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SketchDown — Free 3D modeling for Windows and Mac</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#faf9f5;color:#20221e;font:17px/1.5 "Helvetica Neue",Arial,sans-serif;max-width:1660px;padding:0 5%}a,button{color:inherit;text-decoration:none;display:inline-flex;align-items:center;gap:9px;min-height:44px;font-weight:550;font-size:15px}button{cursor:pointer;background:none;border:0;font-family:inherit;padding:0 12px}a:hover,button:hover{color:#ab390b}a:focus-visible,button:focus-visible{outline:3px solid #1860ce;outline-offset:3px}
+header,nav,footer,figcaption,.row{display:flex;align-items:center;justify-content:space-between;gap:2vw}header{height:88px;border-bottom:1px solid #cfcec7}.brand{font-size:24px;letter-spacing:-1.2px;font-weight:700}.btn{background:#20221e;color:white;padding:12px 21px;border-radius:7px}.btn:hover{background:#42443d;color:white}.hot{background:#ff712f;color:#191a15;padding:16px 23px;font-size:17px}.hot:hover{background:#ff9158;color:black}
+section{padding:clamp(48px,6vw,102px) 0;border-bottom:1px solid #cfcec7}.hero{display:grid;grid-template-columns:40% 58%;gap:2%;align-items:center}h1,h2,h3,p,figure{margin:0}h1,h2{font-weight:550;line-height:1;letter-spacing:-.065em}h1{font-size:clamp(54px,6.1vw,104px);margin:24px 0}h2{font-size:clamp(38px,4.5vw,74px);margin:16px 0 36px}h3{font-size:22px;letter-spacing:-.04em;margin-top:16px}p{color:#555950;max-width:39ch}small,.label{font:12px/1.6 Menlo,monospace;letter-spacing:.06em}.label{text-transform:uppercase}.label:before{content:"";display:inline-block;width:9px;height:9px;background:#f56322;margin-right:10px}.hot{margin:30px 0 12px}small{display:block;color:#595b54}
+img{display:block;width:100%;object-fit:cover;border-radius:10px;background:#eeeae2}figure img{aspect-ratio:1.47}figcaption{margin-top:10px;gap:4px}figcaption span{font-size:14px}button[aria-pressed=true]{box-shadow:inset 0 -2px #ee5d18} .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:2vw}article img{aspect-ratio:1.45}article a,.row a,footer a{text-decoration:underline;text-underline-offset:5px}.row{border-top:1px solid #cfcec7;padding:14px 0;flex-wrap:wrap}.row strong{margin-right:auto}footer{padding:26px 0}.skip{position:absolute;top:-100px;background:white}.skip:focus{top:0}
+@media(max-width:950px){.hero{grid-template-columns:1fr;gap:38px}h1{font-size:clamp(50px,10vw,82px)}.grid{grid-template-columns:1fr;gap:36px}article p{max-width:none}nav{gap:16px}}
+@media(max-width:620px){header{height:72px}.brand{font-size:20px}nav a:not(.btn){display:none}.btn{padding:10px 14px}figcaption,.row{align-items:flex-start;flex-direction:column}figcaption span{margin-top:6px}.row{gap:2px}button{padding:0 10px}footer{flex-wrap:wrap}}
+
+.hero{padding-block:clamp(40px,5vw,86px)}
+.hero p{font-size:clamp(17px,1.4vw,22px)}
+.hero .hot{margin-right:12px}
+#model{background:#202622;color:#faf9f5;margin-inline:-5.56%;padding-inline:5.56%}
+.demo{display:grid;grid-template-columns:1.5fr 1fr;gap:5%;align-items:center}
+canvas{display:block;width:100%;background:#f2f2eb;border-radius:10px}
+#model small{color:#ced4cb}
+.step{display:block;text-align:left;width:100%;color:#d3d9d2;border-top:1px solid #505950;padding:20px 0;box-shadow:none!important;font-size:19px}
+.step[aria-pressed=true],.step:hover{color:#ff995e}
+.step[aria-pressed=true] b{text-decoration:underline;text-underline-offset:5px}
+.step small{margin-top:8px;font:16px/1.5 Arial,sans-serif;letter-spacing:0}
+#play{color:white;border:1px solid #88928b;border-radius:6px;min-width:88px;justify-content:center}
+#play:hover{background:#414a42}
+.shots{display:grid;grid-template-columns:1fr 1fr;gap:3vw}
+.shots a{display:block;border-radius:10px;box-shadow:0 6px 24px #25271919;overflow:hidden;cursor:zoom-in}
+.shots a:hover{outline:2px solid #ce4a12}
+.shots p{max-width:52ch}
+#download .row a{background:#222722;color:white;text-decoration:none;border-radius:6px;padding:10px 18px}
+#download .row a:hover{background:#984016}
+@media(max-width:850px){.demo,.shots{grid-template-columns:1fr;gap:24px}nav a[href="#projects"]{display:none}}
+@media(max-width:620px){#model .row{gap:10px}.step{padding:14px 0}#download .row{gap:10px}}
+</style>
+<a class="skip" href="#main">Skip to content</a>
+<header><a class="brand" href="#"><svg width="32" height="34" viewBox="0 0 32 34" aria-hidden="true"><path fill="#ff712f" d="M1 9 16 1 31 9 16 17Z"/><path fill="currentColor" d="M1 12 14.5 19V33L1 25ZM31 12 17.5 19V33L31 25Z"/></svg>SketchDown</a>
+<nav><a href="#model">How it works</a><a href="#projects">Examples</a><a href="https://github.com/gumusayadem9-cmd/sketch-down">GitHub ↗</a><a class="btn" href="#download">Download ↓</a></nav></header>
+<main id="main">
+<section class="hero"><div><div class="label">Open-source 3D modeling</div>
+<h1>Draw a line.<br>Build a room.</h1>
+<p>Sketch a floor plan, pull walls into place and arrange furniture in 3D. Free for Windows and macOS.</p>
+<a class="btn hot" href="#download">Download SketchDown ↓</a><a href="#model">See how it works ↓</a><small>v0.1.1 · MIT license</small></div>
+<figure><img id="scene" src="Previews/mora-interior.png" alt="Mora Café interior with tables and a coffee bar" fetchpriority="high">
+<figcaption><span>Mora Café · 32 m²</span><div role="group" aria-label="Café render views"><button aria-pressed="true" data-view="interior">Interior</button><button aria-pressed="false" data-view="bar">Coffee bar</button><button aria-pressed="false" data-view="plan">Floor plan</button></div></figcaption></figure></section>
+<section id="model"><div class="label">Modeling walkthrough</div>
+<h2>Make a café table.</h2>
+<div class="demo"><div>
+<canvas width="1520" height="960" aria-label="Three steps from a flat rectangle to a wooden tabletop with four green legs" role="img"></canvas>
+<div class="row"><small>Illustrated workflow · 9 seconds</small><button id="play">Play</button></div></div>
+<div><button class="step"><b>01 &nbsp; Draw the outline</b><small>Connect four edges to close the rectangle. SketchDown fills in the face.</small></button>
+<button class="step"><b>02 &nbsp; Pull the face</b><small>Use Push/Pull to give the tabletop thickness.</small></button>
+<button class="step"><b>03 &nbsp; Add the legs</b><small>Lift the top into place. Model one leg, make it a component and copy it to the other corners.</small></button></div></div></section>
+<section id="editor"><div class="label">Editor screenshots · Turkish interface</div>
+<h2>Inside SketchDown.</h2>
+<div class="shots">
+<article><a href="Previews/editor-mora.png" aria-label="Enlarge Mora Café in SketchDown"><img loading="lazy" src="Previews/editor-mora.png" alt="Mora Café in SketchDown with four saved views above the coffee bar"></a><h3>Four views of Mora Café</h3><p>Switch between the espresso bar, the window seats and the full café using the saved views above the model.</p></article>
+<article><a href="Previews/editor-library.png" aria-label="Enlarge the reading room in SketchDown"><img loading="lazy" src="Previews/editor-library.png" alt="Reading room in SketchDown with a green sofa, walnut shelves and the materials panel"></a><h3>Materials in the reading room</h3><p>Use the materials panel to try a new color on the sofa and see how it works with the wood shelves.</p></article>
+</div></section>
+<section id="projects"><div class="label">Example projects</div><h2>Start with a furnished room.</h2>
+<div class="grid">
+<article><img src="Previews/mora-plan.png" loading="lazy" alt="Overhead view of the café seating layout"><h3>Mora Café</h3><p>Rearrange the tables and compare the layout from four saved views.</p><a href="Mora.skd" download>Download Mora.skd ↓</a></article>
+<article><img src="Previews/studio.png" loading="lazy" alt="Studio desk, shelving and plants"><h3>Design studio</h3><p>Move the worktable and experiment with shelving around the workspace.</p><a href="Studio.skd" download>Download Studio.skd ↓</a></article>
+<article><img src="Previews/library.png" loading="lazy" alt="Library with olive green sofa"><h3>Reading room</h3><p>Adjust the bookcase and find a quiet corner for the sofa.</p><a href="Library.skd" download>Download Library.skd ↓</a></article>
+</div><br><small>Open .skd files in SketchDown. Rendered previews use separate lighting, so shadows may look different in the editor.</small></section>
+<section id="download"><div class="label">SketchDown 0.1.1</div><h2>Choose your download.</h2>
+<div class="row"><strong>Windows x64</strong><a href="https://github.com/gumusayadem9-cmd/sketch-down/releases/download/v0.1.1/SketchDown-Setup-x64.exe">Installer ↓</a><a href="https://github.com/gumusayadem9-cmd/sketch-down/releases/download/v0.1.1/SketchDown-Portable.exe">Portable ↓</a></div>
+<div class="row"><strong>macOS</strong><a href="https://github.com/gumusayadem9-cmd/sketch-down/releases/download/v0.1.1/SketchDown-AppleSilicon.dmg">Apple silicon ↓</a><a href="https://github.com/gumusayadem9-cmd/sketch-down/releases/download/v0.1.1/SketchDown-Intel.dmg">Intel ↓</a></div>
+<small>Windows builds are unsigned. Mac builds are not notarized. Your system may show a security warning.</small></section></main>
+<footer><strong>SketchDown</strong><a href="https://github.com/gumusayadem9-cmd/sketch-down/releases/tag/v0.1.1">Release notes &amp; checksums ↗</a></footer>
+<script>
+const views=document.querySelectorAll('[data-view]');
+for(const button of views) button.onclick=()=>{
+ const scene=document.getElementById('scene');
+ scene.src='Previews/mora-'+button.dataset.view+'.png';
+ scene.alt='Mora Café — '+button.textContent;
+ for(const view of views)view.setAttribute('aria-pressed',String(view===button));
+};
+</script>
+<script src="table.js"></script></html>

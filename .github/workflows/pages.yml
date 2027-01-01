@@ -1,0 +1,42 @@
+name: Publish SketchDown website
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - 'examples/*.skd'
+      - 'docs/interiors/*.png'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Assemble static site
+        run: |
+          cp examples/*.skd website/
+          cp docs/interiors/*.png website/Previews/
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: website
+      - id: publish
+        uses: actions/deploy-pages@v4

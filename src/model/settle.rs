@@ -127,7 +127,7 @@ impl Model {
             // Already split as the rest of a longer edge it lay on.
             let Some(&e) = self.edge(i) else { continue };
             let from = self.v(e.a);
-            at.sort_by(|&v, &w| self.v(v).distance(from).total_cmp(&self.v(w).distance(from)));
+            at.sort_by(|&v, &w| self.v(v).distance(from).total_cmp(&self.v(w).distance(from)).then(v.cmp(&w)));
             at.dedup();
             let mut last = e.a;
             for v in at {

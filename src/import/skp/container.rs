@@ -92,7 +92,7 @@ pub struct Extra {
     pub folders: Vec<Folder>,
     /// Lasting numbers of the locked groups and components.
     pub locked: HashSet<i64>,
-    /// How many dimensions of circles and lines that bend but cannot be modelled on there are.
+    /// How many dimensions of circles and polylines without faces or edges there are.
     pub notes: usize,
     /// The model is not made of records to its end, and the parser stops where they break off.
     pub torn: bool,
@@ -105,7 +105,7 @@ const FOLDER_OFF: u16 = 0x3e82;
 const FOLDER_FOLDERS: u16 = 0x3e83;
 const FOLDER_TAGS: u16 = 0x3e84;
 const LOOSE_LINE: u16 = 0x4844;
-const ROUND_DIMENSION: u16 = 0x4c2c;
+const ROUND_DIMENSION: u16 = 0x5dc0;
 const PLACED: u16 = 0x1964;
 const DRAWN: u16 = 0x07d0;
 const DRAWN_FLAGS: u16 = 0x07d3;

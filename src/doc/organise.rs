@@ -246,7 +246,10 @@ impl Doc {
     pub fn set_axes(&mut self, a: &DAffine3) {
         let back = a.inverse();
         let active = self.active();
-        self.model.recoordinate(&back);
+        let mut model = std::mem::take(&mut self.model);
+        self.pinned(&mut model);
+        model.recoordinate(&back);
+        self.model = model;
         self.insts.iter_mut().for_each(|i| i.xf = back * i.xf);
         self.notes.iter_mut().for_each(|n| n.transform(&back, true, |a| a.p));
         self.sections.list.iter_mut().for_each(|s| s.transform(&back));

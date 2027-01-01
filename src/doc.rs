@@ -502,6 +502,7 @@ impl Doc {
         let low = boxes.reduce(DVec3::min);
         let mut model = self.model.detach(faces, edges);
         let at = [model.bounds().map(|b| b.0), low].into_iter().flatten().reduce(DVec3::min)?;
+        self.pinned(&mut model);
         let all: HashSet<u32> = model.verts().map(|v| v.0).collect();
         model.translate(&all, -at);
         let (inner, outer): (Vec<_>, Vec<_>) =
@@ -721,6 +722,9 @@ fn box_edges((lo, hi): (DVec3, DVec3)) -> Vec<(DVec3, DVec3)> {
     };
     (0..8).flat_map(|i| [1, 2, 4].into_iter().filter(move |b| i & b == 0).map(move |b| (c(i), c(i | b)))).collect()
 }
+
+#[cfg(test)]
+mod limit_tests;
 
 #[cfg(test)]
 pub mod tests {

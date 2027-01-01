@@ -5,20 +5,33 @@ use crate::doc::Doc;
 use crate::model::Model;
 use crate::render::Item;
 
+/// A change that comes in many small ones, like typing a name, and is one step to undo.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Ongoing {
+    /// Of a definition.
+    Name(usize),
+    TagColour(u32),
+    /// Placing a section plane, and naming it.
+    NewPlane(usize),
+}
+
 const UNDO_BYTES: usize = 256 << 20;
 
 impl App {
     /// Records a change that has already been made; `before` is the state to go back to.
-    pub fn commit(&mut self, before: Doc) {
+    pub fn commit(&mut self, mut before: Doc) {
+        self.ongoing = None;
+        before.model.forget();
         self.undo.push(before);
         self.doc.relink();
         self.doc.model.group_curves();
         self.infer.release_down();
         self.redo.clear();
         self.retypable = false;
-        let mut total = 0;
+        let (mut total, mut next) = (0, &self.doc);
         let keep = self.undo.iter().rev().take_while(|m| {
-            total += m.bytes();
+            total += m.bytes_beside(next);
+            next = m;
             total <= UNDO_BYTES
         });
         let drop = self.undo.len() - keep.count().max(1);
@@ -36,6 +49,17 @@ impl App {
         self.commit(before);
         r
     }
+    /// Goes on with a change, or begins it. Any other step, or `ongoing = None`, ends it.
+    pub fn edit_on(&mut self, what: Ongoing, f: impl FnOnce(&mut Doc)) {
+        if self.ongoing != Some(what) {
+            self.edit_doc(f);
+            self.ongoing = Some(what);
+            return;
+        }
+        f(&mut self.doc);
+        self.unsaved_change();
+        self.touch();
+    }
     /// Discards a live preview.
     pub fn restore(&mut self, base: Doc) {
         self.doc = base;
@@ -52,6 +76,7 @@ impl App {
             Item::Edge(e) => m.edge(*e).is_some(),
             Item::Face(f) => m.face(*f).is_some(),
         });
+        self.doc.model.ink = self.current_tag();
         self.stale = true;
         self.stale_rest = true;
         self.inspector.iter_mut().for_each(|i| i.stale = true);
@@ -71,6 +96,7 @@ impl App {
     }
     pub fn step(&mut self, back: bool) {
         self.cancel();
+        self.ongoing = None;
         let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
         if let Some(m) = from.pop() {
             to.push(std::mem::replace(&mut self.doc, m));

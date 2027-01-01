@@ -1,7 +1,10 @@
 //! Draws the menus declared in `commands`.
 
 use crate::app::App;
-use crate::app::commands::{Entry, MENUS, UNHIDE};
+use crate::app::{entities, notes};
+use crate::app::tools::axes;
+use crate::app::commands::{Entry, MENUS};
+use crate::app::shortcuts::Action;
 use crate::units::{Format, Unit, Units};
 use eframe::egui::{Button, MenuBar, Shape, Stroke, Ui, vec2};
 
@@ -24,7 +27,7 @@ pub fn entries(app: &mut App, ui: &mut Ui, list: &[Entry]) {
             Entry::Cmd(c) => {
                 // The fonts have no check mark; one is painted into the space left for it.
                 let name = format!("{}{}", if c.on.is_some() { "      " } else { "" }, app.t(c.tr, c.en));
-                let r = ui.add_enabled((c.enabled)(app), Button::new(name).shortcut_text(c.shortcut()));
+                let r = ui.add_enabled((c.enabled)(app), Button::new(name).shortcut_text(app.key_of(Action::Cmd(c))));
                 if c.on.is_some_and(|on| on(app)) {
                     let at = r.rect.left_center();
                     let tick = [(5.0, 0.0), (8.0, 3.5), (13.5, -4.0)].map(|(x, y)| at + vec2(x, y)).to_vec();
@@ -37,8 +40,7 @@ pub fn entries(app: &mut App, ui: &mut Ui, list: &[Entry]) {
                 }
             }
             Entry::Tool(t) => {
-                let key = t.key.map_or("", |k| app.key_name(k));
-                if ui.add(Button::new(app.t(t.tr, t.en)).shortcut_text(key)).clicked() {
+                if ui.add(Button::new(app.t(t.tr, t.en)).shortcut_text(app.key_of(Action::Tool(t)))).clicked() {
                     ui.close();
                     app.set_tool(t);
                 }
@@ -63,13 +65,9 @@ pub fn edit_inside(app: &mut App, ui: &mut Ui) {
     }
 }
 
-pub fn unhide(app: &mut App, ui: &mut Ui) {
-    ui.menu_button(app.t("Göster", "Unhide"), |ui| entries(app, ui, UNHIDE));
-}
-
 /// What only some things offer.
 pub fn particular(app: &mut App, ui: &mut Ui) {
-    for c in crate::app::notes::CONTEXT.iter().chain([&&crate::app::tools::axes::ALIGN]) {
+    for c in notes::CONTEXT.iter().chain(entities::PARTICULAR).chain([&&axes::ALIGN]) {
         if (c.enabled)(app) {
             entries(app, ui, &[Entry::Cmd(c)]);
         }

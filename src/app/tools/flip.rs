@@ -204,6 +204,9 @@ impl Tool for Flip {
             g.grab.abandon(app);
         }
     }
+    fn measure(&self) -> (&'static str, &'static str) {
+        ("Mesafe", "Distance")
+    }
     fn busy(&self) -> bool {
         self.drag.is_some()
     }
@@ -215,7 +218,7 @@ impl Tool for Flip {
             let by = g.mirror.way(&app.frame()) * g.d;
             draw(app, p, &Mirror { corners: g.mirror.corners.map(|c| c + by), ..g.mirror }, true);
             g.grab.draw_ghost(app, p);
-            app.tip(p, e, &format!("{}{}", if self.copy { "+ " } else { "" }, app.unit.fmt(app.frame().len(by))));
+            app.measured(p, e, &format!("{}{}", if self.copy { "+ " } else { "" }, app.unit.fmt(app.frame().len(by))));
             app.mark_snap(p, e);
             return;
         }

@@ -1,8 +1,9 @@
 //! Cut, copy and paste between definitions and documents.
 
-use super::{Def, Doc, Id, Inst};
+use super::{Def, Doc, Id, Inst, Parts};
 use crate::frame::usable;
 use glam::{DAffine3, DVec3};
+use crate::section::Sections;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -17,9 +18,15 @@ pub struct Clip {
 }
 
 impl Clip {
-    /// Extent in the coordinates it was copied in.
+    /// Extent in the coordinates it was copied in. Section planes and notes only count when
+    /// there is nothing else.
     pub fn bounds(&self) -> Option<(DVec3, DVec3)> {
-        self.content.def_bounds(0, DAffine3::IDENTITY)
+        let c = &self.content;
+        c.def_bounds(0, DAffine3::IDENTITY).or_else(|| {
+            let notes = c.notes.iter().flat_map(|n| n.anchors()).map(|a| a.p);
+            let all = c.sections.list.iter().map(|s| s.p).chain(notes);
+            all.map(|p| (p, p)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+        })
     }
     pub fn content(&self) -> &Doc {
         &self.content
@@ -43,10 +50,11 @@ impl Clip {
 
 impl Doc {
     pub fn copy(&self, faces: &HashSet<u32>, edges: &HashSet<u32>, insts: &HashSet<u32>) -> Clip {
-        self.copy_with(faces, edges, insts, &HashSet::new())
+        self.copy_parts(&Parts { faces: faces.clone(), edges: edges.clone(), insts: insts.clone(), ..Parts::default() })
     }
-    pub fn copy_with(&self, faces: &HashSet<u32>, edges: &HashSet<u32>, insts: &HashSet<u32>, notes: &HashSet<u32>) -> Clip {
-        let notes = self.loose_notes(notes);
+    pub fn copy_parts(&self, p: &Parts) -> Clip {
+        let Parts { faces, edges, insts, .. } = p;
+        let notes = self.loose_notes(&p.notes);
         let mut content = self.clone();
         content.check_in();
         content.path.clear();
@@ -54,11 +62,12 @@ impl Doc {
         content.model = self.model.extract(faces, edges);
         let held = self.insts.iter().enumerate().filter(|(i, _)| insts.contains(&(*i as u32)));
         content.insts = held.map(|(_, x)| *x).collect();
-        content.sections = Default::default();
+        let planes = self.sections.list.iter().enumerate().filter(|(i, _)| p.sections.contains(&(*i as u32)));
+        content.sections = Sections { list: planes.map(|x| x.1.clone()).collect(), active: None };
         Clip { content, xf: self.xf() }
     }
-    /// Adds a clip to the active definition and returns its instances. Refuses, changing
-    /// nothing, when a component would end up inside itself or something would be flat.
+    /// Adds a clip to the active definition and returns its instances. Notes and section planes,
+    /// which do not cut at first, come after those already there. Refuses, changing nothing, when a component would end up inside itself or something would be flat.
     pub fn paste(&mut self, clip: &Clip, by: &DAffine3) -> Option<Vec<u32>> {
         let mut d = self.clone();
         let clip = &clip.retagged(&mut d);
@@ -80,6 +89,14 @@ impl Doc {
         }
         d.adopt_materials(&clip.content);
         d.put_notes(&clip.content.notes, by);
+        if !clip.content.sections.is_empty() {
+            if !usable(by) {
+                return None;
+            }
+            let mut new = d.renumbered(&clip.content.sections).list;
+            new.iter_mut().for_each(|s| s.transform(by));
+            d.sections.list.extend(new);
+        }
         *self = d;
         Some((first..self.insts.len() as u32).collect())
     }

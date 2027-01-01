@@ -133,15 +133,21 @@ pub fn inside<'a>(p: DVec2, loops: impl IntoIterator<Item = &'a [DVec2]>) -> boo
 
 /// Triangulates contours (first is the outer one); indices refer to the
 /// concatenation of all contours.
+/// Triangles and convex quads (most faces) need no ear clipping.
+pub fn simple(l: &[DVec2]) -> Option<&'static [[usize; 3]]> {
+    let turn = |i: usize| (l[(i + 1) % l.len()] - l[i]).perp_dot(l[(i + 2) % l.len()] - l[i]);
+    match l.len() {
+        3 if turn(0) > 0.0 => Some(&[[0, 1, 2]]),
+        4 if turn(0) > 0.0 && turn(1) > 0.0 && turn(2) > 0.0 && turn(3) > 0.0 => Some(&[[0, 1, 2], [0, 2, 3]]),
+        _ => None,
+    }
+}
+
 pub fn triangulate(loops: &[Vec<DVec2>]) -> Vec<[usize; 3]> {
-    // Triangles and convex quads (most faces) need no ear clipping.
-    if let [l] = loops {
-        let turn = |i: usize| (l[(i + 1) % l.len()] - l[i]).perp_dot(l[(i + 2) % l.len()] - l[i]);
-        match l.len() {
-            3 if turn(0) > 0.0 => return vec![[0, 1, 2]],
-            4 if (0..4).all(|i| turn(i) > 0.0) => return vec![[0, 1, 2], [0, 2, 3]],
-            _ => {}
-        }
+    if let [l] = loops
+        && let Some(t) = simple(l)
+    {
+        return t.to_vec();
     }
     let mut flat = Vec::new();
     let mut holes = Vec::new();
@@ -150,6 +156,10 @@ pub fn triangulate(loops: &[Vec<DVec2>]) -> Vec<[usize; 3]> {
             holes.push(flat.len() / 2);
         }
         flat.extend(l.iter().flat_map(|p| [p.x, p.y]));
+    }
+    // It would panic.
+    if flat.iter().any(|x| !x.is_finite()) {
+        return vec![];
     }
     let idx = earcutr::earcut(&flat, &holes, 2).unwrap_or_default();
     let at = |i: usize| DVec2::new(flat[2 * i], flat[2 * i + 1]);

@@ -246,7 +246,10 @@ impl Doc {
     pub fn set_axes(&mut self, a: &DAffine3) {
         let back = a.inverse();
         let active = self.active();
-        self.model.recoordinate(&back);
+        let mut model = std::mem::take(&mut self.model);
+        self.pinned(&mut model);
+        model.recoordinate(&back);
+        self.model = model;
         self.insts.iter_mut().for_each(|i| i.xf = back * i.xf);
         self.notes.iter_mut().for_each(|n| n.transform(&back, true, |a| a.p));
         self.sections.list.iter_mut().for_each(|s| s.transform(&back));
@@ -259,6 +262,15 @@ impl Doc {
                 Arc::make_mut(d).insts.iter_mut().filter(|i| i.def == active).for_each(|i| i.xf *= *a);
             }
         }
+    }
+    /// Puts the scene's own axes elsewhere in the world, whatever is being edited.
+    pub fn set_root(&mut self, xf: DAffine3) {
+        let path = self.path.clone();
+        self.go(&[]);
+        self.set_axes(&(self.root.inverse() * xf));
+        // Without the rounding of going there and back.
+        self.root = xf;
+        self.go(&path);
     }
     /// The scene's axes in the world.
     pub fn root(&self) -> DAffine3 {

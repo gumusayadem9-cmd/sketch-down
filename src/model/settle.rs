@@ -11,7 +11,7 @@ impl Model {
         if met.is_empty() {
             return;
         }
-        let moved: HashSet<u32> = ids.union(welded).copied().collect();
+        let moved = Marks::of(self.verts.len(), ids.iter().chain(welded));
         let closed = self.closed_faces();
         // Where parts of one or more solids have met; the space between them may be gone.
         let mut pressed: Vec<(Plane, [Vec<Vec<DVec3>>; 2])> = vec![];
@@ -49,14 +49,14 @@ impl Model {
             any: bool,
             all: bool,
         }
+        let (held, met) = (Marks::of(self.verts.len(), ids), Marks::of(self.verts.len(), welded));
         let mut at: Vec<At> = self
             .faces()
             .map(|(id, f)| {
-                let l = &f.loops[0];
-                let (lo, hi) = l.iter().map(|&v| self.v(v)).fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |b, p| (b.0.min(p), b.1.max(p)));
+                let (lo, hi) = self.reach(&f.loops[..1]);
                 let mut corners = f.loops.iter().flatten();
-                let any = corners.clone().any(|v| ids.contains(v) || welded.contains(v));
-                let all = corners.all(|v| ids.contains(v) && !welded.contains(v));
+                let any = corners.clone().any(|v| held.contains(v) || met.contains(v));
+                let all = corners.all(|v| held.contains(v) && !met.contains(v));
                 At { id, pl: self.plane(f), lo, hi, any, all }
             })
             .collect();
@@ -64,10 +64,11 @@ impl Model {
             return vec![];
         }
         at.sort_by(|a, b| a.pl.d.abs().total_cmp(&b.pl.d.abs()));
-        let mut out = vec![];
+        let boxes = Boxes::new(at.iter().map(|f| (f.lo, f.hi)).collect());
+        let (mut out, mut found) = (vec![], vec![]);
         for f in at.iter().filter(|f| f.any) {
-            let from = at.partition_point(|g| g.pl.d.abs() < f.pl.d.abs() - EPS);
-            for g in at[from..].iter().take_while(|g| g.pl.d.abs() <= f.pl.d.abs() + EPS) {
+            boxes.touching(f.lo - EPS, f.hi + EPS, &mut found);
+            for g in found.iter().map(|i| &at[*i as usize]).filter(|g| g.pl.d.abs() >= f.pl.d.abs() - EPS && g.pl.d.abs() <= f.pl.d.abs() + EPS) {
                 let twice = g.any && g.id <= f.id;
                 if twice || f.all && g.all || !f.pl.same(&g.pl) {
                     continue;
@@ -83,16 +84,25 @@ impl Model {
 
     /// Cuts the edges in a plane where moved ones touch or cross them. Returns the planes
     /// of the faces along those that were cut.
-    fn cut_plane(&mut self, pl: &Plane, moved: &HashSet<u32>) -> Vec<Plane> {
+    fn cut_plane(&mut self, pl: &Plane, moved: &Marks) -> Vec<Plane> {
         let on = |v: u32| pl.contains(self.v(v));
         let edges: Vec<(u32, Edge)> = self.edges().filter(|(_, e)| on(e.a) && on(e.b)).map(|(i, e)| (i, *e)).collect();
-        let mut cuts: HashMap<u32, Vec<u32>> = HashMap::new();
+        let around = |e: &Edge| {
+            let (a, b) = (self.v(e.a), self.v(e.b));
+            (a.min(b), a.max(b))
+        };
+        let boxes = Boxes::new(edges.iter().map(|(_, e)| around(e)).collect());
+        // All vertices, by number, for finding those already where edges cross.
+        let mut ids: Vec<u32> = self.verts().map(|v| v.0).collect();
+        let mut spots: Option<Spots> = None;
+        let mut found = vec![];
+        let mut cuts: Map<u32, Vec<u32>> = Map::default();
         for &(i, x) in edges.iter().filter(|(_, e)| moved.contains(&e.a) || moved.contains(&e.b)) {
             let (a, b) = (self.v(x.a), self.v(x.b));
-            let (lo, hi) = (a.min(b) - EPS, a.max(b) + EPS);
-            for &(j, y) in &edges {
+            boxes.touching(a.min(b) - EPS, a.max(b) + EPS, &mut found);
+            for &(j, y) in found.iter().map(|k| &edges[*k as usize]) {
                 let (p, q) = (self.v(y.a), self.v(y.b));
-                if i == j || p.max(q).cmplt(lo).any() || p.min(q).cmpgt(hi).any() {
+                if i == j {
                     continue;
                 }
                 let inner = |v: u32, e: &Edge| v != e.a && v != e.b && on_segment(self.v(v), self.v(e.a), self.v(e.b));
@@ -108,38 +118,47 @@ impl Model {
                 }
                 let Some((s, t)) = segment_cross(a, b, p, q) else { continue };
                 if s > 0.0 && s < 1.0 && t > 0.0 && t < 1.0 {
-                    let v = self.add_vertex_apart(p + (q - p) * t);
+                    let p = p + (q - p) * t;
+                    let spots = spots.get_or_insert_with(|| Spots::new(EPS, self.verts().map(|v| v.1).collect::<Vec<_>>().into_iter()));
+                    let mut first = u32::MAX;
+                    spots.around(p, |k| first = first.min(k));
+                    let v = ids.get(first as usize).copied().unwrap_or_else(|| {
+                        spots.add(p);
+                        ids.push(self.push_vertex(p));
+                        ids[ids.len() - 1]
+                    });
                     cuts.entry(i).or_default().push(v);
                     cuts.entry(j).or_default().push(v);
                 }
             }
         }
         let ef = self.edge_faces();
-        let beside: HashSet<u32> = cuts.keys().filter_map(|e| ef.get(e)).flatten().copied().collect();
+        let mut cuts: Vec<(u32, Vec<u32>)> = cuts.into_iter().collect();
+        cuts.sort_unstable_by_key(|c| c.0);
+        let mut beside = Marks::none(self.faces.len());
+        cuts.iter().filter_map(|c| ef.get(&c.0)).flatten().for_each(|f| _ = beside.insert(*f));
         let mut out: Vec<Plane> = vec![];
-        for f in beside {
+        for f in beside.iter() {
             let p = self.plane(self.face(f).unwrap());
             if !out.iter().any(|q| q.same(&p)) {
                 out.push(p);
             }
         }
+        // An edge that comes to lie on another brings its faces along.
+        let beside: Vec<u32> = beside.iter().collect();
         for (i, mut at) in cuts {
             // Already split as the rest of a longer edge it lay on.
             let Some(&e) = self.edge(i) else { continue };
             let from = self.v(e.a);
-            at.sort_by(|&v, &w| self.v(v).distance(from).total_cmp(&self.v(w).distance(from)));
+            at.sort_by(|&v, &w| self.v(v).distance(from).total_cmp(&self.v(w).distance(from)).then(v.cmp(&w)));
             at.dedup();
             let mut last = e.a;
             for v in at {
-                self.split_edge(self.lookup[&key(last, e.b)], v);
+                self.split_edge_of(self.lookup[&key(last, e.b)], v, &beside);
                 last = v;
             }
         }
         out
-    }
-    /// A vertex at `p`, without cutting edges there.
-    fn add_vertex_apart(&mut self, p: DVec3) -> u32 {
-        self.vertex_at(p).unwrap_or_else(|| self.push_vertex(p))
     }
 
     /// Removes what is left where two sides of a solid were pressed together: a face that
@@ -182,7 +201,7 @@ impl Model {
         }
         let edges: HashSet<u32> = gone.iter().flat_map(|&f| self.edges_of_face(f)).collect();
         for &f in &gone {
-            self.faces[f as usize] = None;
+            self.faces.take(f as usize);
         }
         let used = self.edge_faces();
         let bare: HashSet<u32> = edges.into_iter().filter(|e| !used.contains_key(e)).collect();
@@ -242,7 +261,7 @@ mod tests {
         m.push_pull(f, 1.);
         m.translate(&at(&m, |q| q.x > 4.), p(-3., 0., 0.5));
         assert_eq!(m.faces().count(), 12);
-        assert_eq!(m.closed_faces().len(), 12);
+        assert_eq!(m.closed_faces().iter().count(), 12);
         let shared: f64 = m.faces().filter(|(_, f)| f.n.x.abs() > 0.99).map(|(_, f)| m.area(f)).sum();
         assert!((shared - 9.).abs() < 1e-9, "{shared}");
     }

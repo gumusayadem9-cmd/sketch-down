@@ -40,8 +40,8 @@ Araç çubuğunda ayrıca merkezden ve üç noktadan yay, dilim, çokgen, serbes
 
 - **Kamera:** orta ya da sağ tuşla sürükle: çevresinde dön, Shift ile: kaydır, tekerlek: yakınlaş.
   Kamera menüsünde standart görünümler, paralel ve iki noktalı perspektif, önceki görünüm, yürüme ve etrafa bakma.
-- **Görünüş:** sağdaki Stiller panelinde hazır stiller, röntgen, tel kafes, kenar ayarları (K: arka kenarlar);
-  Gölgeler panelinde tarih, saat ve konuma göre güneş; Sis.
+- **Görünüş:** sağdaki Stiller panelinde hazır stiller, röntgen, tel kafes, kenar ayarları (K: arka kenarlar), karalama çizgisi;
+  stiller adlandırılıp belgede saklanır. Gölgeler panelinde tarih, saat ve konuma göre güneş; Sis.
 - **Sahneler:** kamera ve görünüşü sekme olarak saklar; Page Up / Page Down ile gez, oynat.
 - **Tam ölçü:** işlem sırasında yazıp Enter'a bas: `2,5` · `250cm` · dikdörtgende `3;4` · dairede `36s` (kenar sayısı) · yayda `2r` (yarıçap).
   Daire, yay, çokgen ve serbest çizgide Ctrl + / Ctrl − kenar sayısını değiştirir.
@@ -49,13 +49,18 @@ Araç çubuğunda ayrıca merkezden ve üç noktadan yay, dilim, çokgen, serbes
   `3' 6"` gibi ayak ve inç, çizerken ve taşırken `[x;y;z]` (nokta) ya da `<x;y;z>` (fark) da yazılabilir.
 - **Çıkarım:** bir noktanın, kenarın ya da yüzeyin üzerinde kısa bir süre durunca ona göre hizalama, paralel, dik,
   uzantı ve daire merkezi önerilir. Shift o anki yönü ya da düzlemi basılı tutuldukça korur.
+- **Kısayollar:** Pencere → Tercihler'de her komuta istediğin tuş verilebilir.
 - **Kilit:** → X, ← Y, ↑ Z, ↓ son gösterilen kenara paralel, sonra dik. İlk tıktan önce de basılabilir.
 - **Gizleme:** sağ tık → Gizle / Göster; Görünüm → Gizli geometri hepsini kesik çizgilerle gösterir.
 - **Malzemeler:** sağdaki panelde hazır desenler, renkler ve modeldekiler; "Düzenle" ile ad, opaklık, resim (PNG, JPEG) ve
-  resmin gerçek boyutu. Sağ tık → Doku → Konumlandır: iğnelerle taşı, döndür, boyutlandır.
+  resmin gerçek boyutu. Boya yüzeyin görünen tarafına uygulanır, iki taraf ayrı boyanabilir. Sağ tık → Doku → Konumlandır: iğnelerle taşı, döndür, boyutlandır.
 - **Dosyalar:** `.skd` (JSON) kaydeder. COLLADA, OBJ, glTF (`.glb`), STL ve DXF açar ve yazar; görünümü istenen boyda PNG
   olarak, istenirse saydam arka planla kaydeder. Dosyalar pencereye sürüklenebilir.
   Kaydedilmemiş çalışmanın iki dakikada bir kopyası alınır, program çökerse sonraki açılışta önerilir.
+- **Kâğıda:** Dosya → Yazdır, ya da PDF ve SVG çizim: A4–A0 kâğıt, paralel izdüşümde 1:50 gibi gerçek ölçekle.
+- **SketchUp dosyaları:** `.skp` (sürüm 3 ve sonrası) Dosya → Aç ile yeni belge, İçe aktar ile bir grup olarak gelir: gruplar,
+  bileşenler, malzemeler ve dokular, etiketler, sahneler, kesit düzlemleri, kılavuzlar, ölçüler, metinler. Açınca nelerin
+  alınamadığı listelenir; 2020 ve öncesinin dosyalarında bazı parçalar belirtisiz eksik kalabilir. `.skp` yazılmaz.
 - **Yüzeyleri kesiştir:** sağ tık → modelle, yalnızca seçimle ya da içinde bulunulan grupla; yüzeylerin buluştuğu
   yerlere kenar çizer, hiçbir şey silmez.
 - **Katı araçları:** dış kabuk, birleştir, çıkar, kırp, kesiştir, böl. Kapalı grupları sırayla tıkla; katı olmayan
@@ -106,7 +111,8 @@ cargo test --release -- --ignored --nocapture speed   # hız ölçümü
 
 ## Henüz yok
 
-`.skp` içe aktarma.
+`.skp` dosyası yazma. Okurken alınmayanlar: çap ve yarıçap ölçüleri, serbest 3B çizgiler, dinamik bileşenlerin
+kuralları; perspektifle gerilmiş dokular yaklaşık gelir, TIFF, TGA ve GIF dokuların yalnızca rengi kalır.
 
 ---
 

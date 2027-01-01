@@ -1,7 +1,7 @@
 //! COLLADA 1.4.1, laid out the way SketchUp writes it: definitions as library nodes,
 //! faces as polygons with their holes, edges as lines, colours as they are shown.
 
-use super::{Coats, Files, lines, places, smooth_normals};
+use super::{Coats, Files, lines, places, sides, smooth_normals};
 use crate::doc::Tree;
 use crate::frame::mirrored;
 use glam::{DAffine3, DVec2, DVec3};
@@ -68,17 +68,19 @@ pub fn write(t: &Tree, stem: &str) -> Files {
             let (mut normals, mut uvs): (Vec<f64>, Vec<f64>) = (vec![], vec![]);
             // Faces by paint, and apart if they have holes.
             let mut groups: BTreeMap<(usize, bool), (usize, String, String)> = BTreeMap::new();
-            for (i, f, p) in node.faces() {
+            for (i, f, p, back) in node.faces().flat_map(|(i, f, p)| sides(p).map(move |(p, back)| (i, f, p, back))) {
                 let c = coats.of(p);
+                let out = if back { -1.0 } else { 1.0 };
                 let (flat, first) = (normals.len() / 3, normals.len() / 3 + 1);
-                normals.extend(f.n.to_array());
+                normals.extend((f.n * out).to_array());
                 let place = coats.list[c].texture.as_ref().map(|(t, _)| places(f, p, t));
                 let mut own = first;
                 let mut corners = |l: &[u32]| {
                     let mut s = String::new();
-                    for &v in l {
+                    for k in 0..l.len() {
+                        let v = l[if back { l.len() - 1 - k } else { k }];
                         let n = soft.get(&(i, v)).map_or(flat, |n: &DVec3| {
-                            normals.extend(n.to_array());
+                            normals.extend((*n * out).to_array());
                             own += 1;
                             own - 1
                         });

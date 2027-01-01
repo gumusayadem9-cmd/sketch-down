@@ -98,6 +98,9 @@ struct Layer {
     shown: bool,
 }
 
+/// Each block may be an array of a million others.
+const MOST_COPIES_READ: usize = 2_000_000;
+
 struct Reader<'a> {
     raw: Raw,
     layers: HashMap<&'a str, Layer>,
@@ -105,6 +108,7 @@ struct Reader<'a> {
     colors: HashMap<Rgb, u32>,
     faces: usize,
     verts: usize,
+    copies: usize,
 }
 
 pub fn read(b: &[u8], p: &Progress) -> Result<Raw, Trouble> {
@@ -116,7 +120,7 @@ pub fn read(b: &[u8], p: &Progress) -> Result<Raw, Trouble> {
     if !all.iter().any(|r| r.kind == "SECTION") {
         return Err(Trouble::Damaged);
     }
-    let mut r = Reader { raw: Raw::default(), layers: HashMap::new(), blocks: HashMap::new(), colors: HashMap::new(), faces: 0, verts: 0 };
+    let mut r = Reader { raw: Raw::default(), layers: HashMap::new(), blocks: HashMap::new(), colors: HashMap::new(), faces: 0, verts: 0, copies: 0 };
     r.raw.defs.push(RawDef::default());
     // Blocks may use ones that come later.
     for b in all.iter().filter(|r| r.kind == "BLOCK") {
@@ -173,7 +177,7 @@ pub fn read(b: &[u8], p: &Progress) -> Result<Raw, Trouble> {
                     continue;
                 }
                 r.entity(d, base, e, &all[from..i], layer);
-                if r.faces > MOST_FACES || r.verts > MOST_VERTS {
+                if r.faces > MOST_FACES || r.verts > MOST_VERTS || r.copies > MOST_COPIES_READ {
                     return Err(Trouble::TooLarge);
                 }
             }
@@ -325,9 +329,8 @@ impl Reader<'_> {
                 for k in 0..cols * rows {
                     let step = turn * DVec3::new((k % cols) as f64 * e.num(44), (k / cols) as f64 * e.num(45), 0.0);
                     let xf = DAffine3 { matrix3: axes * turn * DMat3::from_diagonal(scale), translation: axes * (e.point(10) + step) - base };
-                    if self.raw.defs[d].insts.len() < MOST_DEFS {
-                        self.raw.defs[d].insts.push((to, xf));
-                    }
+                    self.raw.defs[d].insts.push((to, xf));
+                    self.copies += 1;
                 }
             }
             // Belong to an entity before them, or show nothing.

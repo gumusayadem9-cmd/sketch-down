@@ -14,6 +14,7 @@ mod organise;
 mod sections;
 mod solids;
 mod tree;
+mod whole;
 
 pub use clip::Clip;
 pub use inspect::{Fault, FaultKind, Findings};
@@ -22,10 +23,11 @@ pub use notes::Round;
 pub use organise::{Hidden, Parts};
 pub use solids::{Refusal, SolidOp};
 pub use tree::{NewDef, Node, Tree};
+pub use whole::{Part, Whole};
 
 use crate::frame::usable;
 use crate::geom::{EPS, Plane};
-use crate::look::lenient;
+use crate::look::{Named, lenient};
 use crate::material::{Material, Materials, Paint};
 use crate::model::Model;
 use crate::note::Note;
@@ -171,6 +173,8 @@ pub struct Doc {
     pub sections: Sections,
     /// Saved views, shown as tabs.
     pub pages: Arc<Vec<Page>>,
+    /// Kept by name.
+    pub styles: Arc<Vec<Named>>,
     /// How lengths are shown; not kept up to date in between either.
     pub units: Option<Units>,
     /// The view when the file was saved; not kept up to date in between.
@@ -195,6 +199,8 @@ struct File {
     /// Absent from older files, and ignored by older programs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pages: Vec<Page>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient")]
+    styles: Vec<Named>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     view: Option<Page>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -225,6 +231,7 @@ impl Doc {
             tags: Arc::default(),
             units: None,
             pages: Arc::default(),
+            styles: Arc::default(),
             last_view: None,
         }
     }
@@ -267,7 +274,7 @@ impl Doc {
         self.defs[def].component
     }
     /// Geometry of a definition, taking the checked-out copy when it is active.
-    fn parts(&self, def: usize) -> (&Model, &[Inst]) {
+    pub fn parts(&self, def: usize) -> (&Model, &[Inst]) {
         if def == self.active() {
             (&self.model, &self.insts)
         } else {
@@ -502,6 +509,7 @@ impl Doc {
         let low = boxes.reduce(DVec3::min);
         let mut model = self.model.detach(faces, edges);
         let at = [model.bounds().map(|b| b.0), low].into_iter().flatten().reduce(DVec3::min)?;
+        self.pinned(&mut model);
         let all: HashSet<u32> = model.verts().map(|v| v.0).collect();
         model.translate(&all, -at);
         let (inner, outer): (Vec<_>, Vec<_>) =
@@ -610,9 +618,10 @@ impl Doc {
     pub fn is_empty(&self) -> bool {
         self.model.is_empty() && self.insts.is_empty() && self.notes.is_empty()
     }
-    pub fn bytes(&self) -> usize {
+    /// Rough size of what it does not share with the version that came after it.
+    pub fn bytes_beside(&self, next: &Self) -> usize {
         let small = (self.insts.len() + self.sections.list.len()) * 128 + self.notes.len() * 320;
-        self.model.bytes() + small + self.defs.len() * 8 + 256
+        self.model.bytes_beside(&next.model) + small + self.defs.len() * 8 + 256
     }
 
     // ---- persistence --------------------------------------------------------------
@@ -645,7 +654,7 @@ impl Doc {
         }
         let (pages, view) = (pages, d.last_view.as_deref().cloned());
         let axes = Some(d.root).filter(|r| *r != DAffine3::IDENTITY);
-        serde_json::to_string(&File { version: 3, defs, materials, pages, view, axes, tags: (*d.tags).clone(), units: d.units })
+        serde_json::to_string(&File { version: 3, defs, materials, pages, styles: d.styles.to_vec(), view, axes, tags: (*d.tags).clone(), units: d.units })
     }
 
     pub fn from_json(s: &str) -> Result<Self, String> {
@@ -676,11 +685,17 @@ impl Doc {
         }
         // Repeatedly drop definitions whose children are all known: leftovers are cyclic.
         let mut done = vec![false; n];
-        loop {
+        let mut copies = vec![1.0f64; n];
+        for depth in 0.. {
             let ready: Vec<usize> =
                 (0..n).filter(|&i| !done[i] && defs[i].insts.iter().all(|x| done[x.def])).collect();
             if ready.is_empty() {
                 break;
+            }
+            // Visiting goes as deep as this and sees every copy.
+            ready.iter().for_each(|&i| copies[i] += defs[i].insts.iter().map(|x| copies[x.def]).sum::<f64>());
+            if depth >= MOST_DEPTH || ready.iter().any(|&i| copies[i] > MOST_COPIES) {
+                return Err("too many groups within groups".into());
             }
             ready.into_iter().for_each(|i| done[i] = true);
         }
@@ -691,6 +706,7 @@ impl Doc {
             defs,
             materials: Arc::new(Materials::from_file(file.materials)?),
             pages: Arc::new(file.pages.into_iter().map(Page::checked).collect()),
+            styles: Arc::new(file.styles),
             last_view: file.view.map(|v| Arc::new(v.checked())),
             tags: Arc::new(file.tags.checked()),
             units: file.units.map(Units::checked),
@@ -702,8 +718,12 @@ impl Doc {
     }
 }
 
+/// Groups within groups and copies in all that a file may have, far beyond what can be worked with.
+const MOST_DEPTH: usize = 500;
+const MOST_COPIES: f64 = 1e7;
+
 /// Turns and shifts only.
-fn rigid(xf: &DAffine3) -> bool {
+pub fn rigid(xf: &DAffine3) -> bool {
     let m = &xf.matrix3;
     xf.is_finite() && (m.transpose() * *m).abs_diff_eq(glam::DMat3::IDENTITY, 1e-9) && m.determinant() > 0.0
 }
@@ -721,6 +741,9 @@ fn box_edges((lo, hi): (DVec3, DVec3)) -> Vec<(DVec3, DVec3)> {
     };
     (0..8).flat_map(|i| [1, 2, 4].into_iter().filter(move |b| i & b == 0).map(move |b| (c(i), c(i | b)))).collect()
 }
+
+#[cfg(test)]
+mod limit_tests;
 
 #[cfg(test)]
 pub mod tests {
@@ -860,6 +883,10 @@ pub mod tests {
         let r = Doc::from_json(&d.to_json().unwrap()).unwrap();
         assert_eq!(*r.pages, *d.pages);
         assert_eq!(r.last_view.as_deref(), Some(&p));
+
+        d.styles = Arc::new(vec![Named { name: "Sunum".into(), style: crate::look::PRESETS[2].2 }]);
+        assert_eq!(Doc::from_json(&d.to_json().unwrap()).unwrap().styles, d.styles);
+        assert!(Doc::from_json(&plain.replacen('{', r#"{"styles":7,"#, 1)).unwrap().styles.is_empty());
 
         // Damaged or newer views do not keep the model from opening.
         let odd = plain.replacen('{', r#"{"pages":[{"name":"a","camera":{"fov":-3},"look":5},{"camera":"x"}],"#, 1);
@@ -1065,7 +1092,7 @@ pub mod tests {
         assert_eq!(looks(&d), [(red, false), (blue, true)]);
         let mut d = Doc::from_json(&d.to_json().unwrap()).unwrap();
         assert_eq!(looks(&d), [(red, false), (blue, true)]);
-        let colours: Vec<_> = d.painted().iter().filter_map(|(m, _)| Some(m.faces().next()?.1.color)).collect();
+        let colours: Vec<_> = d.painted().iter().filter_map(|(m, _)| Some(m.faces().next()?.1.color.front)).collect();
         assert_eq!(colours, [red, blue]);
         d.enter(0);
         assert_eq!(d.look(), Look { color: red, ..Look::default() });
@@ -1077,8 +1104,8 @@ pub mod tests {
         d.explode(&set([0]));
         assert_eq!([d.insts[0].color, d.insts[1].color], [red, blue]);
         d.explode(&set([0, 1]));
-        assert_eq!(d.model.faces().filter(|(_, f)| f.color == red).count(), 6);
-        assert_eq!(d.model.faces().filter(|(_, f)| f.color == blue).count(), 6);
+        assert_eq!(d.model.faces().filter(|(_, f)| f.color.front == red).count(), 6);
+        assert_eq!(d.model.faces().filter(|(_, f)| f.color.front == blue).count(), 6);
     }
 
     #[test]

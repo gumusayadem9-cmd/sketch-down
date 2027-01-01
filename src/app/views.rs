@@ -1,6 +1,6 @@
 //! The View and Camera menus.
 
-use super::{App, notes, sections};
+use super::{App, entities, notes, sections};
 use super::commands::{Command, Entry, Menu, command, toggle};
 use super::tools::{axes, navigate, walk};
 use crate::camera::Projection;
@@ -10,7 +10,7 @@ use eframe::egui::{Key, Modifiers};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 pub static VIEW: &[Entry] = &[
-    Cmd(&AXES), Cmd(&axes::RESET), Cmd(&notes::GUIDES), Cmd(&GRID), Cmd(&HIDDEN), Line,
+    Cmd(&AXES), Cmd(&axes::RESET), Cmd(&notes::GUIDES), Cmd(&GRID), Cmd(&HIDDEN), Cmd(&entities::HIDE_REST), Line,
     Cmd(&sections::PLANES), Cmd(&sections::CUTS), Cmd(&sections::FILL), Line,
     Cmd(&SHADOWS), Cmd(&FOG), Line,
     Sub(&Menu {

@@ -39,7 +39,7 @@ impl Model {
         let mut beside: Vec<u32> = legs.iter().filter_map(|e| ef.get(e)).flatten().copied().collect();
         beside.retain(|g| Some(*g) != piece);
         match (piece, &beside[..]) {
-            (_, []) => piece.into_iter().for_each(|i| self.faces[i as usize] = None),
+            (_, []) => piece.into_iter().for_each(|i| _ = self.faces.take(i as usize)),
             (_, &[g, h]) if g == h => {
                 let g = self.face(g)?.clone();
                 if !g.loops[0].iter().all(|&w| pl.contains(self.v(w))) {
@@ -47,7 +47,7 @@ impl Model {
                 }
                 // What is cut off joins the face on the other side and takes on its look.
                 if let Some(i) = piece {
-                    self.faces[i as usize] = None;
+                    self.faces.take(i as usize);
                 }
                 self.replan(&pl, &HashSet::new(), &[Patch { loops: vec![rim], n: g.n, color: g.color, union: true }]);
             }
@@ -90,7 +90,7 @@ mod tests {
         assert!(m.round_corner(DVec3::ZERO, &arc(0.)));
         assert_eq!(count(&m), (12, 12, 1));
         assert!((area(&m) - 1.0 + cut()).abs() < 1e-9);
-        assert_eq!(m.faces().next().unwrap().1.color, Some([1, 2, 3].into()));
+        assert_eq!(m.faces().next().unwrap().1.color.front, Some([1, 2, 3].into()));
         assert_eq!(m.edges().filter(|(_, e)| e.curve).count(), 8);
     }
 

@@ -167,7 +167,7 @@ impl Tool for Dimension {
             State::Idle => app.mark_snap(p, e),
             State::From(a) => {
                 app.seg(p, *a, e.snap.p, Stroke::new(1.3, eframe::egui::Color32::from_rgb(30, 32, 38)));
-                app.tip(p, e, &app.unit.fmt(app.dist(*a, e.snap.p)));
+                app.measured(p, e, &app.unit.fmt(app.dist(*a, e.snap.p)));
                 app.mark_snap(p, e);
             }
             State::Place(what, _) => app.preview_note(p, Note::new(towards(app, what, e))),

@@ -4,6 +4,7 @@
 use crate::look::Style;
 use crate::units::{Unit, Units};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, PartialEq, Debug)]
@@ -22,6 +23,8 @@ pub struct Settings {
     pub hidden_panels: Vec<String>,
     /// Opened or saved last, the newest first.
     pub recent: Vec<PathBuf>,
+    /// Shortcuts that were changed: the keys by the English name of what they do.
+    pub keys: BTreeMap<String, Vec<String>>,
 }
 
 impl Default for Settings {
@@ -37,6 +40,7 @@ impl Default for Settings {
             side_width: 220.0,
             hidden_panels: vec![],
             recent: vec![],
+            keys: BTreeMap::new(),
         }
     }
 }
@@ -109,6 +113,7 @@ impl Settings {
             "maximized": self.maximized,
             "side_width": self.side_width,
             "hidden_panels": self.hidden_panels,
+            "keys": self.keys,
             // Names that are not text cannot be written, and are left out.
             "recent": self.recent.iter().filter_map(|p| p.to_str()).collect::<Vec<_>>(),
         });
@@ -137,6 +142,7 @@ impl Settings {
         read(&v, "side_width", &mut r.side_width);
         read(&v, "hidden_panels", &mut r.hidden_panels);
         read(&v, "recent", &mut r.recent);
+        read(&v, "keys", &mut r.keys);
         r.recent.truncate(MOST_RECENT);
         // Sizes from a much larger or a broken screen.
         r.window = [r.window[0].clamp(720.0, 8000.0), r.window[1].clamp(480.0, 6000.0)];
@@ -154,6 +160,7 @@ mod tests {
         let mut s = Settings { turkish: false, unit: Units::of(Unit::Mm), grid: true, side_width: 300.0, ..Settings::default() };
         s.style.xray = true;
         s.hidden_panels = vec!["Fog".into()];
+        s.keys.insert("Tool/Line".into(), vec!["Ctrl+Alt+Ü".into()]);
         (0..12).chain([5]).for_each(|i| s.opened(Path::new(&format!("/tmp/ş {i}.skd"))));
         assert!(s.recent.len() == 10 && s.recent[0].ends_with("ş 5.skd") && s.recent[1].ends_with("ş 11.skd"));
         assert_eq!(Settings::from_json(&s.to_json()), s);

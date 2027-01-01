@@ -74,9 +74,8 @@ impl Model {
         if ef.is_empty() {
             return Some(Flaw::Empty);
         }
-        let of = |i: u32| ef.get(&i).map_or(0, Vec::len);
-        let open: Vec<u32> = self.edges().map(|e| e.0).filter(|&i| of(i) < 2).collect();
-        let crowded: Vec<u32> = self.edges().map(|e| e.0).filter(|&i| of(i) > 2).collect();
+                let open: Vec<u32> = self.edges().map(|e| e.0).filter(|&i| ef.count(i) < 2).collect();
+        let crowded: Vec<u32> = self.edges().map(|e| e.0).filter(|&i| ef.count(i) > 2).collect();
         if !open.is_empty() {
             Some(Flaw::Open(open))
         } else if !crowded.is_empty() {
@@ -149,7 +148,7 @@ impl Model {
             let o = bounds[i].0;
             let six: f64 = tris[i].iter().map(|t| (t[0] - o).dot((t[1] - o).cross(t[2] - o))).sum();
             if (six > 0.0) != (depth % 2 == 0) {
-                shell.iter().for_each(|&f| m.reverse(f));
+                shell.iter().for_each(|&f| m.turn(f));
             }
         }
         Ok(m)
@@ -178,7 +177,7 @@ impl Model {
                     if seen.insert(g) {
                         shell.push(g);
                         if !agree {
-                            self.reverse(g);
+                            self.turn(g);
                         }
                     } else if !agree {
                         return None;
@@ -193,7 +192,7 @@ impl Model {
     /// Without the voids inside a solid whose faces look outward.
     pub fn without_voids(&self) -> Model {
         let mut next: HashMap<u32, Vec<u32>> = HashMap::new();
-        for fs in self.edge_faces().into_values() {
+        for (_, fs) in self.edge_faces().iter() {
             for w in fs.windows(2) {
                 next.entry(w[0]).or_default().push(w[1]);
                 next.entry(w[1]).or_default().push(w[0]);
@@ -483,7 +482,7 @@ impl Cut {
                 let on = |pl: &Plane, p: &Part| p.loops.iter().flatten().all(|&v| pl.contains(self.graph.at(v)));
                 x.n.dot(y.n) > 0.9 && on(&pl[0], y) && on(&pl[1], x)
             };
-            let alike = Paint::joins(x.f.color, y.f.color, x.n) && x.f.hidden == y.f.hidden;
+            let alike = Paints::joins(x.f.color, y.f.color, x.n) && x.f.hidden == y.f.hidden;
             if one || x.r.solid != y.r.solid && alike && level() {
                 let (i, j) = (find(&mut root, i), find(&mut root, j));
                 root[i.max(j)] = i.min(j);
@@ -534,12 +533,12 @@ impl Cut {
                 Some(e)
             });
             let plain = Edge { a: k.0, b: k.1, soft: false, curve: false, group: 0, hidden: 0, tag: 0 };
-            let curve = src.iter().flatten().find(|e| e.curve);
+            let curve = src.iter().flatten().find(|e| e.curve || e.group > 0);
             // Smooth or hidden only as far as the faces beside it are still the ones it joined.
             let mut whole = src.iter().enumerate().filter(|(s, e)| e.is_some() && beside[k].iter().all(|b| b == s));
             let own = whole.next().and_then(|x| *x.1);
             Edge {
-                curve: curve.is_some(),
+                curve: curve.is_some_and(|e| e.curve),
                 group: curve.map_or(0, |e| e.group),
                 soft: own.is_some_and(|e| e.soft),
                 hidden: own.map_or(0, |e| e.hidden),
@@ -595,7 +594,7 @@ impl Cut {
             if loops.iter().any(|l| l.len() < 3) {
                 return None;
             }
-            m.faces.push(Some(Face { loops, n, color: f.color, hidden: f.hidden, tag: f.tag }));
+            m.faces.push(Face { loops, n, color: f.color, hidden: f.hidden, tag: f.tag });
         }
         m.renumber_curves(1);
         // Points within the tolerance of each other have become one, which may have bent a face.

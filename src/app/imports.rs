@@ -4,8 +4,10 @@
 use super::App;
 use super::commands::{Command, command};
 use super::files::Pending;
+use super::sketchup::is_skp;
 use crate::doc::Doc;
 use crate::import::build::{Options, Report, build};
+use crate::import::skp;
 use crate::import::{self, Kind, Progress, Raw, Trouble, Up};
 use crate::render::Item;
 use crate::units::{Unit, Units};
@@ -17,7 +19,8 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
 command!(IMPORT, "İçe aktar…", "Import…", &[], |a| !a.modal(), |a, ctx| {
-    if let Some(p) = rfd::FileDialog::new().add_filter("DAE, OBJ, STL, DXF, GLB", &Kind::ENDINGS).pick_file() {
+    let endings = [&["skp"][..], &Kind::ENDINGS].concat();
+    if let Some(p) = rfd::FileDialog::new().add_filter("SKP, DAE, OBJ, STL, DXF, GLB", &endings).pick_file() {
         a.import(p, ctx);
     }
 });
@@ -28,13 +31,13 @@ const MANY: usize = 50_000;
 const UNITS: [(&str, &str, f64); 5] = [("mm", "mm", 0.001), ("cm", "cm", 0.01), ("m", "m", 1.0), ("inç", "inch", 0.0254), ("fit", "feet", 0.3048)];
 
 /// What a thread gives back, and how far it is.
-struct Work<T> {
+pub(super) struct Work<T> {
     progress: Arc<Progress>,
     result: Receiver<Result<T, Trouble>>,
 }
 
 impl<T: Send + 'static> Work<T> {
-    fn start(ctx: &Context, f: impl FnOnce(&Progress) -> Result<T, Trouble> + Send + 'static) -> Self {
+    pub(super) fn start(ctx: &Context, f: impl FnOnce(&Progress) -> Result<T, Trouble> + Send + 'static) -> Self {
         let progress = Arc::new(Progress::default());
         let (send, result) = channel();
         let (p, ctx) = (progress.clone(), ctx.clone());
@@ -55,18 +58,21 @@ impl<T: Send + 'static> Work<T> {
     }
 }
 
-struct Choice {
+pub(super) struct Choice {
     raw: Raw,
     /// Extent in the file's units.
     size: DVec3,
     options: Options,
 }
 
-enum Stage {
+pub(super) enum Stage {
     Reading(Work<(Raw, DVec3)>),
     Choosing(Box<Choice>),
     Building(Work<(Doc, Report)>, Vec<(String, usize)>),
     Done(Report, Vec<(String, usize)>),
+    /// A SketchUp file, and whether it becomes the document.
+    Skp(Work<(Doc, skp::Report)>, bool),
+    SkpDone(skp::Report, bool),
 }
 
 #[derive(Default)]
@@ -74,9 +80,14 @@ pub struct Imports {
     now: Option<(PathBuf, Stage)>,
     /// The unit chosen last for files that do not name theirs.
     unit: Option<f64>,
+    /// What to call the document when it is saved, if it came from another program's file.
+    pub opened: Option<PathBuf>,
 }
 
 impl Imports {
+    pub(super) fn begin(&mut self, path: PathBuf, stage: Stage) {
+        self.now = Some((path, stage));
+    }
     pub fn open(&self) -> bool {
         self.now.is_some()
     }
@@ -85,6 +96,9 @@ impl Imports {
 impl App {
     /// Starts to read a file; the dialogs take it from there.
     pub fn import(&mut self, path: PathBuf, ctx: &Context) {
+        if is_skp(&path) {
+            return self.take_skp(path, false, ctx);
+        }
         self.cancel();
         let p = path.clone();
         let work = Work::start(ctx, move |progress| {
@@ -117,6 +131,16 @@ impl App {
                 None => self.waiting(ctx, &name, &w.progress).then_some(Stage::Building(w, skipped)),
             },
             Stage::Done(report, skipped) => self.reported(ctx, &name, &report, &skipped).then_some(Stage::Done(report, skipped)),
+            Stage::Skp(w, open) => match w.poll() {
+                Some(Ok((doc, report))) => {
+                    self.place_skp(doc, &path, open);
+                    Some(Stage::SkpDone(report, open))
+                }
+                Some(Err(Trouble::Damaged)) => self.skp_failed(&name),
+                Some(Err(e)) => self.import_failed(&name, e),
+                None => self.waiting(ctx, &name, &w.progress).then_some(Stage::Skp(w, open)),
+            },
+            Stage::SkpDone(r, open) => self.skp_report(ctx, &name, &r, open).then_some(Stage::SkpDone(r, open)),
         };
         self.imports.now = next.map(|s| (path, s));
     }
@@ -127,6 +151,7 @@ impl App {
             Trouble::Damaged => self.t("dosya bozuk ya da bu biçimde değil", "the file is damaged or of another kind"),
             Trouble::TooLarge => self.t("dosya çok büyük", "the file is too large"),
             Trouble::Unreadable => self.t("dosya okunamadı", "the file could not be read"),
+            Trouble::TooSlow => self.t("okunması çok uzun sürdü", "reading it took too long"),
             Trouble::Empty => self.t("içinde alınabilecek bir şey yok", "there is nothing in it that can be used"),
         };
         self.note = format!("{}: {name} — {why}", self.t("İçe aktarılamadı", "Could not import"));
@@ -299,6 +324,9 @@ impl App {
         let ending = p.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
         match &ending[..] {
             "skd" => self.request(Pending::File(p), ctx),
+            // Into an empty document it is opened, as there is nothing to lose.
+            "skp" if self.doc.is_empty() && !self.dirty => self.take_skp(p, true, ctx),
+            "skp" => self.take_skp(p, false, ctx),
             "png" | "jpg" | "jpeg" => self.picture_material(&p),
             _ if Kind::of(&p).is_some() => self.import(p, ctx),
             _ => self.note = self.t("Bu tür dosya açılamıyor", "Files of this kind cannot be opened").into(),

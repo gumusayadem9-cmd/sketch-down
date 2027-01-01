@@ -165,7 +165,7 @@ impl Doc {
             let t = ((p - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
             (a + d * t).distance(p) < EPS
         };
-        let own = m.edges().filter(|(_, e)| e.group > 0 && on(e)).find_map(|(i, e)| {
+        let own = m.edges().filter(|(_, e)| e.curve && e.group > 0 && on(e)).find_map(|(i, e)| {
             let ends = [m.v(e.a), m.v(e.b)];
             Some((m.round(i)?.0, if ends[0].distance(p) < ends[1].distance(p) { ends[0] } else { ends[1] }))
         });
@@ -178,7 +178,7 @@ impl Doc {
         })
     }
     /// An anchor in `def` that holds on to whatever is at `p`.
-    fn hold(&mut self, def: usize, p: DVec3) -> Option<Hold> {
+    pub(super) fn hold(&mut self, def: usize, p: DVec3) -> Option<Hold> {
         let (way, corners) = self.find(def, p)?;
         let (mut at, mut path) = (def, vec![]);
         for i in way {

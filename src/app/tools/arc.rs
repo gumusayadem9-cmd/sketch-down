@@ -215,6 +215,13 @@ impl Tool for Arcs {
         self.start = None;
         self.second = None;
     }
+    fn measure(&self) -> (&'static str, &'static str) {
+        match (self.start, self.second) {
+            (None, _) => ("Kenar", "Segments"),
+            (_, None) => ("Uzunluk", "Length"),
+            _ => ("Açı", "Angle"),
+        }
+    }
     fn busy(&self) -> bool {
         self.start.is_some()
     }
@@ -229,7 +236,7 @@ impl Tool for Arcs {
             None => {
                 let b = s.aimed(app, e);
                 app.seg(p, s.from, b, Stroke::new(1.8, axis_color(s.from, b).unwrap_or(PREVIEW)));
-                app.tip(p, e, &app.unit.fmt(app.dist(s.from, b)));
+                app.measured(p, e, &app.unit.fmt(app.dist(s.from, b)));
             }
             Some(b) => {
                 if let Some(arc) = self.arc(app, &s, b, e) {
@@ -241,7 +248,7 @@ impl Tool for Arcs {
                         app.seg(p, c, pts[0], edge);
                         app.seg(p, c, pts[self.segs], edge);
                     }
-                    app.tip(p, e, &format!("{} · r {}", app.unit.angle(arc.sweep.abs()), app.unit.fmt(arc.radius())));
+                    app.measured(p, e, &format!("{} · r {}", app.unit.angle(arc.sweep.abs()), app.unit.fmt(arc.radius())));
                 } else {
                     app.seg(p, s.from, b, grey);
                 }

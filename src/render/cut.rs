@@ -11,15 +11,38 @@ pub const ACTIVE: [u8; 4] = [255, 135, 0, 255];
 pub const IDLE: [u8; 4] = [112, 105, 97, 255];
 
 /// How long the streams of a scene are.
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct Ends {
-    tris: usize,
-    clear: usize,
-    lines: usize,
-    pick: usize,
-    verts: usize,
-    edges: usize,
+    pub tris: usize,
+    pub clear: usize,
+    pub lines: usize,
+    pub pick: usize,
+    pub verts: usize,
+    pub edges: usize,
     own_verts: usize,
     own_edges: usize,
+}
+
+impl Ends {
+    fn with(&self, o: &Self, f: impl Fn(usize, usize) -> usize) -> Self {
+        Self {
+            tris: f(self.tris, o.tris),
+            clear: f(self.clear, o.clear),
+            lines: f(self.lines, o.lines),
+            pick: f(self.pick, o.pick),
+            verts: f(self.verts, o.verts),
+            edges: f(self.edges, o.edges),
+            own_verts: f(self.own_verts, o.own_verts),
+            own_edges: f(self.own_edges, o.own_edges),
+        }
+    }
+    /// Counted from `from` on, and with `from` put before it.
+    pub fn after(&self, from: &Self) -> Self {
+        self.with(from, |a, b| a - b)
+    }
+    pub fn before(&self, from: &Self) -> Self {
+        self.with(from, |a, b| a + b)
+    }
 }
 
 /// What a plane leaves of a flat convex shape.
@@ -65,17 +88,50 @@ impl Scene {
         }
     }
 
+    /// Takes away what came later.
+    pub(super) fn shorten(&mut self, to: &Ends) {
+        self.tris.truncate(to.tris);
+        self.clear.truncate(to.clear);
+        self.lines.truncate(to.lines);
+        self.pick.truncate(to.pick);
+        self.verts.truncate(to.verts);
+        self.edges.truncate(to.edges);
+        self.curves.truncate(to.edges);
+        self.own_verts.truncate(to.own_verts);
+        self.own_edges.truncate(to.own_edges);
+    }
+
     /// Takes away what planes hide of everything added since `from`.
     pub(super) fn cut_since(&mut self, from: &Ends, cuts: &[Plane]) {
         // Numbers that change along a face, and its colour and flags, which do not.
         type Vertex = ([f32; 8], [u32; 2]);
         let at = |v: &Vertex| DVec3::new(v.0[0] as f64, v.0[1] as f64, v.0[2] as f64);
+        // What a plane has nothing to do with needs no cutting: true for what stays, false for what goes.
+        let clear = |p: &[DVec3], cuts: &[Plane]| {
+            let mut whole = true;
+            for pl in cuts {
+                let n = p.iter().filter(|p| hides(pl, **p)).count();
+                if n == p.len() {
+                    return Some(false);
+                }
+                whole &= n == 0;
+            }
+            whole.then_some(true)
+        };
         let mix = |a: &Vertex, b: &Vertex, t: f64| (from_fn(|i| a.0[i] + (b.0[i] - a.0[i]) * t as f32), a.1);
         // Drawn coordinates are rounded; what lies in a plane must stay all the same.
         let far = self.bounds.map_or(0.0, |(lo, hi)| lo.abs().max(hi.abs()).max_element());
         let loose: Vec<Plane> = cuts.iter().map(|pl| Plane { d: pl.d + far * 3e-7, ..*pl }).collect();
         for (tris, from) in [(&mut self.tris, from.tris), (&mut self.clear, from.clear)] {
-            for t in tris.split_off(from).chunks_exact(3 * TRI_WORDS) {
+            let all = tris.split_off(from);
+            tris.reserve(all.len());
+            for t in all.chunks_exact(3 * TRI_WORDS) {
+                if let Some(stays) = clear(&[0, 1, 2].map(|k| point(&t[k * TRI_WORDS..])), &loose) {
+                    if stays {
+                        tris.extend_from_slice(t);
+                    }
+                    continue;
+                }
                 let v: [Vertex; 3] = from_fn(|k| {
                     let w = &t[k * TRI_WORDS..];
                     (from_fn(|i| f32::from_bits(w[if i < 6 { i } else { i + 2 }])), [w[6], w[7]])
@@ -88,19 +144,24 @@ impl Scene {
             }
         }
         for (i, t) in self.pick.split_off(from.pick) {
-            let parts = cut_triangle(t, cuts, |p| *p, |a, b, t| *a + (*b - *a) * t);
             // A sliver has no direction of its own.
             let wide = |t: &[DVec3; 3]| (t[1] - t[0]).cross(t[2] - t[0]).length_squared() > 1e-20;
+            if let Some(stays) = clear(&t, cuts) {
+                if stays && wide(&t) {
+                    self.pick.push((i, t));
+                }
+                continue;
+            }
+            let parts = cut_triangle(t, cuts, |p| *p, |a, b, t| *a + (*b - *a) * t);
             self.pick.extend(parts.into_iter().filter(wide).map(|t| (i, t)));
         }
-        for mut l in self.lines.split_off(from.lines).chunks_exact(LINE_WORDS).map(<[u32]>::to_vec) {
-            let (a, b) = (point(&l), point(&l[3..]));
-            if let Some((p, q)) = clip_seg(a, b, &loose) {
-                let mut ends = vec![];
-                push3(&mut ends, p.as_vec3());
-                push3(&mut ends, q.as_vec3());
-                l[..6].copy_from_slice(&ends);
-                self.lines.extend(l);
+        let all = self.lines.split_off(from.lines);
+        self.lines.reserve(all.len());
+        for l in all.chunks_exact(LINE_WORDS) {
+            if let Some((p, q)) = clip_seg(point(l), point(&l[3..]), &loose) {
+                push3(&mut self.lines, p.as_vec3());
+                push3(&mut self.lines, q.as_vec3());
+                self.lines.extend_from_slice(&l[6..]);
             }
         }
         let curves = self.curves.split_off(from.edges);
@@ -119,25 +180,33 @@ impl Scene {
         self.own_verts.extend(own.into_iter().filter(|v| shown(v.1)));
     }
 
-    /// Draws where the planes cut a model: thick lines, and the inside of what is closed.
-    pub(super) fn show_cuts(&mut self, m: &Model, xf: &DAffine3, cuts: &[Plane], faded: bool) {
-        let look = self.sections;
+    /// Draws where the planes cut a model: thick lines, and the inside of what is closed. Both
+    /// can be snapped to, and the inside covers what is behind it. They stand for the group
+    /// they belong to; of the active model they are no part that could be picked.
+    pub(super) fn show_cuts(&mut self, m: &Model, xf: &DAffine3, cuts: &[Plane], owner: Option<Item>) {
+        let (look, faded) = (self.sections, owner == Some(Item::Outside));
+        let owner = owner.unwrap_or(Item::Outside);
         let solid = |[r, g, b]: [u8; 3]| [r, g, b, 255];
         for (i, pl) in cuts.iter().enumerate() {
             let others: Vec<Plane> = cuts.iter().enumerate().filter(|(k, _)| *k != i).map(|(_, p)| *p).collect();
             let segs = slice(m, xf, pl);
             for (a, b) in segs.iter().filter_map(|s| clip_seg(s.0, s.1, &others)) {
                 line(&mut self.lines, a, b, LineLook { faded, ..LineLook::fixed(solid(look.line), look.width) });
+                self.edges.push((owner, a, b, false));
+                self.curves.push(0);
             }
             if !look.fill {
                 continue;
             }
             let flags = (16 | (faded as u32) << 2) as f32;
             for t in fill(&segs, pl) {
-                for p in cut_triangle(t, &others, |p| *p, |a, b, t| *a + (*b - *a) * t).iter().flatten() {
-                    push3(&mut self.tris, p.as_vec3());
-                    push3(&mut self.tris, pl.n.as_vec3());
-                    self.tris.extend([rgba(solid(look.color)), flags.to_bits(), 0, 0]);
+                for t in cut_triangle(t, &others, |p| *p, |a, b, t| *a + (*b - *a) * t) {
+                    self.pick.push((owner, t));
+                    for p in t {
+                        push3(&mut self.tris, p.as_vec3());
+                        push3(&mut self.tris, pl.n.as_vec3());
+                        self.tris.extend([rgba(solid(look.color)), flags.to_bits(), 0, 0]);
+                    }
                 }
             }
         }
@@ -208,11 +277,11 @@ mod tests {
             assert!(s.tris.chunks(TRI_WORDS).all(|v| on(point(v))));
             assert!(s.pick.iter().all(|(_, t)| t.iter().all(|p| on(*p))));
             let picked: f64 = s.pick.iter().map(|(_, t)| (t[1] - t[0]).cross(t[2] - t[0]).length() * 0.5).sum();
-            assert!((picked - 8.).abs() < 1e-9, "the fill cannot be picked");
+            assert!((picked - 12.).abs() < 1e-9, "the fill covers what is behind");
             assert!(s.lines.chunks(LINE_WORDS).all(|l| on(point(l)) && on(point(&l[3..]))));
             let thick = s.lines.chunks(LINE_WORDS).filter(|l| f32::from_bits(l[7]) == 3.0).count();
             assert_eq!(thick, 4);
-            assert_eq!(s.own_edges.len() + s.edges.len(), 8);
+            assert_eq!(s.own_edges.len() + s.edges.len(), 8 + 4);
             assert_eq!(s.own_verts.len() + s.verts.len(), 4);
             assert_eq!(s.edges.len(), s.curves.len());
             // The view is still fitted to the whole.

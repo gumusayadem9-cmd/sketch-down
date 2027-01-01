@@ -203,3 +203,55 @@ fn a_band_around_what_is_left_selects_it() {
     // All of the box but its top and the edges around it.
     assert_eq!((p.faces.len(), p.edges.len(), p.insts.len()), (5, 8, 0));
 }
+
+#[test]
+fn the_inside_of_a_cut_covers_what_is_behind() {
+    let mut app = cut_at(1.0);
+    app.set_tool(&select::INFO);
+    let on = dvec3(0.7, 0.9, 1.);
+    let e = app.at(on);
+    assert_eq!((app.item_at(e.pos), app.face_at(e.pos)), (None, None), "not the floor of the box");
+    let s = app.snap(e.pos, &Snapping::default());
+    assert_eq!(s.kind, Kind::Face);
+    assert!(s.p.distance(on) < 1e-6 && s.n.unwrap().cross(DVec3::Z).length() < 1e-9 && app.on_cut(s.p));
+    // Its corners are there to be snapped to.
+    let e = app.at(dvec3(2., 0., 1.));
+    assert!(e.snap.kind.point() && e.snap.p.distance(dvec3(2., 0., 1.)) < 1e-9);
+    // Of a closed group the fill stands for the group.
+    let e = app.at(dvec3(5., 1., 1.));
+    assert_eq!(app.item_at(e.pos), Some(Item::Inst(0)));
+    // Without a fill one looks inside.
+    app.look.sections.fill = false;
+    app.rebuild();
+    app.stale_rest = true;
+    app.rebuild();
+    let e = app.at(on);
+    assert!(app.face_at(e.pos).is_some());
+}
+
+#[test]
+fn planes_are_copied_and_pasted() {
+    let mut app = cut_at(1.0);
+    let ctx = egui::Context::default();
+    app.sel = HashSet::from([Item::Section(0)]);
+    (clipboard::COPY.run)(&mut app, &ctx);
+    (clipboard::PASTE.run)(&mut app, &ctx);
+    let steps = app.undo.len();
+    let at = app.at(dvec3(3., 3., 0.)).snap.p;
+    app.click(at);
+    let s = &app.doc.sections;
+    assert_eq!((s.list.len(), s.active, app.undo.len()), (2, Some(0), steps + 1));
+    assert!(s.list[1].id != s.list[0].id && s.list[1].p.distance(at) < 1e-9 && s.list[1].n == s.list[0].n);
+    assert_eq!(app.sel, HashSet::from([Item::Section(1)]));
+    // In another document, along with geometry, exactly where it was.
+    app.sel.extend([Item::Section(0), Item::Inst(0)]);
+    (clipboard::COPY.run)(&mut app, &ctx);
+    app.doc = Doc::default();
+    app.touch();
+    app.rebuild();
+    (clipboard::PASTE_IN_PLACE.run)(&mut app, &ctx);
+    let s = &app.doc.sections;
+    assert_eq!((app.doc.insts.len(), s.list.len(), s.active), (1, 2, None));
+    assert!((s.list[0].p.z - 1.0).abs() < 1e-9);
+    assert_eq!(app.sel.len(), 3);
+}

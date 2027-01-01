@@ -125,7 +125,7 @@ impl App {
     pub fn select_paint(&mut self, p: Paint) {
         self.cancel();
         let is = |c: Option<Paint>| c.is_some_and(|c| c.bare() == p.bare());
-        let faces = self.doc.model.faces().filter(|(_, f)| is(f.color) && self.sees_face(f)).map(|f| Item::Face(f.0));
+        let faces = self.doc.model.faces().filter(|(_, f)| f.color.any().any(|c| is(Some(c))) && self.sees_face(f)).map(|f| Item::Face(f.0));
         let insts = self.doc.insts.iter().enumerate().filter(|(_, i)| is(i.color)).map(|(i, _)| Item::Inst(i as u32));
         self.sel = faces.chain(insts).collect();
         self.touch_model();
@@ -185,21 +185,37 @@ impl App {
 
     // ---- where pictures lie ------------------------------------------------------
 
-    /// The single selected face, if it shows a picture.
+    /// Whether the viewer is behind a face of the active model.
+    pub fn sees_back(&self, f: u32) -> bool {
+        let (m, fr) = (&self.doc.model, self.frame());
+        m.face(f).is_some_and(|f| {
+            let to = if self.camera.parallel() { -self.camera.forward() } else { self.camera.eye - fr.world(m.v(f.loops[0][0])) };
+            fr.normal(f.n).dot(to) < 0.0
+        })
+    }
+    /// Paints one side of the selected faces.
+    pub fn paint_selected(&mut self, back: bool) {
+        self.cancel();
+        let (faces, c) = (self.selected_faces(), self.color);
+        self.edit_doc(|d| d.paint_sides(&faces.into_iter().map(|f| (f, back)).collect(), c, None));
+    }
+    /// The single selected face, if the side in view shows a picture.
     pub fn papered(&self) -> Option<(u32, Uv)> {
         let mut it = self.sel.iter().filter_map(|i| if let Item::Face(f) = i { Some(*f) } else { None });
         let (Some(f), None) = (it.next(), it.next()) else { return None };
-        let id = self.doc.model.face(f)?.color?.id()?;
+        let back = self.sees_back(f);
+        let id = self.doc.model.face(f)?.color.on(back)?.id()?;
         self.doc.materials.get(id)?.texture.as_ref()?;
-        Some((f, self.doc.model.uv_of(f)?))
+        Some((f, self.doc.model.uv_of(f, back)?))
     }
     /// Changes where the picture on the selected face lies.
     pub fn lay_picture(&mut self, f: impl FnOnce(Uv, glam::DVec3) -> Uv) {
         let Some((i, uv)) = self.papered() else { return };
         self.cancel();
+        let back = self.sees_back(i);
         self.edit(|m| {
-            let Some((n, c)) = m.face(i).and_then(|x| Some((x.n, x.color?))) else { return };
-            m.paint(i, Some(c.placed(f(uv, n))));
+            let Some((n, c)) = m.face(i).and_then(|x| Some((if back { -x.n } else { x.n }, x.color.on(back)?))) else { return };
+            m.paint_side(i, back, Some(c.placed(f(uv, n))));
         });
     }
 }

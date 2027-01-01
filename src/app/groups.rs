@@ -23,9 +23,16 @@ impl App {
             return;
         }
         let stem = if component { self.t("Bileşen", "Component") } else { self.t("Grup", "Group") };
+        let tag = self.current_tag();
         let new = self.edit_doc(|d| {
             let new = d.make_group(&p.faces, &p.edges, &p.insts, component, stem);
-            new.into_iter().for_each(|i| d.notes_into(i, &p.notes));
+            if let Some(i) = new {
+                d.notes_into(i, &p.notes);
+                // Turning a group into a component is nothing new.
+                if d.insts[i].tag == 0 && p.insts.len() + p.faces.len() + p.edges.len() > 1 {
+                    d.insts[i].tag = tag;
+                }
+            }
             new
         });
         self.sel = new.map(|i| Item::Inst(i as u32)).into_iter().collect();

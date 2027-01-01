@@ -37,6 +37,10 @@ pub struct Style {
     pub extension: f32,
     /// Edges have thick ends.
     pub endpoints: bool,
+    /// Edges are gone over several times with an unsteady hand.
+    pub jitter: bool,
+    /// Edges along an axis have its colour.
+    pub by_axis: bool,
     pub front: Rgb,
     pub back: Rgb,
     pub edge: Rgb,
@@ -65,6 +69,8 @@ const STANDARD: Style = Style {
     extensions: false,
     extension: 4.0,
     endpoints: false,
+    jitter: false,
+    by_axis: false,
     front: [252, 252, 250],
     back: [165, 180, 192],
     edge: [20, 20, 22],
@@ -74,6 +80,19 @@ const STANDARD: Style = Style {
     ground_on: false,
     ground: [204, 201, 180],
 };
+
+/// How often an edge is drawn with an unsteady hand, and how far it strays, in points.
+pub const STROKES: u32 = 3;
+pub const STRAY: f32 = 1.6;
+
+/// A style kept in a document.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Named {
+    pub name: String,
+    #[serde(deserialize_with = "lenient")]
+    pub style: Style,
+}
 
 impl Default for Style {
     fn default() -> Self {
@@ -129,6 +148,7 @@ pub const PRESETS: [(&str, &str, Style); 6] = [
             extensions: true,
             depth_cue: true,
             extension: 5.0,
+            jitter: true,
             front: [255, 254, 248],
             background: [244, 240, 228],
             sky_on: false,

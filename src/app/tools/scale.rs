@@ -301,6 +301,9 @@ impl Tool for Scale {
             op.grab.abandon(app);
         }
     }
+    fn measure(&self) -> (&'static str, &'static str) {
+        ("Ölçek", "Scale")
+    }
     fn busy(&self) -> bool {
         self.op.is_some()
     }
@@ -323,7 +326,7 @@ impl Tool for Scale {
             let each = |f: &dyn Fn(usize) -> String| h.axes().map(f).collect::<Vec<_>>().join("; ");
             (&axes[..], each(&|i| format!("{:.2}", op.by[i])), each(&|i| app.unit.fmt(h.side(app, i) * op.by[i].abs())))
         };
-        app.tip(p, e, format!("{label} {by}  ({size})").trim());
+        app.measured(p, e, format!("{label} {by}  ({size})").trim());
         if e.snap.kind.exact() {
             app.mark_snap(p, e);
         }

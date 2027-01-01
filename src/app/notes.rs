@@ -380,7 +380,8 @@ impl App {
     // ---- commands -----------------------------------------------------------------------------
 
     /// Adds a note as one step, showing guides if they were switched off.
-    pub fn put_note(&mut self, n: Note) -> u32 {
+    pub fn put_note(&mut self, mut n: Note) -> u32 {
+        n.tag = self.current_tag();
         if n.is_guide() {
             self.hide_guides = false;
         }

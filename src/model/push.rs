@@ -35,11 +35,11 @@ struct Place {
     behind: bool,
     front: bool,
     /// Faces bounding material, without partitions between two volumes.
-    shell: HashSet<u32>,
+    shell: Marks,
     /// Faces between two volumes.
-    inner: HashSet<u32>,
+    inner: Marks,
     /// Faces that do not cancel out with a new wall: partitions and loose sheets.
-    sheets: HashSet<u32>,
+    sheets: Marks,
 }
 
 /// The nearest obstacle in the way of a face.
@@ -61,54 +61,42 @@ impl Model {
         self.face(id).is_some_and(|f| self.face_edges(f).any(|e| self.edge(e).is_some_and(|e| e.soft)))
     }
 
-    /// Faces of closed shells: what is left after repeatedly removing faces with a free edge.
-    pub(super) fn closed_faces(&self) -> HashSet<u32> {
-        let mut users: Vec<Vec<u32>> = vec![vec![]; self.edges.len()];
-        let mut left = HashSet::new();
-        for (i, f) in self.faces() {
-            left.insert(i);
-            self.face_edges(f).for_each(|e| users[e as usize].push(i));
-        }
-        let mut todo: Vec<u32> = users.iter().filter(|u| u.len() == 1).map(|u| u[0]).collect();
-        while let Some(i) = todo.pop() {
-            if !left.remove(&i) {
-                continue;
-            }
-            for e in self.face_edges(self.face(i).unwrap()) {
-                let u = &mut users[e as usize];
-                u.retain(|x| *x != i);
-                if let [last] = u[..] {
-                    todo.push(last);
+    /// Those of the given faces that separate two volumes.
+    fn partitions(&self, closed: &Marks) -> Marks {
+        let ef = self.edge_faces();
+        let uses = |e: u32| ef[&e].iter().filter(|f| closed.contains(f)).count();
+        let mut out = Marks::none(self.faces.len());
+        if ef.most() > 2 {
+            for (f, face) in self.faces().filter(|f| closed.contains(&f.0)) {
+                if self.face_edges(face).all(|e| uses(e) > 2) {
+                    out.insert(f);
                 }
             }
         }
-        left
-    }
-    /// Those of the given faces that separate two volumes.
-    fn partitions(&self, closed: &HashSet<u32>) -> HashSet<u32> {
-        let mut uses = vec![0u8; self.edges.len()];
-        for &f in closed {
-            self.face_edges(self.face(f).unwrap()).for_each(|e| uses[e as usize] = uses[e as usize].saturating_add(1));
-        }
-        if uses.iter().all(|u| *u < 3) {
-            return HashSet::new();
-        }
-        closed.iter().copied().filter(|&f| self.face_edges(self.face(f).unwrap()).all(|e| uses[e as usize] > 2)).collect()
+        out
     }
     /// Whether a ray crosses the shell an odd number of times, starting off its faces.
-    fn odd(&self, shell: &HashSet<u32>, but: Option<u32>, p: DVec3, d: DVec3) -> bool {
+    fn odd(&self, shell: &Marks, but: Option<u32>, p: DVec3, d: DVec3) -> bool {
         let ray = Ray { o: p, d };
-        let hit = |i: &&u32| Some(**i) != but && self.hit(self.face(**i).unwrap(), &ray).is_some_and(|t| t > EPS);
-        shell.iter().filter(hit).count() % 2 == 1
+        let hit = |&(i, f): &(u32, &Face)| {
+            Some(i) != but
+                && shell.contains(&i)
+                && ray.plane(&self.plane(f)).is_some_and(|t| {
+                    let (q, b) = (ray.at(t), self.reach(&f.loops));
+                    t > EPS && q.cmpge(b.0 - EPS).all() && q.cmple(b.1 + EPS).all()
+                })
+                && self.hit(f, &ray).is_some()
+        };
+        self.faces().filter(hit).count() % 2 == 1
     }
     /// The outer faces of closed volumes.
-    pub(super) fn solid_shell(&self) -> HashSet<u32> {
-        let closed = self.closed_faces();
-        let inner = self.partitions(&closed);
-        closed.difference(&inner).copied().collect()
+    pub(super) fn solid_shell(&self) -> Marks {
+        let mut closed = self.closed_faces();
+        self.partitions(&closed).iter().for_each(|i| _ = closed.remove(i));
+        closed
     }
     /// Whether a point lies within one of the volumes bounded by `shell`.
-    pub(super) fn within(&self, shell: &HashSet<u32>, p: DVec3) -> bool {
+    pub(super) fn encloses(&self, shell: &Marks, p: DVec3) -> bool {
         // An arbitrary direction, so that the ray does not run along edges.
         self.odd(shell, None, p, DVec3::new(0.3713, 0.2371, 0.8977).normalize())
     }
@@ -120,18 +108,20 @@ impl Model {
         // An open box still behaves like one, but separate sheets do not count.
         let mut shell = if solid { closed.clone() } else { self.around(id, &closed) };
         let inner = self.partitions(&closed);
-        shell.retain(|i| !inner.contains(i));
+        inner.iter().for_each(|i| _ = shell.remove(i));
         let mut behind = self.odd(&shell, Some(id), p, -f.n);
         let front = self.odd(&shell, Some(id), p, f.n);
         // Shells within shells can defeat counting; then the normal decides.
         behind |= solid && !front;
-        let sheets = self.faces().map(|x| x.0).filter(|i| !shell.contains(i) && (inner.contains(i) || !closed.contains(i))).collect();
+        let mut sheets = Marks::none(self.faces.len());
+        let apart = |i: &u32| !shell.contains(i) && (inner.contains(i) || !closed.contains(i));
+        self.faces().map(|x| x.0).filter(apart).for_each(|i| _ = sheets.insert(i));
         Place { p, behind, front, shell, inner, sheets }
     }
     /// Faces reachable from `id` across edges, except through `closed` ones.
-    fn around(&self, id: u32, closed: &HashSet<u32>) -> HashSet<u32> {
+    fn around(&self, id: u32, closed: &Marks) -> Marks {
         let ef = self.edge_faces();
-        let (mut seen, mut todo) = (HashSet::from([id]), vec![id]);
+        let (mut seen, mut todo) = (Marks::of(self.faces.len(), [&id]), vec![id]);
         while let Some(i) = todo.pop() {
             for e in self.face_edges(self.face(i).unwrap()) {
                 for &g in &ef[&e] {
@@ -205,13 +195,13 @@ impl Model {
         if how == Pull::Stretch {
             if into {
                 let near = self.touching(id);
-                let a = self.ahead(id, dir, at.shell.iter().copied().filter(|g| !near.contains(g)));
+                let a = self.ahead(id, dir, at.shell.iter().filter(|g| !near.contains(g)));
                 far = far.min(a.flat.min(a.slant) - GAP);
             }
             return self.carry(id, dir * far, dist);
         }
         if into {
-            let a = self.ahead(id, dir, at.shell.iter().chain(&at.inner).copied());
+            let a = self.ahead(id, dir, at.shell.iter().chain(at.inner.iter()));
             if a.slant < GAP && how == Pull::Move && !(at.behind && at.front) {
                 return self.slide(id, dist, &at);
             }
@@ -242,12 +232,13 @@ impl Model {
             ids.iter_mut().for_each(|l| l.reverse());
         }
         let ef = self.edge_faces();
+        let lines: Vec<(DVec3, DVec3)> = self.edges().filter(|(i, _)| !ef.contains_key(i)).map(|(_, e)| (self.v(e.a), self.v(e.b))).collect();
         // A line that divides a wall right up to the face goes on dividing it.
         let divided: HashSet<u32> = if grows {
-            let own: HashSet<u32> = f.loops.iter().flatten().copied().collect();
+            let own = Marks::of(self.verts.len(), f.loops.iter().flatten());
             let up = shift.normalize();
             self.edges()
-                .filter(|(i, _)| ef.get(i).is_some_and(|f| f.len() > 1))
+                .filter(|(i, e)| (own.contains(&e.a) || own.contains(&e.b)) && ef.count(*i) > 1)
                 .flat_map(|(_, e)| [(e.a, e.b), (e.b, e.a)])
                 .filter(|(a, b)| own.contains(a) && (self.v(*b) - self.v(*a)).normalize().dot(up) < -1.0 + 1e-10)
                 .map(|x| x.0)
@@ -255,6 +246,12 @@ impl Model {
         } else {
             HashSet::new()
         };
+        // The corners of all it is connected to.
+        let mut body = Marks::default();
+        if attached && !grows {
+            let whole = self.around(id, &Marks::default());
+            body = Marks::of(self.verts.len(), whole.iter().filter_map(|g| self.face(g)).flat_map(|g| g.loops.iter().flatten()));
+        }
         let corners: Vec<(u32, DVec3)> = f.loops.iter().flatten().map(|&v| (v, self.v(v) + shift)).collect();
         let mut touched = vec![];
         let mut ends: HashSet<u32> = f.loops.iter().flatten().copied().collect();
@@ -266,7 +263,7 @@ impl Model {
         for l in &ids {
             let n = l.len();
             let side: Vec<Option<u32>> = (0..n).map(|i| self.lookup.get(&key(l[i], l[(i + 1) % n])).copied()).collect();
-            let curved: Vec<u32> = side.iter().map(|e| e.and_then(|e| self.edge(e)).map_or(0, |e| e.group)).collect();
+            let curved: Vec<(u32, bool)> = side.iter().map(|e| e.and_then(|e| self.edge(e)).map_or((0, false), |e| (e.group, e.curve))).collect();
             for i in 0..n {
                 let (a, b) = (self.v(l[i]), self.v(l[(i + 1) % n]));
                 let across = (b - a).cross(out).normalize();
@@ -284,16 +281,17 @@ impl Model {
                 };
                 let pl = Plane::new(a, wall.n);
                 // Where a moving face has no neighbour, as at the rim of an open box, none appears.
-                let bare = attached && !keep && side[i].is_some_and(|e| ef[&e].len() == 1);
+                let bare = attached && !keep && side[i].is_some_and(|e| ef.count(e) == 1);
                 match walls.iter_mut().find(|w| w.0.same(&pl)) {
                     _ if bare => {}
                     Some(w) => w.1.push(wall),
                     None => walls.push((pl, vec![wall])),
                 }
-                edges.push((a, a + shift, curved[i] > 0 && curved[i] == curved[(i + n - 1) % n], 0));
+                let (curve, round) = curved[i];
+                edges.push((a, a + shift, round && curve > 0 && curved[i] == curved[(i + n - 1) % n], 0, false));
                 let next = first + copies.len() as u32;
-                let group = if curved[i] > 0 { *copies.entry(curved[i]).or_insert(next) } else { 0 };
-                edges.push((a + shift, b + shift, false, group));
+                let group = if curve > 0 { *copies.entry(curve).or_insert(next) } else { 0 };
+                edges.push((a + shift, b + shift, false, group, round));
                 if !keep {
                     touched.push((a, b));
                 }
@@ -313,20 +311,23 @@ impl Model {
 
         if attached {
             if !keep {
-                self.faces[id as usize] = None;
+                self.faces.take(id as usize);
             }
         } else if f.n.dot(cap_n) > 0.0 {
             // What stays behind closes the new solid.
-            self.reverse(id);
+            self.turn(id);
         }
         let mut rim = vec![];
-        for (a, b, soft, group) in edges {
-            let made = self.with_pen(group, |m| m.insert_segment(a, b, soft, group > 0));
-            ends.extend(made.iter().filter_map(|&e| self.edge(e)).flat_map(|e| [e.a, e.b]));
-            if !soft {
-                rim.extend(made);
+        let all = corners.iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |b, (_, p)| (b.0.min(p.min(*p - shift)), b.1.max(p.max(*p - shift))));
+        self.within(all, |m| {
+            for (a, b, soft, group, round) in edges {
+                let made = m.with_pen(group, |m| m.insert_segment(a, b, soft, round));
+                ends.extend(made.iter().filter_map(|&e| m.edge(e)).flat_map(|e| [e.a, e.b]));
+                if !soft {
+                    rim.extend(made);
+                }
             }
-        }
+        });
         let none = HashSet::new();
         for (pl, patches) in walls {
             self.replan_over(&pl, &none, &patches, &at.sheets);
@@ -334,13 +335,22 @@ impl Model {
         let top = Plane::new(new_cap.loops[0][0], cap_n);
         self.replan_over(&top, &none, &[new_cap], &at.sheets);
         if attached && !grows {
-            // Pushed flat against the other side, a solid leaves a sheet rather than nothing.
+            // Pushed flat against the other side, a solid leaves a sheet rather than nothing,
+            // but not where only a part of it is gone.
             let used = self.edge_faces();
-            if !rim.iter().any(|e| used.contains_key(e)) {
+            if !rim.iter().any(|e| used.contains_key(e)) && !self.faces().any(|(_, g)| g.loops.iter().flatten().any(|v| body.contains(v))) {
                 self.replan(&top, &none, &[flat]);
             }
         }
         self.tidy(&touched, ends);
+        // What was drawn on a wall goes with the part of the wall that is gone.
+        let used = self.edge_faces();
+        let on_old = |e: &Edge| lines.iter().any(|&(a, b)| on_segment((self.v(e.a) + self.v(e.b)) * 0.5, a, b));
+        let bare = self.edges().filter(|(i, e)| !used.contains_key(i) && !on_old(e));
+        let bare: HashSet<u32> = bare.map(|x| x.0).collect();
+        if !bare.is_empty() {
+            self.erase_edges(&bare);
+        }
         // To whatever holds on to them, corners that went with the face have moved.
         for (v, to) in corners {
             if let (false, Some(new)) = (self.has_vertex(v), self.vertex_at(to)) {
@@ -363,34 +373,37 @@ impl Model {
     /// Drops edges along `touched` that no longer separate anything, then vertices
     /// among `ends` (and those edges' own) that merely subdivide an edge.
     pub(super) fn tidy(&mut self, touched: &[(DVec3, DVec3)], mut ends: HashSet<u32>) {
-        let ef = self.edge_faces();
+        let near: Vec<u32> = self.edges_on(touched).collect();
         let mut gone = HashSet::new();
-        for (i, e) in self.edges() {
-            let redundant = match ef.get(&i).map_or(&[][..], |f| &f[..]) {
-                [] => true,
-                &[x, y] if x != y => {
-                    let (x, y) = (self.face(x).unwrap(), self.face(y).unwrap());
-                    let p = self.plane(x);
-                    Paint::joins(x.color, y.color, x.n) && x.n.dot(y.n) > 0.0 && y.loops[0].iter().all(|&v| p.contains(self.v(v)))
+        if !near.is_empty() {
+            let ef = self.faces_beside(&near);
+            for i in near {
+                let redundant = match &ef[&i][..] {
+                    [] => true,
+                    &[x, y] if x != y => {
+                        let (x, y) = (self.face(x).unwrap(), self.face(y).unwrap());
+                        let p = self.plane(x);
+                        Paints::joins(x.color, y.color, x.n) && x.n.dot(y.n) > 0.0 && y.loops[0].iter().all(|&v| p.contains(self.v(v)))
+                    }
+                    _ => false,
+                };
+                if redundant {
+                    let e = self.edge(i).unwrap();
+                    gone.insert(i);
+                    ends.extend([e.a, e.b]);
                 }
-                _ => false,
-            };
-            let m = (self.v(e.a) + self.v(e.b)) * 0.5;
-            if redundant && touched.iter().any(|&(a, b)| on_segment(m, a, b)) {
-                gone.insert(i);
-                ends.extend([e.a, e.b]);
             }
         }
         self.erase_edges(&gone);
-        for v in ends {
-            self.dissolve(v);
-        }
+        self.dissolve(&ends);
         self.sweep_orphans();
     }
 
-    fn touching(&self, id: u32) -> HashSet<u32> {
-        let own: HashSet<u32> = self.face(id).into_iter().flat_map(|f| f.loops.iter().flatten().copied()).collect();
-        self.faces().filter(|(_, g)| g.loops.iter().flatten().any(|v| own.contains(v))).map(|x| x.0).collect()
+    fn touching(&self, id: u32) -> Marks {
+        let own = Marks::of(self.verts.len(), self.face(id).into_iter().flat_map(|f| f.loops.iter().flatten()));
+        let mut out = Marks::none(self.faces.len());
+        self.faces().filter(|(_, g)| g.loops.iter().flatten().any(|v| own.contains(v))).for_each(|x| _ = out.insert(x.0));
+        out
     }
 
     /// Moves a face with everything attached to it.
@@ -407,9 +420,7 @@ impl Model {
     }
     fn displace(&mut self, moves: HashMap<u32, DVec3>) {
         for (&v, &by) in &moves {
-            if let Some(Some(p)) = self.verts.get_mut(v as usize) {
-                *p += by;
-            }
+            self.verts.get_mut(v as usize).into_iter().for_each(|p| *p += by);
         }
         // Welds, refreshes normals and folds what is no longer flat.
         self.transform(&moves.into_keys().collect(), &DAffine3::IDENTITY);
@@ -420,7 +431,7 @@ impl Model {
     fn slide(&mut self, id: u32, dist: f64, at: &Place) -> Option<Pushed> {
         let f = self.face(id)?.clone();
         let mut slopes: HashMap<u32, Vec<DVec3>> = f.loops.iter().flatten().map(|&v| (v, vec![])).collect();
-        for &g in at.shell.iter().chain(&at.inner).filter(|g| **g != id) {
+        for g in at.shell.iter().chain(at.inner.iter()).filter(|g| *g != id) {
             let g = self.face(g)?;
             for v in g.loops.iter().flatten() {
                 if let Some(l) = slopes.get_mut(v) {
@@ -447,7 +458,7 @@ impl Model {
             speed.insert(v, x);
         }
         let near = self.touching(id);
-        let a = self.ahead(id, f.n * dist.signum(), at.shell.iter().copied().filter(|g| !near.contains(g)));
+        let a = self.ahead(id, f.n * dist.signum(), at.shell.iter().filter(|g| !near.contains(g)));
         let mut far = dist.abs().min(a.flat.min(a.slant) - GAP);
         for l in &f.loops {
             for i in 0..l.len() {
@@ -517,7 +528,53 @@ mod tests {
     }
     /// Only what bounds a volume, without partitions.
     fn hull(m: &Model) -> Model {
-        m.extract(&m.solid_shell(), &HashSet::new())
+        m.extract(&m.solid_shell().iter().collect(), &HashSet::new())
+    }
+
+    fn outline(m: &mut Model, c: [DVec3; 4]) {
+        m.draw(&[(c[0], c[1]), (c[1], c[2]), (c[2], c[3]), (c[3], c[0])], false);
+    }
+    fn closed(m: &Model, volume: f64) {
+        let ef = m.edge_faces();
+        assert!(m.edges().all(|(i, _)| ef.get(&i).is_some_and(|f| f.len() == 2)), "open, or with loose lines");
+        solid(m, volume);
+    }
+
+    #[test]
+    fn what_was_drawn_on_a_wall_goes_with_it() {
+        let mut m = cube();
+        outline(&mut m, [p(2., 0.5, 0.2), p(2., 1., 0.2), p(2., 1., 1.), p(2., 0.5, 1.)]);
+        let bottom = look(&m, p(1., 1.5, -5.), p(1., 1.5, 0.));
+        m.push_pull(bottom, -0.5);
+        assert!(m.edges().all(|(_, e)| m.v(e.a).z > 0.49 && m.v(e.b).z > 0.49), "lines are left in the air");
+        let ef = m.edge_faces();
+        assert!(m.edges().all(|(i, _)| ef.contains_key(&i)));
+    }
+
+    #[test]
+    fn carving_from_a_hole_to_the_rim() {
+        // A niche in the far wall, whose floor then goes down through the bottom.
+        let mut m = cube();
+        outline(&mut m, [p(0.5, 2., 0.5), p(1.5, 2., 0.5), p(1.5, 2., 1.5), p(0.5, 2., 1.5)]);
+        let niche = look(&m, p(1., 9., 1.), p(1., 2., 1.));
+        m.push_pull(niche, -1.);
+        closed(&m, 7.);
+        let floor = look(&m, p(1., 1.5, 1.), p(1., 1.5, 0.));
+        m.push_pull(floor, -0.5);
+        closed(&m, 6.5);
+    }
+
+    #[test]
+    fn a_part_pushed_away_leaves_no_sheet() {
+        // A tower on a slab; the slab is pushed up into nothing.
+        let mut m = cube();
+        outline(&mut m, [p(0.5, 0.5, 2.), p(1., 0.5, 2.), p(1., 1., 2.), p(0.5, 1., 2.)]);
+        let around = down(&m, 1.5, 1.5);
+        m.push_pull(around, -1.);
+        closed(&m, 4.25);
+        let bottom = look(&m, p(1.5, 1.5, -5.), p(1.5, 1.5, 0.));
+        m.push_pull(bottom, -1.);
+        closed(&m, 0.25);
     }
 
     #[test]
@@ -645,8 +702,8 @@ mod tests {
         m.paint(t, blue);
         m.push(t, 1.0, Pull::Move).unwrap();
         assert_eq!(count(&m), (8, 12, 6));
-        let colours: Vec<_> = m.faces().filter_map(|(_, f)| f.color).collect();
-        assert!(colours.len() == 2 && m.faces().any(|(_, f)| f.color == red && (m.area(f) - 6.).abs() < 1e-9));
+        let colours: Vec<_> = m.faces().filter_map(|(_, f)| f.color.front).collect();
+        assert!(colours.len() == 2 && m.faces().any(|(_, f)| f.color.front == red && (m.area(f) - 6.).abs() < 1e-9));
     }
 
     #[test]
@@ -709,10 +766,10 @@ mod tests {
         assert!(r.limited && (r.dist + 1.0).abs() < 1e-9);
         assert_eq!(count(&m), (12, 20, 11));
         // A partition can be moved up and down.
-        let floor = m.partitions(&m.closed_faces()).into_iter().next().unwrap();
+        let floor = m.partitions(&m.closed_faces()).iter().next().unwrap();
         m.push(floor, -0.5, Pull::Move).unwrap();
         assert_eq!(count(&m), (12, 20, 11));
-        let floor = m.partitions(&m.closed_faces()).into_iter().next().unwrap();
+        let floor = m.partitions(&m.closed_faces()).iter().next().unwrap();
         assert!((m.plane(m.face(floor).unwrap()).d.abs() - 1.5).abs() < 1e-9);
         solid(&hull(&m), 12.0);
     }

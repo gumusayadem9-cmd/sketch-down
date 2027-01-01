@@ -4,12 +4,13 @@
 mod shot;
 
 use crate::camera::corners;
-use crate::look::{FaceStyle, Rgb, Style};
+use crate::look::{FaceStyle, Rgb, STRAY, STROKES, Style};
 use crate::material::{Id, Materials, Picture, Texture};
 use crate::render::{LINE_WORDS, LineLook, Scene, TRI_WORDS, line};
 use eframe::glow::{self, HasContext};
 use glam::{DMat4, DVec3, Mat4, Vec3, Vec4};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 /// Per-frame parameters, detached from the app so the paint callback can own them.
@@ -30,8 +31,12 @@ pub struct View {
     pub pull: f32,
     /// Depth of the model's near and far side.
     pub extent: [f32; 2],
+    /// Directions of the drawing axes, as columns.
+    pub axes_along: Mat4,
     pub grid: bool,
     pub axes: bool,
+    /// Edges, and everything else made of lines.
+    pub lines: bool,
     /// Sky, ground and background; without them the picture is transparent there.
     pub backdrop: bool,
     pub style: Style,
@@ -99,6 +104,8 @@ struct Stream {
     vao: glow::VertexArray,
     vbo: glow::Buffer,
     count: i32,
+    /// How many words there is room for.
+    room: usize,
 }
 
 struct Layer {
@@ -175,8 +182,13 @@ void main(){
 
 const MESH_VS: &str = "
 layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec4 c; layout(location=3) in float f;
-layout(location=4) in vec2 t; uniform mat4 mvp; out vec3 vp; out vec3 vn; out vec4 vc; out vec2 vt; flat out float vf;
-void main(){ gl_Position = mvp*vec4(p,1.0); vp=p; vn=n; vc=c; vt=t; vf=f; }";
+layout(location=4) in vec2 t; uniform mat4 mvp; uniform float pull; out vec3 vp; out vec3 vn; out vec4 vc; out vec2 vt; flat out float vf;
+void main(){
+  gl_Position = mvp*vec4(p,1.0);
+  // Before other faces in the same place, but still behind lines.
+  if (fract(f) > 0.2) gl_Position.z -= 0.5*(pull + 5e-7*gl_Position.w);
+  vp=p; vn=n; vc=c; vt=t; vf=f;
+}";
 
 /// Share of sunlight reaching a point: 3 × 3 samples, each filtered by the hardware.
 const SHADOW_GLSL: &str = "
@@ -200,23 +212,26 @@ uniform vec3 sun; uniform vec3 sunk;
 uniform vec4 depth; uniform vec2 fog; uniform vec3 haze;
 void main(){
   int f = int(vf + 0.5);
+  bool coated = (f & (gl_FrontFacing ? 1 : 32)) != 0;
   vec3 n = normalize(gl_FrontFacing ? vn : -vn);
   vec3 base = gl_FrontFacing ? front : back;
   if ((f & 16) != 0) base = vc.rgb;
   else if (mode == 1) base = paper;
-  else if (mode == 0 && (f & 1) != 0) base = vc.rgb;
-  float a = mode == 0 && (f & 1) != 0 ? alpha*vc.a : alpha;
-  float layer = floor(vf/32.0 + 0.01);
+  else if (mode == 0 && coated) base = vc.rgb;
+  float a = mode == 0 && coated ? alpha*vc.a : alpha;
+  float layer = floor(vf/128.0 + 0.004);
   // Asked for everywhere, since the size of a pixel on the picture is only known where all neighbours ask.
   vec4 seen = texture(skin, vec3(vt, layer - 1.0));
-  if (mode == 0 && layer > 0.5 && layer < skins + 0.5) { base = seen.rgb; a *= seen.a; }
+  if ((f & 64) != 0 && !coated) discard;
+  if (mode == 0 && coated && layer > 0.5 && layer < skins + 0.5) { base = seen.rgb; a *= seen.a; }
   if ((f & 4) != 0) base = mix(base, paper, 0.6);
   float lamp = max(dot(n, light), 0.0);
   float k = 0.75 + 0.27*lamp;
   if (sunk.z > 0.5) {
     float s = max(dot(n, sun), 0.0);
 #ifdef SHADOWS
-    if (s > 0.0) s *= lit(vp, n);
+    // Clear faces receive none, as in SketchUp.
+    if (s > 0.0 && a > 0.996) s *= lit(vp, n);
 #endif
     k = sunk.y*(0.80 + 0.25*lamp) + sunk.x*s;
     if (mode == 1) k = mix(sunk.y, 1.0, min(s*20.0, 1.0));
@@ -250,9 +265,10 @@ void main(){
   o = vec4(0.0, 0.0, 0.0, a);
 }";
 const CAST_VS: &str = "
-layout(location=0) in vec3 p; layout(location=3) in float f; uniform mat4 to_map;
-// Hidden faces, drawn only while selected, cast nothing.
-void main(){ gl_Position = mod(f, 16.0) > 7.5 ? vec4(2.0,2.0,2.0,1.0) : to_map*vec4(p,1.0); }";
+layout(location=0) in vec3 p; layout(location=2) in vec4 c; layout(location=3) in float f; uniform mat4 to_map;
+// Hidden faces, drawn only while selected, cast nothing. Clear ones cast a whole shadow or,
+// where less than 70 % is stopped, none.
+void main(){ gl_Position = mod(f, 16.0) > 7.5 || c.a < 0.699 ? vec4(2.0,2.0,2.0,1.0) : to_map*vec4(p,1.0); }";
 const CAST_FS: &str = "void main(){}";
 
 const WIRE_VS: &str = "
@@ -260,8 +276,14 @@ layout(location=0) in vec3 a; layout(location=1) in vec3 b; layout(location=2) i
 layout(location=4) in vec4 m; layout(location=5) in vec4 n;
 uniform mat4 mvp; uniform vec2 size; uniform float scale; uniform float bias; uniform float pull;
 uniform vec4 eye; uniform vec4 depth; uniform vec3 ink; uniform vec3 paper;
+uniform float stray; uniform float stroke; uniform mat4 axis; uniform float by_axis;
 uniform float thin; uniform float outline; uniform float run_on; uniform float tips; uniform vec2 cue;
 out vec4 vc; out float off; out float along; out float far; flat out float half_w; flat out float len; flat out int vf;
+// Where a stroke misses a point, from -1 to 1. It hangs on the point alone, so that curves stay whole.
+vec2 miss(vec3 p){
+  float h = mod(dot(p, vec3(12.9898, 78.233, 37.719)) + stroke*5.31, 6.2831853);
+  return fract(sin(vec2(h, h + 2.1))*437.585)*2.0 - 1.0;
+}
 void main(){
   vf = int(n.w + 0.5);
   bool styled = w == 0.0;
@@ -269,8 +291,9 @@ void main(){
   if (styled) {
     // Both normals are turned as if the faces ran the same way round the edge, so equal
     // signs mean that both faces lie on the same side of it on the screen.
-    vec3 v = eye.xyz - a*eye.w;
-    bool contour = m.w < 1.5 || (m.w < 2.5 && dot(m.xyz, v)*dot(n.xyz, v) > 0.0);
+    // A face seen exactly from its side counts as turned away.
+    vec3 v = normalize(eye.xyz - a*eye.w)/32767.0;
+    bool contour = m.w < 1.5 || (m.w < 2.5 && dot(m.xyz, v)*dot(n.xyz, v) > -2e-4);
     if (contour && outline > 0.0) width = outline;
     else if ((vf & 1) == 0) width = thin;
     float d = dot(depth, vec4((a + b)*0.5, 1.0));
@@ -291,6 +314,9 @@ void main(){
     if (fp < 0.0 && fq > 0.0) p = mix(p, q, fp/(fp-fq));
     else if (fq < 0.0 && fp > 0.0) q = mix(q, p, fq/(fq-fp));
   }
+  float off_by = styled ? stray : 0.0;
+  p.xy += miss(a)*off_by*scale*2.0/size*p.w;
+  q.xy += miss(b)*off_by*scale*2.0/size*q.w;
   vec2 d = (q.xy/q.w - p.xy/p.w)*size*0.5;
   len = length(d);
   d = len > 1e-6 ? d/len : vec2(1.0,0.0);
@@ -317,7 +343,7 @@ void main(){
       vec3 side = i == 0 ? m.xyz : n.xyz;
       if (dot(side, side) > 0.0) {
         float k = abs(dot(normalize(side), v));
-        steep = max(steep, min((half_w + 0.7)*sqrt(1.0 - min(k*k, 1.0))/max(k, 0.05)*0.5, 2.5*max(half_w/scale, 1.0)));
+        steep = max(steep, min((half_w + off_by*scale + 0.7)*sqrt(1.0 - min(k*k, 1.0))/max(k, 0.05)*0.5, 2.5*max(half_w/scale, 1.0) + off_by));
       }
     }
   }
@@ -329,7 +355,14 @@ void main(){
   // What sticks out beyond the end keeps to the line's own slope.
   if (len > 1.0) r.z += (end ? cap : -cap)*(q.z/q.w - p.z/p.w)/len;
   gl_Position = r;
-  vc = c.a > 0.0 ? c : vec4((vf & 4) != 0 ? mix(ink, paper, 0.6) : ink, 1.0);
+  vec3 own = ink;
+  if (by_axis > 0.5) {
+    vec3 along_axis = abs(normalize(b - a)*mat3(axis));
+    if (along_axis.x > 0.99999) own = AXIS_X;
+    else if (along_axis.y > 0.99999) own = AXIS_Y;
+    else if (along_axis.z > 0.99999) own = AXIS_Z;
+  }
+  vc = c.a > 0.0 ? c : vec4((vf & 4) != 0 ? mix(own, paper, 0.6) : own, 1.0);
   if (!plain) vf |= 16;
 }";
 const WIRE_FS: &str = "
@@ -352,6 +385,12 @@ fn rgb(c: Rgb) -> Vec3 {
     Vec3::from(c.map(|x| x as f32 / 255.0))
 }
 pub const SELECT: Rgb = [25, 90, 255];
+pub const AXIS_COLORS: [Rgb; 3] = [[214, 48, 49], [30, 150, 70], [40, 90, 220]];
+/// The same for the shaders.
+fn axis_colors() -> String {
+    let one = |(name, c): (char, Rgb)| format!("#define AXIS_{name} vec3({:?}, {:?}, {:?})\n", rgb(c).x, rgb(c).y, rgb(c).z);
+    "XYZ".chars().zip(AXIS_COLORS).map(one).collect()
+}
 
 impl Program {
     /// # Safety
@@ -448,7 +487,7 @@ unsafe fn stream(gl: &glow::Context, lines: bool) -> Result<Stream, String> {
         }
         debug_assert_eq!(at, stride);
         gl.bind_vertex_array(None);
-        Ok(Stream { vao, vbo, count: 0 })
+        Ok(Stream { vao, vbo, count: 0, room: 0 })
     }
 }
 
@@ -461,6 +500,17 @@ unsafe fn upload(gl: &glow::Context, s: &mut Stream, data: &[u32], words: usize)
     unsafe {
         gl.bind_buffer(glow::ARRAY_BUFFER, Some(s.vbo));
         gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(data), glow::DYNAMIC_DRAW);
+        (s.count, s.room) = ((data.len() / words) as i32, data.len());
+    }
+}
+/// The same when only what lies in `changed` is not there yet.
+unsafe fn refresh(gl: &glow::Context, s: &mut Stream, data: &[u32], words: usize, changed: Option<Range<usize>>) {
+    unsafe {
+        let Some(r) = changed.filter(|_| data.len() <= s.room) else { return upload(gl, s, data, words) };
+        if !r.is_empty() {
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(s.vbo));
+            gl.buffer_sub_data_u8_slice(glow::ARRAY_BUFFER, r.start as i32 * 4, bytes(&data[r]));
+        }
         s.count = (data.len() / words) as i32;
     }
 }
@@ -533,7 +583,7 @@ impl Renderer {
             line(&mut grid, DVec3::new(t, -r, 0.), DVec3::new(t, r, 0.), LineLook::fixed(c, 1.0));
             line(&mut grid, DVec3::new(-r, t, 0.), DVec3::new(r, t, 0.), LineLook::fixed(c, 1.0));
         }
-        for (d, [r, g, b]) in [(DVec3::X, [214, 48, 49]), (DVec3::Y, [30, 150, 70]), (DVec3::Z, [40, 90, 220])] {
+        for (d, [r, g, b]) in [DVec3::X, DVec3::Y, DVec3::Z].into_iter().zip(AXIS_COLORS) {
             line(&mut axes, DVec3::ZERO, d * 1000.0, LineLook::fixed([r, g, b, 255], 1.5));
             line(&mut axes, DVec3::ZERO, d * -1000.0, LineLook { dotted: true, ..LineLook::fixed([r, g, b, 255], 1.5) });
         }
@@ -541,7 +591,7 @@ impl Renderer {
         unsafe {
             let mut r = Self {
                 mesh: Program::new(gl, &[MESH_VS], &[MESH_FS])?,
-                wire: Program::new(gl, &[WIRE_VS], &[WIRE_FS])?,
+                wire: Program::new(gl, &[&axis_colors(), WIRE_VS], &[WIRE_FS])?,
                 sky: Program::new(gl, &[SKY_VS], &[SKY_FS])?,
                 layers: [layer(gl)?, layer(gl)?],
                 axes: stream(gl, true)?,
@@ -570,13 +620,13 @@ impl Renderer {
         area: [i32; 4],
     ) {
         let s = &view.style;
-        let revs = scenes.map(|s| s.rev);
         // SAFETY: called from egui's paint callback, with the context current.
         unsafe {
             for (l, scene) in self.layers.iter_mut().zip(scenes) {
                 if l.rev != scene.rev {
-                    upload(gl, &mut l.tris, &scene.tris, TRI_WORDS);
-                    upload(gl, &mut l.lines, &scene.lines, LINE_WORDS);
+                    let [tris, lines] = scene.changed(l.rev).map_or([None, None], |c| c.map(Some));
+                    refresh(gl, &mut l.tris, &scene.tris, TRI_WORDS, tris);
+                    refresh(gl, &mut l.lines, &scene.lines, LINE_WORDS, lines);
                     (l.rev, l.clear) = (scene.rev, !scene.clear.is_empty());
                 }
             }
@@ -584,9 +634,9 @@ impl Renderer {
             gl.disable(glow::CULL_FACE);
             gl.disable(glow::BLEND);
             let faces = s.face != FaceStyle::Wireframe;
-            // See-through faces cast no shadows.
+            // With X-ray there are no shadows.
             let casting = view.sun.as_ref().and_then(|s| s.shadows).filter(|_| faces && !s.xray);
-            let casting = casting.filter(|c| self.cast(gl, revs, c, target, area));
+            let casting = casting.filter(|c| self.cast(gl, scenes, view.eye, c, target, area));
             if casting.is_none()
                 && let Some(s) = self.shadow.take()
             {
@@ -689,6 +739,7 @@ impl Renderer {
             p.set(gl, "sunk", &sun.map_or([0.0; 3], |s| [s.light, s.dark, 1.0]));
             p.set(gl, "alpha", &[if s.xray { 0.6 } else { 1.0 }]);
             p.set(gl, "dots", &[scale.round().max(1.0)]);
+            p.set(gl, "pull", &[view.pull]);
             p.fog(gl, view.fog, view.depth);
             let mode = match s.face {
                 FaceStyle::HiddenLine => 1,
@@ -699,21 +750,45 @@ impl Renderer {
             p.set_int(gl, "skin", 1);
             let skins = self.skins.as_ref().filter(|k| k.map.is_some() && s.face != FaceStyle::Shaded);
             p.set(gl, "skins", &[skins.map_or(0.0, |k| k.of.textured().count().min(LAYERS) as f32)]);
-            if s.xray {
-                self.sorted(gl, scenes, view.eye, true, false);
-                // Depth alone, for telling edges in front from those behind.
+            let draw = |layers: &[Layer; 2]| {
+                // Surroundings yield to coplanar faces of the active model.
+                gl.polygon_offset(0.0, 8.0);
+                gl.enable(glow::POLYGON_OFFSET_FILL);
+                for l in layers.iter().rev() {
+                    gl.bind_vertex_array(Some(l.tris.vao));
+                    gl.draw_arrays(glow::TRIANGLES, 0, l.tris.count);
+                    gl.disable(glow::POLYGON_OFFSET_FILL);
+                }
+            };
+            let clear = self.layers.iter().any(|l| l.clear);
+            if !s.xray {
+                draw(&self.layers);
+            } else {
+                // Depth alone: for telling edges in front from those behind, and what is nearest
+                // at each point. That goes on top of the rest by itself, since the order of whole
+                // faces is a guess where they are long or round.
                 gl.color_mask(false, false, false, false);
+                draw(&self.layers);
+                gl.color_mask(true, true, true, true);
+                gl.depth_func(glow::GREATER);
+                self.sorted(gl, scenes, view.eye, true, false);
+                gl.depth_func(glow::LEQUAL);
+                gl.enable(glow::BLEND);
+                gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+                gl.depth_mask(false);
+                draw(&self.layers);
+                gl.depth_mask(true);
+                gl.disable(glow::BLEND);
+                if clear {
+                    // Set back as the surroundings were, which are not to be drawn again.
+                    gl.enable(glow::POLYGON_OFFSET_FILL);
+                    gl.depth_func(glow::LESS);
+                    self.sorted(gl, scenes, view.eye, true, false);
+                    gl.disable(glow::POLYGON_OFFSET_FILL);
+                    gl.depth_func(glow::LEQUAL);
+                }
             }
-            // Surroundings yield to coplanar faces of the active model.
-            gl.polygon_offset(0.0, 8.0);
-            gl.enable(glow::POLYGON_OFFSET_FILL);
-            for l in self.layers.iter().rev() {
-                gl.bind_vertex_array(Some(l.tris.vao));
-                gl.draw_arrays(glow::TRIANGLES, 0, l.tris.count);
-                gl.disable(glow::POLYGON_OFFSET_FILL);
-            }
-            gl.color_mask(true, true, true, true);
-            if !s.xray && self.layers.iter().any(|l| l.clear) {
+            if !s.xray && clear {
                 // Without their colours they are solid like all others.
                 self.sorted(gl, scenes, view.eye, false, mode != 0);
             }
@@ -724,11 +799,7 @@ impl Renderer {
     /// of them, or those that are clear by themselves. `solid` ones cover instead.
     unsafe fn sorted(&mut self, gl: &glow::Context, scenes: [&Scene; 2], eye: Vec4, all: bool, solid: bool) {
         unsafe {
-            if self.sorted.is_none() {
-                self.sorted = Sorted::new(gl).ok();
-            }
-            let Some(sorted) = &mut self.sorted else { return };
-            sorted.update(gl, scenes, eye, all);
+            let Some(sorted) = Sorted::ready(&mut self.sorted, gl, scenes, eye, all) else { return };
             if !solid {
                 gl.enable(glow::BLEND);
                 gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
@@ -779,6 +850,10 @@ impl Renderer {
             p.set(gl, "run_on", &[if s.extensions { s.extension } else { 0.0 }]);
             p.set(gl, "tips", &[if s.endpoints { 1.2 } else { 0.0 }]);
             p.set(gl, "cue", &if s.depth_cue { view.extent } else { [0.0; 2] });
+            p.set(gl, "by_axis", &[s.by_axis as u8 as f32]);
+            p.set(gl, "axis", &view.axes_along.to_cols_array());
+            p.set(gl, "stray", &[if s.jitter { STRAY } else { 0.0 }]);
+            p.set(gl, "stroke", &[0.0]);
             p.set(gl, "dash", &[0.0; 2]);
             p.set(gl, "fade", &[1.0]);
             // Grid and axes sit just behind faces lying on the ground, and below every edge.
@@ -789,6 +864,9 @@ impl Renderer {
                     gl.bind_vertex_array(Some(g.vao));
                     gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 4, g.count);
                 }
+            }
+            if !view.lines {
+                return;
             }
             p.fog(gl, view.fog, view.depth);
             p.set(gl, "mvp", &view.mvp.to_cols_array());
@@ -807,9 +885,12 @@ impl Renderer {
                 p.set(gl, "fade", &[1.0]);
             }
             gl.depth_mask(true);
-            for t in layers {
-                gl.bind_vertex_array(Some(t.vao));
-                gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 4, t.count);
+            for i in 0..if s.jitter { STROKES } else { 1 } {
+                p.set(gl, "stroke", &[i as f32]);
+                for t in layers.clone() {
+                    gl.bind_vertex_array(Some(t.vao));
+                    gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 4, t.count);
+                }
             }
         }
     }
@@ -818,7 +899,8 @@ impl Renderer {
     unsafe fn cast(
         &mut self,
         gl: &glow::Context,
-        revs: [u64; 2],
+        scenes: [&Scene; 2],
+        eye: Vec4,
         c: &Casting,
         target: Option<glow::Framebuffer>,
         area: [i32; 4],
@@ -826,6 +908,7 @@ impl Renderer {
         if self.no_shadows {
             return false;
         }
+        let revs = scenes.map(|s| s.rev);
         unsafe {
             if self.lit.is_none() || self.shadow.is_none() {
                 match (Lit::new(gl), Shadow::new(gl)) {
@@ -842,6 +925,7 @@ impl Renderer {
             }
             let (Some(lit), Some(shadow)) = (&mut self.lit, &mut self.shadow) else { return false };
             if shadow.drawn != Some((revs, *c)) {
+                let clear = if self.layers.iter().any(|l| l.clear) { Sorted::ready(&mut self.sorted, gl, scenes, eye, false) } else { None };
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(shadow.fbo));
                 gl.viewport(0, 0, MAP, MAP);
                 gl.disable(glow::SCISSOR_TEST);
@@ -857,6 +941,10 @@ impl Renderer {
                 for l in &self.layers {
                     gl.bind_vertex_array(Some(l.tris.vao));
                     gl.draw_arrays(glow::TRIANGLES, 0, l.tris.count);
+                }
+                if let Some(s) = clear {
+                    gl.bind_vertex_array(Some(s.stream.vao));
+                    gl.draw_arrays(glow::TRIANGLES, 0, s.stream.count);
                 }
                 gl.disable(glow::POLYGON_OFFSET_FILL);
                 gl.enable(glow::SCISSOR_TEST);
@@ -978,6 +1066,16 @@ impl Sorted {
             Ok(s)
         }
     }
+    unsafe fn ready<'a>(me: &'a mut Option<Self>, gl: &glow::Context, scenes: [&Scene; 2], eye: Vec4, all: bool) -> Option<&'a Self> {
+        unsafe {
+            if me.is_none() {
+                *me = Self::new(gl).ok();
+            }
+            let s = me.as_mut()?;
+            s.update(gl, scenes, eye, all);
+            Some(s)
+        }
+    }
     unsafe fn update(&mut self, gl: &glow::Context, scenes: [&Scene; 2], eye: Vec4, all: bool) {
         let revs = scenes.map(|s| s.rev);
         let same = self.revs == revs && self.all == all;
@@ -989,7 +1087,8 @@ impl Sorted {
                 self.data.clear();
                 // The active model last, so that it wins where faces coincide.
                 for s in [scenes[1], scenes[0]] {
-                    self.data.extend(s.tris.iter().filter(|_| all).chain(&s.clear));
+                    self.data.extend_from_slice(if all { &s.tris } else { &[] });
+                    self.data.extend_from_slice(&s.clear);
                 }
                 upload(gl, &mut self.stream, &self.data, TRI_WORDS);
             }
@@ -1002,15 +1101,31 @@ impl Sorted {
     }
 }
 
-/// Vertex indices of the triangles in `tris`, farthest first.
+/// Vertex indices of the triangles in `tris`, farthest first. Those of one flat face stay
+/// together, as their borders would show where something lies between them.
 pub fn far_to_near(tris: &[u32], eye: Vec4) -> Vec<u32> {
     let tri = TRI_WORDS * 3;
-    let mut keys: Vec<(u32, u32)> = tris
-        .chunks_exact(tri)
+    // Where each face begins, its middle times its area, and that.
+    let mut faces: Vec<(u32, Vec3, f32)> = vec![];
+    let mut plane = (Vec3::ZERO, Vec3::ZERO);
+    for (i, t) in tris.chunks_exact(tri).enumerate() {
+        let v: [Vec3; 3] = std::array::from_fn(|k| Vec3::from_array(std::array::from_fn(|j| f32::from_bits(t[k * TRI_WORDS + j]))));
+        let n = (v[1] - v[0]).cross(v[2] - v[0]);
+        let (area, n, mid) = (n.length(), n.normalize_or_zero(), (v[0] + v[1] + v[2]) / 3.0);
+        let goes_on = n.dot(plane.0) > 0.999_99 && v.iter().all(|p| (*p - plane.1).dot(plane.0).abs() < 1e-5 * (1.0 + p.abs().max_element()));
+        match faces.last_mut() {
+            Some(f) if goes_on => (f.1, f.2) = (f.1 + mid * area, f.2 + area),
+            _ => {
+                faces.push((i as u32, mid * area, area));
+                plane = (n, v[0]);
+            }
+        }
+    }
+    let mut keys: Vec<(u32, u32)> = faces
+        .iter()
         .enumerate()
-        .map(|(i, t)| {
-            let v = |k: usize| Vec3::from_array(std::array::from_fn(|j| f32::from_bits(t[k * TRI_WORDS + j])));
-            let mid = (v(0) + v(1) + v(2)) / 3.0;
+        .map(|(i, f)| {
+            let mid = f.1 / f.2.max(f32::MIN_POSITIVE);
             // Larger is nearer, along the view in parallel projection.
             let d = if eye.w > 0.0 { -mid.distance_squared(eye.truncate()) } else { mid.dot(eye.truncate()) };
             // Order-preserving map from floats to integers.
@@ -1019,7 +1134,8 @@ pub fn far_to_near(tris: &[u32], eye: Vec4) -> Vec<u32> {
         })
         .collect();
     keys.sort_unstable();
-    keys.into_iter().flat_map(|(_, i)| [i * 3, i * 3 + 1, i * 3 + 2]).collect()
+    let end = |i: u32| faces.get(i as usize + 1).map_or((tris.len() / tri) as u32, |f| f.0);
+    keys.into_iter().flat_map(|(_, i)| faces[i as usize].0 * 3..end(i) * 3).collect()
 }
 
 #[cfg(test)]
@@ -1060,5 +1176,15 @@ mod tests {
         assert_eq!(far_to_near(&tris, vec4(0., 0., 0., 1.)), [6, 7, 8, 3, 4, 5, 0, 1, 2]);
         assert_eq!(far_to_near(&tris, vec4(-50., 0., 0., 1.)), [6, 7, 8, 0, 1, 2, 3, 4, 5]);
         assert_eq!(far_to_near(&tris, vec4(-1., 0., 0., 0.)), [6, 7, 8, 0, 1, 2, 3, 4, 5]);
+
+        // The halves of a long wall stay together although something stands beside one of them.
+        let mut tris = vec![];
+        for p in [[[0., 0., 0.], [9., 0., 0.], [9., 0., 1.]], [[0., 0., 0.], [9., 0., 1.], [0., 0., 1.]], [[4., 1., 0.], [5., 1., 0.], [5., 1., 1.0f32]]] {
+            for v in p {
+                tris.extend(v.map(f32::to_bits));
+                tris.extend([0; TRI_WORDS - 3]);
+            }
+        }
+        assert_eq!(far_to_near(&tris, vec4(0., 3., 0., 1.)), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
     }
 }

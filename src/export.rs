@@ -2,18 +2,24 @@
 //! its own; this one holds what they share.
 
 pub mod dae;
+pub mod drawing;
 pub mod dxf;
 pub mod glb;
+mod hidden;
 pub mod obj;
+pub mod pdf;
+pub mod stamp;
 pub mod stl;
+pub mod svg;
 
 use crate::doc::{Node, Tree};
 use crate::frame::{mirrored, normal_matrix};
 use crate::look::Rgb;
-use crate::material::{Id, Materials, Paint, Texture, Uv};
+use crate::material::{Id, Materials, Paint, Paints, Texture, Uv};
 use crate::model::{Face, Model};
+use crate::quick::Map;
 use glam::{DAffine3, DVec2, DVec3};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// A written document: its own content and the pictures that go beside it.
 pub struct Files {
@@ -95,6 +101,12 @@ fn unique(stem: &str, taken: impl Fn(&str) -> bool) -> String {
     std::iter::once(stem.to_owned()).chain((2..).map(|k| format!("{stem}_{k}"))).find(|n| !taken(n)).unwrap_or_default()
 }
 
+/// The sides of a face to write: one that stands for both, which every format knows, or each
+/// by itself where they look different. Tells how a side is painted and whether it is the back.
+pub fn sides(p: Paints) -> impl Iterator<Item = (Option<Paint>, bool)> {
+    std::iter::once((p.front, false)).chain((p.back != p.front && p.back.is_some()).then_some((p.back, true)))
+}
+
 /// A face's triangles, wound around its outward normal once `flip` tells that it is placed mirrored.
 pub fn triangles(m: &Model, f: &Face, flip: bool) -> Vec<[u32; 3]> {
     let mut t = m.triangles(f);
@@ -114,23 +126,13 @@ pub fn convex(m: &Model, f: &Face) -> bool {
     })
 }
 
-/// Normals at corners of faces beside soft edges, by face and vertex. The others have the face's own.
-pub fn smooth_normals(m: &Model) -> HashMap<(u32, u32), DVec3> {
-    let mut out: HashMap<(u32, u32), DVec3> = HashMap::new();
+/// See `Model::smooth_normals`.
+pub fn smooth_normals(m: &Model) -> Map<(u32, u32), DVec3> {
     if !m.edges().any(|(_, e)| e.soft) {
-        return out;
+        return Map::default();
     }
-    for (e, fs) in m.edge_faces() {
-        let (Some(e), &[f, g]) = (m.edge(e).filter(|e| e.soft), &fs[..]) else { continue };
-        let [nf, ng] = [f, g].map(|x| m.face(x).unwrap().n);
-        for (x, nx, ny) in [(f, nf, ng), (g, ng, nf)] {
-            for v in [e.a, e.b] {
-                *out.entry((x, v)).or_insert(nx) += ny * nx.dot(ny).signum();
-            }
-        }
-    }
-    out.iter_mut().for_each(|(k, n)| *n = n.normalize_or(m.face(k.0).unwrap().n));
-    out
+    let sides = m.edge_faces();
+    m.smooth_normals(|i, e| sides.sides(i, e), |n| n)
 }
 
 /// Where the corners of a face lie on its picture, one copy of which is 1 × 1.
@@ -143,8 +145,8 @@ pub fn places(f: &Face, p: Option<Paint>, t: &Texture) -> impl Fn(DVec3) -> DVec
 /// Visible edges, as pairs of vertices. Of those beside faces, only when `all`.
 pub fn lines(n: &Node, all: bool) -> Vec<[u32; 2]> {
     let m = n.model;
-    let used: HashSet<u32> = if all { HashSet::new() } else { m.edge_faces().into_keys().collect() };
-    m.edges().filter(|(i, e)| n.draws(e) && !used.contains(i)).map(|(_, e)| [e.a, e.b]).collect()
+    let used = m.edge_faces();
+    m.edges().filter(|(i, e)| n.draws(e) && (all || used.count(*i) == 0)).map(|(_, e)| [e.a, e.b]).collect()
 }
 
 /// Visits every node where it appears in the world, with the name of the outermost group around it.
@@ -176,6 +178,13 @@ pub fn world_triangles(t: &Tree) -> Vec<(DVec3, [DVec3; 3])> {
     out
 }
 
+/// A picture of four bytes per pixel as a PNG file.
+pub fn png(size: [u32; 2], px: &[u8]) -> Option<Vec<u8>> {
+    let mut out = std::io::Cursor::new(vec![]);
+    image::RgbaImage::from_raw(size[0], size[1], px.to_vec())?.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
 /// sRGB to linear light, 0 to 1.
 pub fn linear(c: u8) -> f64 {
     let c = c as f64 / 255.0;
@@ -190,6 +199,7 @@ pub fn encoded(l: f64) -> u8 {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use std::collections::HashSet;
     use crate::doc::{Doc, Inst};
     use crate::material::{Material, stock};
     use glam::{DQuat, dvec3};

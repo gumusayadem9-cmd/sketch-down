@@ -212,6 +212,9 @@ impl App {
         self.label(p, e.pos + vec2(20.0, 26.0), text);
     }
     pub fn label(&self, p: &Painter, at: Pos2, text: &str) {
+        if text.is_empty() {
+            return;
+        }
         let g = p.layout_no_wrap(text.into(), egui::FontId::proportional(13.0), Color32::WHITE);
         let r = Rect::from_min_size(at, g.size()).expand2(vec2(6.0, 3.0));
         p.rect_filled(r, 4.0, Color32::from_rgba_unmultiplied(30, 34, 42, 215));

@@ -132,7 +132,9 @@ impl Tool for Freehand {
         }
         s.pts.push(end);
         s.pts.dedup_by(|a, b| a.distance(*b) < 1e-4);
-        if s.pts.len() < 2 || !e.dragged {
+        // A closed curve ends where it began, which does not count as a drag.
+        let enough = if closed { s.pts.len() > 3 } else { s.pts.len() > 1 && e.dragged };
+        if !enough {
             return;
         }
         let f = app.frame();

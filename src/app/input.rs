@@ -65,7 +65,8 @@ impl App {
         }
         for (k, by) in [(Key::Plus, 1), (Key::Equals, 1), (Key::Minus, -1)] {
             // Tools without segments leave these to egui, which scales the interface.
-            let pressed = ctx.input(|i| i.modifiers.command && i.key_pressed(k));
+            let hits = |e: &egui::Event| matches!(e, egui::Event::Key { key, pressed: true, modifiers, .. } if *key == k && modifiers.command);
+            let pressed = ctx.input(|i| i.events.iter().any(hits));
             if pressed && self.change_segments(by) {
                 ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
                 // Ctrl was not meant for the tool after all.

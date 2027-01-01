@@ -347,9 +347,7 @@ fn freehand_curves() {
         app.pointer_down(&e);
         (1..=n).for_each(|i| app.hover(at(i)));
         let e = app.at(at(n));
-        let e = tools::Pointer { dragged: true, ..e };
-        app.with_tool(|t, app| t.release(app, &e));
-        app.press = None;
+        app.pointer_up(e, 1);
     };
     draw(&mut app, 40);
     let (n, faces) = counts(&app);
@@ -364,6 +362,16 @@ fn freehand_curves() {
     app.measure("3s", at(3));
     assert_eq!((counts(&app), app.undo.len()), ((3, 1), 1));
     app.step(true);
+    // Scribbling on the spot, or a mere click, draws nothing.
+    let e = app.at(at(0));
+    app.pointer_down(&e);
+    for d in [5., -5., 5., -5., 5., -5., 5., 0.] {
+        let e = app.pointer(e.pos + eframe::egui::vec2(d, 0.), Modifiers::NONE);
+        app.pointer_moved(&e);
+    }
+    app.pointer_up(e, 1);
+    draw(&mut app, 0);
+    assert_eq!(counts(&app), (0, 0));
     draw(&mut app, 20);
     assert_eq!(counts(&app).1, 0);
     assert!(app.doc.model.verts().any(|(_, p)| p.distance(at(0)) < 1e-6));
@@ -668,4 +676,14 @@ fn extruding_inside() {
     app.click(dvec3(2., 0., 2.));
     app.exit_group();
     near(app.doc.insts[0].xf.matrix3.determinant().abs(), DAffine3::from_scale(dvec3(0.5, 1., 1.5)).matrix3.determinant());
+}
+
+#[test]
+fn an_edge_dropped_on_the_ground() {
+    let mut app = cube();
+    app.keys_typed("m");
+    app.click(dvec3(0.9, 0., 2.));
+    app.measure("<0;0.9;-2>", dvec3(0.9, 1., 2.));
+    assert_eq!(counts(&app), (9, 5));
+    near(app.doc.model.volume().unwrap(), 2.2);
 }

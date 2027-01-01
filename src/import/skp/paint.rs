@@ -219,7 +219,8 @@ mod tests {
         // In perspective it is right at corners at least.
         let t = [1.0, 0.0, 0.01, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
         let (uv, exact) = lie(Some(&t), DVec3::Z, &square());
-        assert!(!exact && uv.unwrap().at(DVec3::ZERO).length() < 1e-9);
+        let side = 1.0 / INCH;
+        assert!(!exact && uv.unwrap().at(DVec3::X).distance(DVec2::X / (1.0 - 0.01 * side)) < 1e-9);
     }
 
     #[test]

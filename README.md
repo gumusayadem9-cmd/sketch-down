@@ -55,6 +55,9 @@ Araç çubuğunda ayrıca merkezden ve üç noktadan yay, dilim, çokgen, serbes
   resmin gerçek boyutu. Sağ tık → Doku → Konumlandır: iğnelerle taşı, döndür, boyutlandır.
 - **Dosyalar:** `.skd` (JSON) kaydeder. COLLADA, OBJ, glTF (`.glb`), STL ve DXF açar ve yazar; görünümü istenen boyda PNG
   olarak, istenirse saydam arka planla kaydeder. Dosyalar pencereye sürüklenebilir.
+- **SketchUp dosyaları:** `.skp` (sürüm 3 ve sonrası) Dosya → Aç ile yeni belge, İçe aktar ile bir grup olarak gelir: gruplar,
+  bileşenler, malzemeler ve dokular, etiketler, sahneler, kesit düzlemleri, kılavuzlar, ölçüler, metinler. Açınca nelerin
+  alınamadığı listelenir; 2020 ve öncesinin dosyalarında bazı parçalar belirtisiz eksik kalabilir. `.skp` yazılmaz.
   Kaydedilmemiş çalışmanın iki dakikada bir kopyası alınır, program çökerse sonraki açılışta önerilir.
 - **Yüzeyleri kesiştir:** sağ tık → modelle, yalnızca seçimle ya da içinde bulunulan grupla; yüzeylerin buluştuğu
   yerlere kenar çizer, hiçbir şey silmez.
@@ -106,7 +109,8 @@ cargo test --release -- --ignored --nocapture speed   # hız ölçümü
 
 ## Henüz yok
 
-`.skp` içe aktarma.
+`.skp` dosyası yazma. Okurken alınmayanlar: çap ve yarıçap ölçüleri, serbest 3B çizgiler, dinamik bileşenlerin
+kuralları; perspektifle gerilmiş dokular yaklaşık gelir, TIFF, TGA ve GIF dokuların yalnızca rengi kalır.
 
 ---
 

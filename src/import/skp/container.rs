@@ -92,6 +92,10 @@ pub struct Extra {
     pub folders: Vec<Folder>,
     /// Lasting numbers of the locked groups and components.
     pub locked: HashSet<i64>,
+    /// How many dimensions of circles and lines that bend but cannot be modelled on there are.
+    pub notes: usize,
+    /// The model is not made of records to its end, and the parser stops where they break off.
+    pub torn: bool,
 }
 
 // Records are a number of two bytes, a length of four and the content, which may be records.
@@ -100,6 +104,8 @@ const FOLDER_NAME: u16 = 0x3e81;
 const FOLDER_OFF: u16 = 0x3e82;
 const FOLDER_FOLDERS: u16 = 0x3e83;
 const FOLDER_TAGS: u16 = 0x3e84;
+const LOOSE_LINE: u16 = 0x4844;
+const ROUND_DIMENSION: u16 = 0x4c2c;
 const PLACED: u16 = 0x1964;
 const DRAWN: u16 = 0x07d0;
 const DRAWN_FLAGS: u16 = 0x07d3;
@@ -143,8 +149,11 @@ pub fn extra(data: &[u8]) -> Extra {
         let zip = ZipArchive::new(&data[at..]).ok()?;
         zip.extract(zip.locate(b"model.dat")?).ok()
     });
-    if let Some(top) = model.as_deref().and_then(records) {
-        walk(&top, 0, &mut out);
+    if let Some(model) = model {
+        match records(&model) {
+            Some(top) => walk(&top, 0, &mut out),
+            None => out.torn = true,
+        }
     }
     out
 }
@@ -155,6 +164,7 @@ fn walk(list: &[(u16, &[u8])], depth: usize, out: &mut Extra) {
                 folder(body, None, depth, &mut out.folders);
                 continue;
             }
+            LOOSE_LINE | ROUND_DIMENSION => out.notes += 1,
             PLACED => out.locked.extend(locked(body)),
             _ => {}
         }
@@ -244,12 +254,12 @@ mod tests {
         let outer = [record(FOLDER_NAME, b"A"), record(FOLDER_FOLDERS, &record(FOLDER, &inner)), record(FOLDER_TAGS, &[1, 5, 1, 6]), record(FOLDER_OFF, &[1])].concat();
         let all = [record(FOLDER_NAME, b""), record(FOLDER_FOLDERS, &record(FOLDER, &outer))].concat();
         let placed = |n, flags| record(PLACED, &record(DRAWN, &[id(n), record(DRAWN_FLAGS, &[flags])].concat()));
-        let data = record(1, &[record(2, &record(FOLDER, &all)), placed(7, 0x26), placed(8, 6), record(3, &[1, 2, 3])].concat());
+        let data = record(1, &[record(2, &record(FOLDER, &all)), placed(7, 0x26), placed(8, 6), record(3, &[1, 2, 3]), record(LOOSE_LINE, &[0])].concat());
         let mut x = Extra::default();
         walk(&records(&data).unwrap(), 0, &mut x);
         let f = |name: &str, tags: &[i64]| Folder { name: name.into(), visible: false, tags: tags.into() };
         assert_eq!(x.folders, [f("A", &[5, 6]), f("A / İç", &[4 + 19 * 256])]);
-        assert_eq!(x.locked, HashSet::from([256 + 7]));
+        assert_eq!((x.locked, x.notes), (HashSet::from([256 + 7]), 1));
         // Cut short at any place, it is nothing at all.
         assert!((1..data.len()).all(|n| records(&data[..n]).is_none()));
         assert!(numbers(&[9, 1]).is_empty() && numbers(&[0, 1]).is_empty());

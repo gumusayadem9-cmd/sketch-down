@@ -91,13 +91,14 @@ impl App {
     }
     fn skp_loss(&self, l: Loss) -> &'static str {
         let (tr, en) = match l {
+            Loss::Torn => ("dosya bozuk: bozuk yerden sonrası eksik", "file is damaged: what comes after that place is missing"),
             Loss::Unread => ("sahnedeki nesne okunamadı", "thing in the scene that could not be read"),
             Loss::Faces => ("bozuk yüzey", "damaged face"),
             Loss::Edges => ("bozuk kenar", "damaged edge"),
             Loss::Missing => ("içeriği dosyada olmayan grup", "group whose content is not in the file"),
             Loss::Nested => ("kendini içeren ya da çok derin iç içe grup", "group within itself or nested too deeply"),
             Loss::Flat => ("sıfıra ölçeklenmiş grup", "group scaled to nothing"),
-            Loss::Notes => ("kılavuz, ölçü ya da yazı", "guide, dimension or text"),
+            Loss::Notes => ("kılavuz, çap/yarıçap ölçüsü, serbest çizgi ya da yazı", "guide, dimension of a circle, loose polyline or text"),
             Loss::Materials => ("malzeme yalnızca renk oldu (çok fazla malzeme)", "material became a plain colour (too many of them)"),
             Loss::Textures => ("malzemenin resmi okunamadı, rengi kaldı", "picture of a material could not be read, its colour stays"),
             Loss::Warped => ("yüzeyde perspektifli ya da yansıtılmış doku yaklaşık", "face with a picture in perspective or projected, which is approximate"),

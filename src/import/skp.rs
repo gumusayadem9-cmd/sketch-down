@@ -33,6 +33,8 @@ const NOTE_EFFORT: u64 = 100_000_000;
 /// Something in the file that did not come along, or not as it was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Loss {
+    /// The file is damaged, and what comes after that is missing.
+    Torn,
     /// Things in the scene that could not be read.
     Unread,
     Faces,
@@ -119,13 +121,13 @@ pub fn read(data: Vec<u8>, tell: impl Fn(f32) + Send + Sync + Clone + 'static) -
     Ok((doc, report))
 }
 
-fn convert(m: &SkpModel, version: u32, extra: container::Extra, tell: &dyn Fn(f32)) -> Result<(Doc, Report), Trouble> {
+fn convert(m: &SkpModel, version: u32, mut extra: container::Extra, tell: &dyn Fn(f32)) -> Result<(Doc, Report), Trouble> {
     // Versions are numbered by the year since 2013.
     let version = if version >= 13 { 2000 + version } else { version };
     let old = version <= LAST_OLD;
     let mut b = build::Builder::new(m, old);
     let tags = tags(m, &extra, &mut b);
-    b.locked = extra.locked;
+    b.locked = std::mem::take(&mut extra.locked);
     b.wanted = m.pages.iter().flat_map(|p| &p.hidden_entity_ids).copied().collect();
     if let Some(c) = &m.camera {
         b.screen = views::screen(c);
@@ -135,6 +137,8 @@ fn convert(m: &SkpModel, version: u32, extra: container::Extra, tell: &dyn Fn(f3
     let mut report = std::mem::take(&mut b.report);
     report.version = version;
     report.add(Loss::Unread, m.unread_root_entities);
+    report.add(Loss::Notes, extra.notes);
+    report.add(Loss::Torn, extra.torn as usize);
     report.add(Loss::Dynamic, m.definitions.values().filter(|d| d.parsed_dictionaries.contains_key("dynamic_attributes")).count());
     let planes: usize = b.parts.iter().map(|p| p.sections.list.len()).sum();
     if old {
@@ -156,7 +160,7 @@ fn convert(m: &SkpModel, version: u32, extra: container::Extra, tell: &dyn Fn(f3
     views::add(&mut doc, m, &b, version, &mut report);
     doc.attach_notes(NOTE_EFFORT);
     if doc.is_empty() && doc.sections.is_empty() {
-        return Err(Trouble::Empty);
+        return Err(if extra.torn { Trouble::Damaged } else { Trouble::Empty });
     }
     Ok((doc, report))
 }

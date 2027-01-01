@@ -269,7 +269,7 @@ impl Doc {
         self.defs[def].component
     }
     /// Geometry of a definition, taking the checked-out copy when it is active.
-    fn parts(&self, def: usize) -> (&Model, &[Inst]) {
+    pub fn parts(&self, def: usize) -> (&Model, &[Inst]) {
         if def == self.active() {
             (&self.model, &self.insts)
         } else {

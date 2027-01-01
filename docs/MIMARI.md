@@ -11,6 +11,8 @@
 | `src/material.rs`, `material/` | `Paint` (renk ya da malzeme + resmin yeri `Uv`), `Material`, denetlenerek açılan `Picture`, hazır malzemeler (`stock.rs`). |
 | `src/export.rs`, `export/` | Her biçim bir dosya: `write(&Tree, …)`. Ortak parçalar (`Coats`, üçgenler, düz normaller) `export.rs` içinde. |
 | `src/import.rs`, `import/` | Her biçim bir okuyucu: bayt → `Raw`. `build.rs` ondan belge kurar: kaynaştırma, yön, düzlem birleştirme. |
+| `src/import/skp.rs`, `skp/` | SketchUp dosyaları, `openskp` ayrıştırıcısıyla ayrı süreçte: `worker.rs` süreç ve iletileri, `container.rs` ayrıştırıcının çevresindeki onarım ve denetimler, `build.rs`, `paint.rs`, `views.rs` belgeye çevirme. |
+| `src/doc/whole.rs` | `Whole`: geometrisi, notları, kesitleri, etiketleriyle hazır tanımlardan belge; başka belgeye katılanın etiketleri ve notları. |
 | `src/model/build.rs`, `skin.rs` | Hazır köşe/kenar/yüzeylerden `Model`; resimlerin yüzeyle birlikte hareketi. |
 | `src/gl/shot.rs` | Görünümün istenen boyda resmi. |
 | `src/doc/intersect.rs`, `solids.rs`, `inspect.rs` | Yüzeyleri kesiştirme, gruplar üzerinde katı işlemleri, katı denetimi. |
@@ -52,6 +54,7 @@
 | `src/app/tools/entry.rs` | Yazılan diziler (`5x`, `/5`), açılar ve oranlar. |
 | `src/app/files.rs`, `recovery.rs` | Açma, kaydetme, son açılanlar; kaydedilmemiş çalışmanın kopyası ve çökmeden sonra kurtarma. |
 | `src/app/exports.rs`, `imports.rs` | Dışa ve içe aktarma menüleri, pencereleri; sürüklenip bırakılan dosyalar. |
+| `src/app/sketchup.rs` | `.skp` açma ve içe aktarma, sonundaki döküm. |
 | `src/app/materials.rs`, `tools/skin.rs` | Malzeme seçme ve değiştirme; iğnelerle doku yerleştirme. |
 | `src/app/history.rs` | Belge değişikliği, geri alma, son değeri yeniden yazma. |
 | `src/app/input.rs`, `viewport.rs` | Klavye ve fare akışı; 3B görünüm ve çizim yardımcıları. |
@@ -151,6 +154,19 @@ tuşlarıyla çakışmamalı; bunu bir test denetler. Kısayol `enabled` koşulu
   `import/tests.rs` içindeki bozuk dosya sınamasına bir örnek ekle; `FUZZ=5000 cargo test damaged` uzun sürer.
 - **Yazıcı** `Tree` üzerinde gezer; düğümler tanım başına birdir, renk mirası çözülmüştür. Gidiş dönüş sınaması aynı dosyada.
 - Kaydedilmemiş her değişiklik `App::unsaved_change` çağırmalı (`commit` bunu yapar); kurtarma kopyası buna bakar.
+
+## SketchUp dosyaları
+
+- Ayrıştırma programın kendisinin `--read-skp <dosya>` ile başlatılan kopyasında olur; `main` her şeyden önce
+  `worker::serve` çağırır. Süre, bellek (`Bounded` ayırıcısı, sınır yalnızca o süreçte) ve boyut sınırları `worker.rs` ve
+  `skp.rs` başındadır. Belge JSON olarak döner ve `Doc::from_json` denetiminden geçer; süreç çökse de program sürer.
+- Gelen her şey `Report` içinde sayılır, alınamayan ya da değişen `Loss` ile bildirilir; yeni bir `Loss` için
+  `app/sketchup.rs` içinde açıklaması gerekir.
+- Bir yüzün hangi yanının malzemesinin alınacağına yalnızca `Paints::face` karar verir.
+- `container.rs`, `openskp` 1.11'in yanlış okuduğu JPEG önizlemeli dosyaları onarır. Sürüm yükseltirken bu onarımın hâlâ
+  gerekip gerekmediğini ve `skp/tests.rs` sınamalarını denetle; sürüm bu yüzden `=` ile sabittir.
+- 2020 ve öncesinin dosyaları baştan sona sırayla okunur: okunamayan bir kayıt sonrasını kaybettirir ve bu her zaman
+  anlaşılamaz. Uyarı bu yüzden o dosyaların hepsinde görünür.
 
 ## Ölçüler, kılavuzlar, metinler
 

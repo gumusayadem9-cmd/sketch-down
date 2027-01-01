@@ -53,7 +53,7 @@ impl Model {
         let mut at: Vec<At> = self
             .faces()
             .map(|(id, f)| {
-                let (lo, hi) = self.reach(f);
+                let (lo, hi) = self.reach(&f.loops[..1]);
                 let mut corners = f.loops.iter().flatten();
                 let any = corners.clone().any(|v| held.contains(v) || met.contains(v));
                 let all = corners.all(|v| held.contains(v) && !met.contains(v));

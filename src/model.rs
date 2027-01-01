@@ -147,6 +147,10 @@ impl Model {
     pub fn faces(&self) -> impl Iterator<Item = (u32, &Face)> {
         self.faces.live()
     }
+    /// Upper bounds of the numbers of vertices, edges and faces.
+    pub fn slots(&self) -> (usize, usize, usize) {
+        (self.verts.len(), self.edges.len(), self.faces.len())
+    }
     pub fn is_empty(&self) -> bool {
         self.edges().next().is_none()
     }
@@ -166,9 +170,25 @@ impl Model {
     }
     /// Triangles as vertex ids, wound CCW around the face normal.
     pub fn triangles(&self, f: &Face) -> Vec<[u32; 3]> {
-        let l2 = self.loops2(f, &Basis::new(DVec3::ZERO, f.n));
+        let mut out = vec![];
+        self.each_triangle(f, |t| out.push(t));
+        out
+    }
+    /// Passes them on one by one.
+    pub fn each_triangle(&self, f: &Face, mut out: impl FnMut([u32; 3])) {
+        let b = Basis::new(DVec3::ZERO, f.n);
+        if let [l] = &f.loops[..]
+            && let 3 | 4 = l.len()
+        {
+            // Most faces, without putting anything on the heap.
+            let p = [0, 1, 2, l.len() - 1].map(|i| b.to2(self.v(l[i])));
+            if let Some(t) = simple(&p[..l.len()]) {
+                return t.iter().for_each(|t| out(t.map(|i| l[i])));
+            }
+        }
+        let l2 = self.loops2(f, &b);
         let ids: Vec<u32> = f.loops.iter().flatten().copied().collect();
-        triangulate(&l2).into_iter().map(|t| t.map(|i| ids[i])).collect()
+        triangulate(&l2).into_iter().for_each(|t| out(t.map(|i| ids[i])))
     }
     pub fn area(&self, f: &Face) -> f64 {
         f.loops.iter().map(|l| newell(&l.iter().map(|&v| self.v(v)).collect::<Vec<_>>()).dot(f.n) * 0.5).sum()
@@ -284,7 +304,7 @@ impl Model {
         let verts: Vec<u32> = self.verts().filter(|(_, p)| meets(*p, *p)).map(|x| x.0).collect();
         let edges = self.edges().filter(|(_, e)| meets(self.v(e.a), self.v(e.b))).map(|x| x.0).collect();
         let faces = self.faces().filter(|(_, f)| {
-            let b = self.reach(f);
+            let b = self.reach(&f.loops);
             meets(b.0, b.1)
         });
         let faces = faces.map(|x| x.0).collect();
@@ -293,9 +313,10 @@ impl Model {
         self.near = old;
         r
     }
-    /// Box around a face.
-    fn reach(&self, f: &Face) -> (DVec3, DVec3) {
-        f.loops[0].iter().map(|&v| self.v(v)).fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |b, p| (b.0.min(p), b.1.max(p)))
+    /// Box around contours. Those of holes need not lie within that of the outer one: moving
+    /// corners of a face about can leave them anywhere.
+    fn reach(&self, loops: &[Vec<u32>]) -> (DVec3, DVec3) {
+        loops.iter().flatten().map(|&v| self.v(v)).fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |b, p| (b.0.min(p), b.1.max(p)))
     }
     /// What an operation has gathered, if that covers a region.
     fn near(&self, lo: DVec3, hi: DVec3) -> Option<&Near> {
@@ -496,7 +517,7 @@ impl Model {
             .collect();
 
         let around = |l: &[Vec<DVec2>]| {
-            let (lo, hi) = l[0].iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |b, p| (b.0.min(*p), b.1.max(*p)));
+            let (lo, hi) = l.iter().flatten().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |b, p| (b.0.min(*p), b.1.max(*p)));
             (lo.extend(-EPS) - EPS, hi.extend(EPS) + EPS)
         };
         // In the same order as the lists themselves.

@@ -82,7 +82,7 @@ impl Model {
             Some(i) != but
                 && shell.contains(&i)
                 && ray.plane(&self.plane(f)).is_some_and(|t| {
-                    let (q, b) = (ray.at(t), self.reach(f));
+                    let (q, b) = (ray.at(t), self.reach(&f.loops));
                     t > EPS && q.cmpge(b.0 - EPS).all() && q.cmple(b.1 + EPS).all()
                 })
                 && self.hit(f, &ray).is_some()

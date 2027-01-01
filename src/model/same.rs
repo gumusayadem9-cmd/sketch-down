@@ -126,18 +126,37 @@ pub fn digest(m: &Model) -> (u64, u64) {
     (alike, hash(vec![serde_json::to_string(m).unwrap()]))
 }
 
-/// Prints what comes out, for comparing the output of two versions:
-/// `SEEDS=1000 cargo test --release -- --ignored --nocapture digests`
+/// Prints what comes out of random work, for comparing two versions of the kernel. Each step
+/// starts from a model written down by one of them, so that a difference stays in its step:
+/// `SEEDS=1000 STEPS=/tmp/steps cargo test --release -- --ignored --nocapture digests`, where
+/// the first run writes the file and the following ones read it.
 #[test]
 #[ignore = "prints"]
 fn digests() {
+    use std::io::{BufRead, Write};
+    let show = |name: &str, m: &mut Model, d: &mut Dice| {
+        let what = work(m, d);
+        let (a, b) = digest(m);
+        println!("{name} {a:x} {b:x} {} {what}", m.faces().count());
+    };
+    let path = std::env::var("STEPS").unwrap();
+    if let Ok(f) = std::fs::File::open(&path) {
+        for l in std::io::BufReader::new(f).lines() {
+            let l = l.unwrap();
+            let mut w = l.splitn(4, ' ');
+            let (seed, i, dice, m) = (w.next().unwrap(), w.next().unwrap(), w.next().unwrap(), w.next().unwrap());
+            let Ok(mut m) = Model::from_json(m) else { continue };
+            show(&format!("{seed} {i}"), &mut m, &mut Dice(dice.parse().unwrap()));
+        }
+        return;
+    }
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
     let n = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(200);
     for seed in 0..n {
         let (mut m, mut d) = (Model::default(), Dice(seed));
         for i in 0..25 {
-            let what = work(&mut m, &mut d);
-            let (a, b) = digest(&m);
-            println!("{seed} {i} {a:x} {b:x} {} {what}", m.faces().count());
+            writeln!(out, "{seed} {i} {} {}", d.0, serde_json::to_string(&m).unwrap()).unwrap();
+            show(&format!("{seed} {i}"), &mut m, &mut d);
         }
     }
 }

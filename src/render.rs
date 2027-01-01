@@ -8,6 +8,7 @@ use crate::geom::Plane;
 use crate::material::{Materials, Paint, Uv};
 use crate::model::{Face, Model};
 use crate::note::{Note, What};
+use crate::quick::{Map, Marks};
 use crate::section::{SectionLook, Shown, hides};
 use glam::{DAffine3, DVec2, DVec3, Vec3};
 use std::collections::{HashMap, HashSet};
@@ -158,14 +159,15 @@ impl LineLook {
 /// Appends start, end, rgba, width, and two times four shorts: a normal with the number of
 /// faces, and the other normal with the flags (1 soft, 2 curve, 4 faded, 8 dotted).
 pub fn line(out: &mut Vec<u32>, a: DVec3, b: DVec3, l: LineLook) {
-    push3(out, a.as_vec3());
-    push3(out, b.as_vec3());
-    out.extend([rgba(l.color), l.width.to_bits()]);
+    let (a, b) = (a.as_vec3(), b.as_vec3());
+    let [a0, a1, a2, b0, b1, b2, width] = [a.x, a.y, a.z, b.x, b.y, b.z, l.width].map(f32::to_bits);
     let flags = l.soft as i16 | (l.curve as i16) << 1 | (l.faded as i16) << 2 | (l.dotted as i16) << 3;
-    for (n, w) in [(l.normals[0], l.faces.min(3) as i16), (l.normals[1], flags)] {
+    let side = |n: Vec3, w: i16| {
         let [x, y, z] = n.to_array().map(|c| (c * 32767.0) as i16);
-        out.extend(shorts([x, y, z, w]));
-    }
+        shorts([x, y, z, w])
+    };
+    let ([n0, n1], [n2, n3]) = (side(l.normals[0], l.faces.min(3) as i16), side(l.normals[1], flags));
+    out.extend_from_slice(&[a0, a1, a2, b0, b1, b2, rgba(l.color), width, n0, n1, n2, n3]);
 }
 
 /// The faces beside each edge. Laid out in arrays, since it is rebuilt on every change.
@@ -266,22 +268,28 @@ impl Scene {
         let on = |tag: u32| tag == 0 || !off.contains(&tag);
         let shown = |e: &crate::model::Edge| (show_hidden || e.visible()) && on(e.tag);
         let tag_colors = s.tag_colors.take();
-        let mut seen: HashSet<u32> = HashSet::new();
-        if m.edges().any(|(_, e)| !shown(e)) {
-            seen.extend(m.edges().filter(|(_, e)| shown(e)).flat_map(|(_, e)| [e.a, e.b]));
-        } else {
-            seen.extend(m.verts().map(|v| v.0));
-        }
+        let slots = m.slots();
+        // None when all of them are.
+        let seen = m.edges().any(|(_, e)| !shown(e)).then(|| {
+            let mut seen = Marks::none(slots.0);
+            m.edges().filter(|(_, e)| shown(e)).for_each(|(_, e)| _ = (seen.insert(e.a), seen.insert(e.b)));
+            seen
+        });
         // Geometry hidden by its tag does not count for the extents, other hidden geometry does.
-        let mut gone: HashSet<u32> = HashSet::new();
+        let mut gone = Marks::default();
         if !off.is_empty() {
-            gone.extend(m.edges().filter(|(_, e)| !on(e.tag)).flat_map(|(_, e)| [e.a, e.b]));
-            m.edges().filter(|(_, e)| on(e.tag)).for_each(|(_, e)| _ = (gone.remove(&e.a), gone.remove(&e.b)));
+            gone = Marks::none(slots.0);
+            m.edges().filter(|(_, e)| !on(e.tag)).for_each(|(_, e)| _ = (gone.insert(e.a), gone.insert(e.b)));
+            m.edges().filter(|(_, e)| on(e.tag)).for_each(|(_, e)| _ = (gone.remove(e.a), gone.remove(e.b)));
+        }
+        match owner {
+            Some(_) => s.verts.reserve(slots.0),
+            None => s.own_verts.reserve(slots.0),
         }
         for (i, p) in m.verts().filter(|v| !gone.contains(&v.0)) {
             let p = xf.transform_point3(p);
             s.bounds = Some(s.bounds.map_or((p, p), |(l, h)| (l.min(p), h.max(p))));
-            if !seen.contains(&i) {
+            if seen.as_ref().is_some_and(|s| !s.contains(&i)) {
                 continue;
             }
             match owner {
@@ -292,7 +300,7 @@ impl Scene {
         let soft = m.edges().any(|(_, e)| e.soft);
         let sides = (soft || s.outlines).then(|| Sides::new(m));
         // Average normals across soft edges.
-        let mut smooth: HashMap<(u32, u32), DVec3> = HashMap::new();
+        let mut smooth: Map<(u32, u32), DVec3> = Map::default();
         if let (true, Some(sides)) = (soft, &sides) {
             for (_, e) in m.edges().filter(|(_, e)| e.soft) {
                 let mut fs = sides.of(e.a, e.b).map(|x| x.0);
@@ -306,6 +314,9 @@ impl Scene {
                 }
             }
         }
+        // Most faces have four corners.
+        s.pick.reserve(slots.2 * 2);
+        s.tris.reserve(slots.2 * 6 * TRI_WORDS);
         for (i, f) in m.faces() {
             let picked = owner.is_none() && sel.contains(&Item::Face(i));
             // Of hidden faces only the outline is shown, and the face itself while it is selected.
@@ -329,22 +340,34 @@ impl Scene {
                 }
             }
             let flat = normal(f.n);
-            for mut t in m.triangles(f) {
+            let paint = [rgba(c), (flags as f32).to_bits()];
+            m.each_triangle(f, |mut t| {
                 if flip {
                     t.swap(1, 2);
                 }
-                s.pick.push((owner.unwrap_or(Item::Face(i)), t.map(at)));
+                let corners = t.map(at);
+                s.pick.push((owner.unwrap_or(Item::Face(i)), corners));
                 if ghost && !picked {
-                    continue;
+                    return;
                 }
                 let out = if clear { &mut s.clear } else { &mut s.tris };
-                for v in t {
-                    push3(out, at(v).as_vec3());
-                    push3(out, smooth.get(&(i, v)).map_or(flat, |n| n.normalize_or(flat)).as_vec3());
+                for (v, p) in t.into_iter().zip(corners) {
+                    let smooth = if smooth.is_empty() { None } else { smooth.get(&(i, v)) };
+                    let n = smooth.map_or(flat, |n| n.normalize_or(flat)).as_vec3();
                     let uv = skin.as_ref().map_or(DVec2::ZERO, |k| k.1(m.v(v))).as_vec2();
-                    out.extend([rgba(c), (flags as f32).to_bits(), uv.x.to_bits(), uv.y.to_bits()]);
+                    let p = p.as_vec3();
+                    let [x, y, z, nx, ny, nz, u, v] = [p.x, p.y, p.z, n.x, n.y, n.z, uv.x, uv.y].map(f32::to_bits);
+                    out.extend_from_slice(&[x, y, z, nx, ny, nz, paint[0], paint[1], u, v]);
                 }
+            });
+        }
+        s.lines.reserve(slots.1 * LINE_WORDS);
+        match owner {
+            Some(_) => {
+                s.edges.reserve(slots.1);
+                s.curves.reserve(slots.1);
             }
+            None => s.own_edges.reserve(slots.1),
         }
         let first_curve = s.next_curve;
         for (i, e) in m.edges().filter(|(_, e)| on(e.tag)) {

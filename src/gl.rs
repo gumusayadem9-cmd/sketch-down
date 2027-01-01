@@ -10,6 +10,7 @@ use crate::render::{LINE_WORDS, LineLook, Scene, TRI_WORDS, line};
 use eframe::glow::{self, HasContext};
 use glam::{DMat4, DVec3, Mat4, Vec3, Vec4};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 /// Per-frame parameters, detached from the app so the paint callback can own them.
@@ -99,6 +100,8 @@ struct Stream {
     vao: glow::VertexArray,
     vbo: glow::Buffer,
     count: i32,
+    /// How many words there is room for.
+    room: usize,
 }
 
 struct Layer {
@@ -448,7 +451,7 @@ unsafe fn stream(gl: &glow::Context, lines: bool) -> Result<Stream, String> {
         }
         debug_assert_eq!(at, stride);
         gl.bind_vertex_array(None);
-        Ok(Stream { vao, vbo, count: 0 })
+        Ok(Stream { vao, vbo, count: 0, room: 0 })
     }
 }
 
@@ -461,6 +464,17 @@ unsafe fn upload(gl: &glow::Context, s: &mut Stream, data: &[u32], words: usize)
     unsafe {
         gl.bind_buffer(glow::ARRAY_BUFFER, Some(s.vbo));
         gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(data), glow::DYNAMIC_DRAW);
+        (s.count, s.room) = ((data.len() / words) as i32, data.len());
+    }
+}
+/// The same when only what lies in `changed` is not there yet.
+unsafe fn refresh(gl: &glow::Context, s: &mut Stream, data: &[u32], words: usize, changed: Option<Range<usize>>) {
+    unsafe {
+        let Some(r) = changed.filter(|_| data.len() <= s.room) else { return upload(gl, s, data, words) };
+        if !r.is_empty() {
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(s.vbo));
+            gl.buffer_sub_data_u8_slice(glow::ARRAY_BUFFER, r.start as i32 * 4, bytes(&data[r]));
+        }
         s.count = (data.len() / words) as i32;
     }
 }
@@ -575,8 +589,9 @@ impl Renderer {
         unsafe {
             for (l, scene) in self.layers.iter_mut().zip(scenes) {
                 if l.rev != scene.rev {
-                    upload(gl, &mut l.tris, &scene.tris, TRI_WORDS);
-                    upload(gl, &mut l.lines, &scene.lines, LINE_WORDS);
+                    let [tris, lines] = scene.changed(l.rev).map_or([None, None], |c| c.map(Some));
+                    refresh(gl, &mut l.tris, &scene.tris, TRI_WORDS, tris);
+                    refresh(gl, &mut l.lines, &scene.lines, LINE_WORDS, lines);
                     (l.rev, l.clear) = (scene.rev, !scene.clear.is_empty());
                 }
             }

@@ -9,16 +9,18 @@ const UNDO_BYTES: usize = 256 << 20;
 
 impl App {
     /// Records a change that has already been made; `before` is the state to go back to.
-    pub fn commit(&mut self, before: Doc) {
+    pub fn commit(&mut self, mut before: Doc) {
+        before.model.forget();
         self.undo.push(before);
         self.doc.relink();
         self.doc.model.group_curves();
         self.infer.release_down();
         self.redo.clear();
         self.retypable = false;
-        let mut total = 0;
+        let (mut total, mut next) = (0, &self.doc);
         let keep = self.undo.iter().rev().take_while(|m| {
-            total += m.bytes();
+            total += m.bytes_beside(next);
+            next = m;
             total <= UNDO_BYTES
         });
         let drop = self.undo.len() - keep.count().max(1);

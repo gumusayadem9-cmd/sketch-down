@@ -11,15 +11,38 @@ pub const ACTIVE: [u8; 4] = [255, 135, 0, 255];
 pub const IDLE: [u8; 4] = [112, 105, 97, 255];
 
 /// How long the streams of a scene are.
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct Ends {
-    tris: usize,
-    clear: usize,
-    lines: usize,
-    pick: usize,
-    verts: usize,
-    edges: usize,
+    pub tris: usize,
+    pub clear: usize,
+    pub lines: usize,
+    pub pick: usize,
+    pub verts: usize,
+    pub edges: usize,
     own_verts: usize,
     own_edges: usize,
+}
+
+impl Ends {
+    fn with(&self, o: &Self, f: impl Fn(usize, usize) -> usize) -> Self {
+        Self {
+            tris: f(self.tris, o.tris),
+            clear: f(self.clear, o.clear),
+            lines: f(self.lines, o.lines),
+            pick: f(self.pick, o.pick),
+            verts: f(self.verts, o.verts),
+            edges: f(self.edges, o.edges),
+            own_verts: f(self.own_verts, o.own_verts),
+            own_edges: f(self.own_edges, o.own_edges),
+        }
+    }
+    /// Counted from `from` on, and with `from` put before it.
+    pub fn after(&self, from: &Self) -> Self {
+        self.with(from, |a, b| a - b)
+    }
+    pub fn before(&self, from: &Self) -> Self {
+        self.with(from, |a, b| a + b)
+    }
 }
 
 /// What a plane leaves of a flat convex shape.
@@ -63,6 +86,19 @@ impl Scene {
             own_verts: self.own_verts.len(),
             own_edges: self.own_edges.len(),
         }
+    }
+
+    /// Takes away what came later.
+    pub(super) fn shorten(&mut self, to: &Ends) {
+        self.tris.truncate(to.tris);
+        self.clear.truncate(to.clear);
+        self.lines.truncate(to.lines);
+        self.pick.truncate(to.pick);
+        self.verts.truncate(to.verts);
+        self.edges.truncate(to.edges);
+        self.curves.truncate(to.edges);
+        self.own_verts.truncate(to.own_verts);
+        self.own_edges.truncate(to.own_edges);
     }
 
     /// Takes away what planes hide of everything added since `from`.

@@ -46,6 +46,11 @@ impl<T> Store<T> {
     fn slots(&self) -> impl Iterator<Item = &Option<T>> {
         self.blocks.iter().flat_map(|b| b.iter()).take(self.len)
     }
+    /// Size of what is not shared with another list, `more` being what a slot has on the heap.
+    pub fn bytes_beside(&self, other: &Self, more: usize) -> usize {
+        let shared = self.blocks.iter().zip(&other.blocks).filter(|(a, b)| Arc::ptr_eq(a, b)).count();
+        (self.blocks.len() - shared) * BLOCK * (size_of::<Option<T>>() + more) + self.blocks.len() * 8
+    }
     /// What is in use, with its number.
     pub fn live(&self) -> Live<'_, T> {
         Live { blocks: self.blocks.iter(), slots: [].iter(), at: 0 }

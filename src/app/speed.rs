@@ -65,17 +65,34 @@ fn showing(m: Model) -> App {
     app.rebuild();
     app
 }
+/// The same for dragging, without the steps that snapped to where things are already.
+fn drag(name: &str, n: usize, app: &mut App, to: impl Fn(usize) -> DVec3) {
+    let mut all: Vec<f64> = vec![];
+    for i in 0..n {
+        let t = Instant::now();
+        if step(app, to(i)) {
+            all.push(t.elapsed().as_secs_f64() * 1e3);
+        }
+    }
+    all.sort_by(f64::total_cmp);
+    assert!(all.len() > n / 4, "{name}: only {} steps", all.len());
+    println!("{name:<32} {:>9.3} ms", all[all.len() / 2]);
+    println!("{:<32} {:>9.3} ms", format!("{name}, slow"), all[all.len() * 9 / 10]);
+}
 /// What one movement of the mouse costs: finding what is there, the tool, and a new picture.
-fn step(app: &mut App, pos: Pos2) {
+fn step(app: &mut App, to: DVec3) -> bool {
+    let pos = at(app, to);
     let e = app.pointer(pos, Modifiers::NONE);
     app.pointer_moved(&e);
-    if app.stale {
+    let moved = app.stale;
+    if moved {
         app.rebuild();
     }
     black_box(app.gl_view(1.0));
+    moved
 }
-/// The top of one of the boxes in the middle, and the view near it, as one would work on it.
-const TOP: DVec3 = dvec3(60.5, 60.5, 1.0);
+/// The top of the last box, with nothing behind it to snap to, and the view near it.
+const TOP: DVec3 = dvec3(118.5, 118.5, 1.0);
 fn closer(app: &mut App) {
     app.camera.fit(TOP - 4.0, TOP + 4.0, 1.25);
     app.steady();
@@ -103,7 +120,7 @@ fn speed_drags() {
     let e = app.pointer(from, Modifiers::NONE);
     time("take hold of a face", || app.pointer_down(&e));
     assert!(app.tool().busy());
-    frames("drag push/pull", 40, |i| step(&mut app, from - vec2(0.0, 20.0 + i as f32 * 2.0)));
+    drag("drag push/pull", 40, &mut app, |i| TOP + DVec3::Z * (0.33 + i as f64 * 0.11));
     let e = app.pointer(from - vec2(0.0, 100.0), Modifiers::NONE);
     time("let go", || {
         app.pointer_down(&e);
@@ -121,16 +138,19 @@ fn speed_drags() {
             app.rebuild();
         }
         app.keys_typed("m");
-        let e = app.at(dvec3(if whole { 62.0 } else { 60.0 }, 60.0, 1.0));
+        let corner = TOP - dvec3(0.5, 0.5, 0.0);
+        let e = app.at(corner);
         time(&format!("{name}: start"), || app.pointer_down(&e));
         assert!(app.tool().busy());
-        frames(name, 20, |i| step(&mut app, e.pos - vec2(3.0, 20.0 + i as f32 * 2.0)));
-        let e = app.pointer(e.pos - vec2(3.0, 90.0), Modifiers::NONE);
+        app.lock_axis(2);
+        drag(name, 40, &mut app, |i| corner + DVec3::Z * (0.33 + i as f64 * 0.11));
+        let e = app.at(corner + DVec3::Z * 0.7);
         time(&format!("{name}: let go"), || {
             app.pointer_down(&e);
             app.rebuild();
         });
-        assert!(!app.tool().busy() && app.undo.len() == 1);
+        assert!(!app.tool().busy());
+        assert_eq!(app.undo.len(), 1);
     }
 
     let mut app = showing(m.clone());
@@ -140,8 +160,7 @@ fn speed_drags() {
     app.click(dvec3(62.0, 62.0, 0.0));
     app.click(dvec3(80.0, 62.0, 0.0));
     assert!(app.tool().busy());
-    let from = at(&app, dvec3(80.0, 62.0, 0.0));
-    frames("drag rotate, half", 20, |i| step(&mut app, from - vec2(0.0, 10.0 + i as f32 * 2.0)));
+    drag("drag rotate, half", 40, &mut app, |i| dvec3(80.0, 63.0 + i as f64 * 1.3, 0.0));
 
     let mut app = showing(m.clone());
     frames("turn the view", 40, |_| {
@@ -228,9 +247,9 @@ fn speed_instances() {
     });
     app.doc.enter(77);
     app.reframe();
-    let f = app.doc.model.faces().next().unwrap().0;
     frames("10,000 instances: edit one", 10, |_| {
-        app.edit(|m| _ = m.push_pull(f, 0.01));
+        let f = app.doc.model.faces().next().unwrap().0;
+        app.edit(|m| _ = m.push_pull(f, 0.01).unwrap());
         app.rebuild();
     });
     let text = app.doc.to_json().unwrap();

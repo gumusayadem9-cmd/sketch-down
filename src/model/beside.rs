@@ -96,6 +96,10 @@ impl Clone for Kept {
 }
 
 impl Model {
+    /// Drops what can be worked out again.
+    pub fn forget(&mut self) {
+        self.beside = Kept::default();
+    }
     /// Faces using each edge.
     pub fn edge_faces(&self) -> Arc<Beside> {
         let now = [self.edges.stamp(), self.faces.stamp()];

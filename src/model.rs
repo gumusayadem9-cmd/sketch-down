@@ -151,12 +151,18 @@ impl Model {
     pub fn slots(&self) -> (usize, usize, usize) {
         (self.verts.len(), self.edges.len(), self.faces.len())
     }
+    /// The same for models with the same contents, as long as one is a copy of the other.
+    pub fn stamps(&self) -> [u64; 3] {
+        [self.verts.stamp(), self.edges.stamp(), self.faces.stamp()]
+    }
     pub fn is_empty(&self) -> bool {
         self.edges().next().is_none()
     }
-    /// Rough heap size, used to bound the undo history.
-    pub fn bytes(&self) -> usize {
-        self.verts.len() * 32 + self.edges.len() * 48 + self.faces.len() * 240
+    /// Rough size of what it does not share with a copy of it that went its own way; bounds the undo history.
+    pub fn bytes_beside(&self, other: &Self) -> usize {
+        let index = if Arc::ptr_eq(&self.lookup, &other.lookup) { 0 } else { self.lookup.capacity() * 14 };
+        // Contours are two lists, one in the other.
+        self.verts.bytes_beside(&other.verts, 0) + self.edges.bytes_beside(&other.edges, 0) + self.faces.bytes_beside(&other.faces, 80) + index
     }
 
     pub fn plane(&self, f: &Face) -> Plane {

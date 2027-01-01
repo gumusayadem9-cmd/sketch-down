@@ -1,6 +1,7 @@
 //! What there is to draw and pick: the document flattened into world coordinates. `gl` draws it.
 
 pub mod cut;
+pub mod follow;
 
 use crate::doc::Look;
 use crate::frame::{mirrored, normal_matrix};
@@ -72,6 +73,9 @@ pub struct Scene {
     pub guides: Vec<(Item, DVec3, DVec3)>,
     /// Dimensions and texts, whose writing is added on the screen.
     pub signs: Vec<Sign>,
+    /// See `follow`.
+    pieces: follow::Pieces,
+    changed: follow::Changed,
 }
 
 /// A note that has writing.
@@ -216,7 +220,8 @@ impl Scene {
     }
 
     /// Adds a model placed by `xf`; `owner` is `None` for the active one, whose parts are individually pickable.
-    pub fn add(&mut self, m: &Model, xf: &DAffine3, owner: Option<Item>, sel: &HashSet<Item>) {
+    /// Returns its extents.
+    pub fn add(&mut self, m: &Model, xf: &DAffine3, owner: Option<Item>, sel: &HashSet<Item>) -> Option<(DVec3, DVec3)> {
         let s = self;
         let cuts = std::mem::take(&mut s.look.cuts);
         let from = s.ends();
@@ -246,9 +251,10 @@ impl Scene {
             Some(_) => s.verts.reserve(slots.0),
             None => s.own_verts.reserve(slots.0),
         }
+        let mut own: Option<(DVec3, DVec3)> = None;
         for (i, p) in m.verts().filter(|v| !gone.contains(&v.0)) {
             let p = xf.transform_point3(p);
-            s.bounds = Some(s.bounds.map_or((p, p), |(l, h)| (l.min(p), h.max(p))));
+            own = Some(own.map_or((p, p), |(l, h)| (l.min(p), h.max(p))));
             if seen.as_ref().is_some_and(|s| !s.contains(&i)) {
                 continue;
             }
@@ -256,6 +262,9 @@ impl Scene {
                 Some(o) => s.verts.push((o, p)),
                 None => s.own_verts.push((i, p)),
             }
+        }
+        if let Some((l, h)) = own {
+            s.bounds = Some(s.bounds.map_or((l, h), |(m, i)| (m.min(l), i.max(h))));
         }
         let soft = m.edges().any(|(_, e)| e.soft);
         let sides = (soft || s.outlines).then(|| m.edge_faces());
@@ -378,6 +387,7 @@ impl Scene {
         }
         s.look.cuts = cuts;
         (s.off, s.tag_colors) = (off, tag_colors);
+        own
     }
 
     /// Adds a note placed by `xf`, its anchors where they are now.

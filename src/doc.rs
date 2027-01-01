@@ -610,9 +610,10 @@ impl Doc {
     pub fn is_empty(&self) -> bool {
         self.model.is_empty() && self.insts.is_empty() && self.notes.is_empty()
     }
-    pub fn bytes(&self) -> usize {
+    /// Rough size of what it does not share with the version that came after it.
+    pub fn bytes_beside(&self, next: &Self) -> usize {
         let small = (self.insts.len() + self.sections.list.len()) * 128 + self.notes.len() * 320;
-        self.model.bytes() + small + self.defs.len() * 8 + 256
+        self.model.bytes_beside(&next.model) + small + self.defs.len() * 8 + 256
     }
 
     // ---- persistence --------------------------------------------------------------

@@ -1,7 +1,7 @@
 //! Collections for the numbers that parts of a model have.
 
 use glam::DVec3;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
 /// Far quicker than the standard hash, which guards against keys chosen to collide. Here
@@ -37,7 +37,6 @@ impl Hasher for Mix {
 }
 
 pub type Map<K, V> = HashMap<K, V, BuildHasherDefault<Mix>>;
-pub type Set<K> = HashSet<K, BuildHasherDefault<Mix>>;
 
 /// A set of numbers below some limit.
 #[derive(Clone, Debug, Default)]
@@ -67,9 +66,6 @@ impl Marks {
     /// In ascending order.
     pub fn iter(&self) -> impl Iterator<Item = u32> + '_ {
         self.0.iter().enumerate().filter(|x| *x.1).map(|x| x.0 as u32)
-    }
-    pub fn any(&self) -> bool {
-        self.0.contains(&true)
     }
 }
 

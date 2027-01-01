@@ -1,8 +1,6 @@
 name: Windows Build
 on:
   workflow_dispatch:
-  push:
-    branches: ['release/0.1.1', 'release/0.1.1-win*']
 
 permissions:
   contents: read
@@ -29,6 +27,8 @@ jobs:
           Copy-Item target/x86_64-pc-windows-msvc/release/sketch-down.exe target/release/
           $imports = & 'C:\Program Files\LLVM\bin\llvm-readobj.exe' --coff-imports target/release/sketch-down.exe
           if ($LASTEXITCODE -or ($imports -match 'Name: (VCRUNTIME|MSVCP|CONCRT)\d+')) { throw 'Check Windows runtime imports' }
+      - name: Collect licenses
+        run: python installer/notices.py --windows
       - name: Build Turkish installer and portable executable
         shell: pwsh
         run: |
@@ -52,5 +52,6 @@ jobs:
           path: |
             dist/*.exe
             dist/LICENSE.txt
+            dist/THIRD-PARTY.txt
           if-no-files-found: error
           retention-days: 14

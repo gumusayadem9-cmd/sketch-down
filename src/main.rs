@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(all(windows, feature = "bundled-mesa"))]
+mod windows_graphics;
 mod app;
 mod camera;
 mod doc;
@@ -50,6 +52,14 @@ fn main() -> eframe::Result {
     if import::skp::worker::serve(std::env::args_os().skip(1)) {
         return Ok(());
     }
+    #[cfg(all(windows, feature = "bundled-mesa"))]
+    return windows_graphics::launch();
+
+    #[cfg(not(all(windows, feature = "bundled-mesa")))]
+    desktop()
+}
+
+fn desktop() -> eframe::Result {
     let path = std::env::args_os().nth(1).map(std::path::PathBuf::from);
     let settings = Settings::load();
     match run(path.clone(), settings.clone(), 4) {

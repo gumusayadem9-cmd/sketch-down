@@ -11,28 +11,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Download and verify v0.1.0
-        shell: pwsh
+      - name: Download and verify Windows v0.1.1
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $files = @{
-            'SketchDown-Setup-x64.exe' = 'b5166cce4e544ab7228f44a8d10be2863da58b59775ffff5a714a3ede8ca9a02'
-            'SketchDown-Portable.exe' = '04221ceffb3d717eb31fff43577757f688ba3378d30184d91140203467a088ed'
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/v0.1.1" | ConvertFrom-Json
+          foreach ($name in 'SketchDown-Setup-x64.exe','SketchDown-Portable.exe') {
+            $asset = $release.assets | Where-Object name -EQ $name
+            Invoke-WebRequest $asset.browser_download_url -OutFile $name
+            if ("sha256:$((Get-FileHash $name).Hash)" -ne $asset.digest) { throw "SHA256 mismatch: $name" }
           }
-          foreach ($file in $files.Keys) {
-            Invoke-WebRequest "https://github.com/gumusayadem9-cmd/sketch-down/releases/download/v0.1.0/$file" -OutFile $file
-            if ((Get-FileHash $file).Hash -ne $files[$file]) { throw "SHA256 mismatch: $file" }
-          }
-      - name: Install without launching
-        id: install
-        run: |
-          $p = Start-Process .\SketchDown-Setup-x64.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LOG=install.log' -Wait -PassThru
-          if ($p.ExitCode -ne 0 -or !(Test-Path "$env:LOCALAPPDATA\Programs\SketchDown\SketchDown.exe")) { throw "Install failed: $($p.ExitCode)" }
-      - name: Load sample SKP in both executables
+      - name: Verify drawing windows and uninstallation
+        run: ./installer/test-windows.ps1 -Package .
+      - name: Import an SKP in the release binary
         shell: python
         run: |
           import subprocess, pathlib, os, json
           sample = pathlib.Path('src/import/skp/samples/groups-2021.skp').resolve()
-          for exe in [pathlib.Path('SketchDown-Portable.exe').resolve(), pathlib.Path(os.environ['LOCALAPPDATA'])/'Programs/SketchDown/SketchDown.exe']:
+          for exe in [pathlib.Path("SketchDown-Portable.exe").resolve()]:
               print(exe, flush=True)
               with subprocess.Popen([str(exe),'--read-skp',str(sample)], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
                   frames = []
@@ -48,33 +44,10 @@ jobs:
                   assert [k for k,_ in frames]==[b'r',b'd']
                   assert json.loads(frames[0][1])['components']==3
                   assert isinstance(json.loads(frames[1][1]),dict)
-      - name: Probe application window and capture desktop if available
-        if: always() && steps.install.outcome == 'success'
-        continue-on-error: true
-        run: |
-          $p = Start-Process "$env:LOCALAPPDATA\Programs\SketchDown\SketchDown.exe" -PassThru
-          try {
-            Start-Sleep 10
-            $p.Refresh()
-            if ($p.HasExited -or !$p.MainWindowHandle -or !$p.Responding) { throw "No responsive window on runner. Exit: $($p.ExitCode)" }
-            Add-Type -AssemblyName System.Windows.Forms
-            $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-            $img = [Drawing.Bitmap]::new($b.Width,$b.Height)
-            $g = [Drawing.Graphics]::FromImage($img)
-            $g.CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size)
-            $img.Save("$PWD\window.png",[Drawing.Imaging.ImageFormat]::Png)
-          } finally { if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() } }
-      - name: Uninstall and check removal
-        if: always() && steps.install.outcome == 'success'
-        run: |
-          $dir = "$env:LOCALAPPDATA\Programs\SketchDown"
-          $p = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
-          if ($p.ExitCode -ne 0 -or (Test-Path "$dir\SketchDown.exe")) { throw 'Uninstall failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Windows-Test
           path: |
             install.log
-            window.png
           if-no-files-found: warn

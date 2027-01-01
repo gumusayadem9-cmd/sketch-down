@@ -2,7 +2,13 @@
 
 [![Windows için indir — x64](https://img.shields.io/badge/Windows_i%C3%A7in_indir-x64-0969da?style=for-the-badge)](https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/SketchDown-Setup-x64.exe)  ·  [Taşınabilir sürüm](https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/SketchDown-Portable.exe)  ·  [Tüm sürümler](https://github.com/gumusayadem9-cmd/sketch-down/releases)
 
-Windows kurulum sihirbazı Türkçedir. EXE dosyaları dijital olarak imzalanmamıştır.
+[![Mac Intel](https://img.shields.io/badge/macOS-Intel-30363d?style=for-the-badge)](https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/SketchDown-Intel.dmg) [![Mac Apple Silicon](https://img.shields.io/badge/macOS-Apple_Silicon-30363d?style=for-the-badge)](https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/SketchDown-AppleSilicon.dmg)
+
+**Windows 10/11 x64** · Kurulum sihirbazı Türkçedir. Taşınabilir EXE de tek başına çalışır. v0.1.1 paketleri Visual C++ çalışma zamanını ve Mesa yazılımsal çizim desteğini içerir. OpenGL başlatılamazsa uygulama Mesa ile tekrar açılır. Bu sırada kullanıcı dizininde geçici dosyalar oluşturulur. Yazılımsal çizim büyük sahnelerde daha yavaş olabilir. Yalnızca bu modu denemek için `SKETCHDOWN_GRAPHICS=software` ortam değişkenini ayarlayın.
+
+**macOS 12 ve üzeri** · Bu Mac Hakkında ekranında Intel işlemci görüyorsanız Intel, Apple M serisi çip görüyorsanız Apple Silicon paketini indirin. DMG’yi açın ve SketchDown’u Applications klasörüne sürükleyin.
+
+Windows dosyaları yayıncı imzası taşımaz. Mac uygulamaları yerel imzalıdır ve Apple noter onayı yoktur. İşletim sistemi uyarı gösterebilir. Dosya özetleri sürüm sayfasındadır.
 
 SketchUp tarzı, Rust ile yazılmış hızlı ve hafif bir 3B modelleme programı.
 Çiz, yüzey kendiliğinden oluşsun; it/çek, hacme dönüşsün.
@@ -11,14 +17,14 @@ SketchUp tarzı, Rust ile yazılmış hızlı ve hafif bir 3B modelleme program�
 
 ![Ekran görüntüsü](docs/ekran.png)
 
-## Çalıştırma
+## Kaynak koddan çalıştırma
 
 ```sh
 cargo run --release              # boş model
 cargo run --release -- ev.skd    # dosya aç
 ```
 
-[Rust](https://rustup.rs) 1.95+ ve OpenGL 3.3 gerekir.
+[Rust](https://rustup.rs) 1.95+ ve OpenGL 3.3 gerekir. Standart Cargo derlemesi Mesa içermez. Windows paketini üretmek için GitHub Actions içindeki Windows Build, Mac için macOS DMG iş akışını kullanın.
 
 ## Araçlar
 

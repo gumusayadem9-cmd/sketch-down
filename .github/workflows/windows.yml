@@ -15,10 +15,20 @@ jobs:
           persist-credentials: false
       - name: Select stable Rust for Windows x64
         run: rustup default stable-x86_64-pc-windows-msvc
+      - name: Prepare verified Mesa drivers
+        run: ./installer/prepare-mesa.ps1
       - name: Test SKP reader
-        run: cargo test --locked --test skp_process
+        run: cargo test --locked --target x86_64-pc-windows-msvc --test skp_process
       - name: Build SketchDown
-        run: cargo build --release --locked
+        run: |
+          cargo build --release --locked --target x86_64-pc-windows-msvc --features bundled-mesa
+          if ($LASTEXITCODE) { throw 'Release build failed' }
+          New-Item -Force -ItemType Directory target/release | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/sketch-down.exe target/release/
+          $imports = & 'C:\Program Files\LLVM\bin\llvm-readobj.exe' --coff-imports target/release/sketch-down.exe
+          if ($LASTEXITCODE -or ($imports -match 'Name: (VCRUNTIME|MSVCP|CONCRT)\d+')) { throw 'Check Windows runtime imports' }
+      - name: Collect licenses
+        run: python installer/notices.py --windows
       - name: Build Turkish installer and portable executable
         shell: pwsh
         run: |
@@ -34,11 +44,14 @@ jobs:
           if (!(Test-Path dist\SketchDown-Setup-x64.exe)) { throw 'Installer missing' }
           Copy-Item LICENSE dist\LICENSE.txt
           Copy-Item target\release\sketch-down.exe dist\SketchDown-Portable.exe
+      - name: Verify installed and portable drawing windows
+        run: ./installer/test-windows.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: SketchDown-Windows-x64
           path: |
             dist/*.exe
             dist/LICENSE.txt
+            dist/THIRD-PARTY.txt
           if-no-files-found: error
           retention-days: 14

@@ -1,0 +1,36 @@
+name: macOS DMG
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: Intel
+          - runner: macos-15
+            arch: AppleSilicon
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup default stable
+      - run: cargo build --release --locked
+      - name: Test the release binary with SKP fixtures
+        run: |
+          env "CARGO_MANIFEST_DIR=$PWD" "CARGO_BIN_EXE_sketch-down=$PWD/target/release/sketch-down" rustc --edition 2024 --test tests/skp_process.rs -o target/test-skp
+          target/test-skp
+      - run: python3 installer/notices.py
+      - run: bash installer/mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SketchDown-${{ matrix.arch }}
+          path: dist/SketchDown-${{ matrix.arch }}.dmg
+          if-no-files-found: error

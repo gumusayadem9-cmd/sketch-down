@@ -19,6 +19,7 @@ use crate::model::Model;
 use crate::page::Page;
 use glam::{DAffine3, DVec3};
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -601,7 +602,7 @@ fn box_edges((lo, hi): (DVec3, DVec3)) -> Vec<(DVec3, DVec3)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use glam::{DQuat, dvec3};
 

@@ -8,16 +8,18 @@ use eframe::egui::{Context, Grid, Id, Modal, ScrollArea, Ui};
 impl App {
     /// A dialog keeps the viewport from being used.
     pub fn modal(&self) -> bool {
-        self.pending.is_some() || self.help || self.exports.image.open
+        self.pending.is_some() || self.help || self.exports.image.open || self.imports.open() || !self.recovery.left.is_empty()
     }
     pub fn dialogs(&mut self, ctx: &Context) {
-        if let Some(p) = self.pending {
+        if let Some(p) = self.pending.clone() {
             let r = Modal::new(Id::unique("unsaved")).show(ctx, |ui| self.unsaved(ui, p));
             if r.should_close() {
                 self.pending = None;
             }
         }
         self.image_dialog(ctx);
+        self.import_dialog(ctx);
+        self.recovery_dialog(ctx);
         if self.help {
             let r = Modal::new(Id::unique("help")).show(ctx, |ui| self.shortcuts(ui));
             if r.should_close() {
@@ -32,7 +34,7 @@ impl App {
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             if ui.button(self.t("Kaydet", "Save")).clicked() && self.save(false) {
-                self.perform(p, &ctx);
+                self.perform(p.clone(), &ctx);
             }
             if ui.button(self.t("Kaydetme", "Don't save")).clicked() {
                 self.perform(p, &ctx);

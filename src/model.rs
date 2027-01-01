@@ -4,12 +4,14 @@
 //! one plane, trace the regions they enclose, and decide per region whether it
 //! is a face. Drawing, splitting, erasing and push/pull all reduce to that.
 
+mod build;
 mod corner;
 mod push;
 mod settle;
 mod skin;
 mod sweep;
 
+pub use build::{NewEdge, NewFace};
 pub use push::Pull;
 pub use sweep::{Path, SweepError};
 

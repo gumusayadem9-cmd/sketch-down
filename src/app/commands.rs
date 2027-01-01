@@ -6,7 +6,8 @@
 use super::App;
 use super::clipboard::{COPY, CUT, PASTE, PASTE_IN_PLACE};
 use super::exports;
-use super::files::Pending;
+use super::files::{self, Pending};
+use super::imports;
 use super::tools::{ToolInfo, lasso, skin};
 use super::{ui, views};
 use eframe::egui::{Context, Key, Modifiers, Ui};
@@ -45,9 +46,9 @@ pub static MENUS: &[Menu] = &[
         tr: "Dosya",
         en: "File",
         entries: &[
-            Cmd(&NEW), Cmd(&OPEN), Line,
+            Cmd(&NEW), Cmd(&OPEN), Custom(files::recent), Line,
             Cmd(&SAVE), Cmd(&SAVE_AS), Line,
-            Sub(&exports::MENU),
+            Cmd(&imports::IMPORT), Sub(&exports::MENU),
         ],
     },
     Menu {

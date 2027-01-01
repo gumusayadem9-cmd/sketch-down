@@ -4,7 +4,7 @@
 use crate::look::Style;
 use crate::units::Unit;
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Settings {
@@ -19,6 +19,8 @@ pub struct Settings {
     pub side_width: f32,
     /// English names of the side panel's sections that were switched off.
     pub hidden_panels: Vec<String>,
+    /// Opened or saved last, the newest first.
+    pub recent: Vec<PathBuf>,
 }
 
 impl Default for Settings {
@@ -33,14 +35,30 @@ impl Default for Settings {
             maximized: false,
             side_width: 220.0,
             hidden_panels: vec![],
+            recent: vec![],
         }
     }
 }
 
 pub const SIDE_WIDTH: std::ops::RangeInclusive<f32> = 180.0..=440.0;
 
+const MOST_RECENT: usize = 10;
+
+fn var(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+/// For files that are neither settings nor the user's own.
+pub fn data_dir() -> Option<PathBuf> {
+    let dir = if cfg!(windows) {
+        var("LOCALAPPDATA")
+    } else if cfg!(target_os = "macos") {
+        var("HOME").map(|h| h.join("Library/Application Support"))
+    } else {
+        var("XDG_DATA_HOME").filter(|p| p.is_absolute()).or_else(|| var("HOME").map(|h| h.join(".local/share")))
+    };
+    Some(dir?.join("sketch-down"))
+}
 fn file() -> Option<PathBuf> {
-    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let dir = if cfg!(windows) {
         var("APPDATA")
     } else if cfg!(target_os = "macos") {
@@ -56,6 +74,14 @@ impl Settings {
     pub fn load() -> Self {
         let text = file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
         Self::from_json(&text)
+    }
+    /// Puts a file at the top of the list.
+    pub fn opened(&mut self, p: &Path) {
+        // The same place whatever directory the program is started in next time.
+        let p = std::path::absolute(p).unwrap_or_else(|_| p.into());
+        self.recent.retain(|r| *r != p);
+        self.recent.insert(0, p);
+        self.recent.truncate(MOST_RECENT);
     }
     /// Failure is not worth interrupting anyone for.
     pub fn save(&self) {
@@ -82,6 +108,8 @@ impl Settings {
             "maximized": self.maximized,
             "side_width": self.side_width,
             "hidden_panels": self.hidden_panels,
+            // Names that are not text cannot be written, and are left out.
+            "recent": self.recent.iter().filter_map(|p| p.to_str()).collect::<Vec<_>>(),
         });
         format!("{v:#}")
     }
@@ -102,6 +130,8 @@ impl Settings {
         read(&v, "maximized", &mut r.maximized);
         read(&v, "side_width", &mut r.side_width);
         read(&v, "hidden_panels", &mut r.hidden_panels);
+        read(&v, "recent", &mut r.recent);
+        r.recent.truncate(MOST_RECENT);
         // Sizes from a much larger or a broken screen.
         r.window = [r.window[0].clamp(720.0, 8000.0), r.window[1].clamp(480.0, 6000.0)];
         r.side_width = r.side_width.clamp(*SIDE_WIDTH.start(), *SIDE_WIDTH.end());
@@ -118,6 +148,8 @@ mod tests {
         let mut s = Settings { turkish: false, unit: Unit::Mm, grid: true, side_width: 300.0, ..Settings::default() };
         s.style.xray = true;
         s.hidden_panels = vec!["Fog".into()];
+        (0..12).chain([5]).for_each(|i| s.opened(Path::new(&format!("/tmp/ş {i}.skd"))));
+        assert!(s.recent.len() == 10 && s.recent[0].ends_with("ş 5.skd") && s.recent[1].ends_with("ş 11.skd"));
         assert_eq!(Settings::from_json(&s.to_json()), s);
     }
 

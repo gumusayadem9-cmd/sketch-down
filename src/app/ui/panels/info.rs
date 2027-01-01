@@ -45,7 +45,7 @@ fn instances(app: &mut App, ui: &mut Ui) {
     ui.label(if app.doc.is_component(def) { app.t("Bileşen", "Component") } else { app.t("Grup", "Group") });
     if ui.add(TextEdit::singleline(&mut name).desired_width(f32::INFINITY)).changed() {
         app.doc.rename(def, name);
-        app.dirty = true;
+        app.unsaved_change();
         // Repeating the last operation would bring the old name back.
         app.retypable = false;
     }

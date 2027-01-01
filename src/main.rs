@@ -9,6 +9,7 @@ mod frame;
 mod geom;
 mod gl;
 mod icons;
+mod import;
 mod look;
 mod material;
 mod model;

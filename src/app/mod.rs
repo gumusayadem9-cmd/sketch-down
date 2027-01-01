@@ -13,12 +13,14 @@ mod files;
 mod grab;
 mod groups;
 mod history;
+mod imports;
 mod infer;
 mod input;
 mod marks;
 mod materials;
 mod nav;
 mod pages;
+mod recovery;
 mod selection;
 mod snap;
 #[cfg(test)]
@@ -37,7 +39,7 @@ use crate::gl::Renderer;
 use crate::look::{Look, Style};
 use crate::material::{Paint, Uv};
 use crate::render::{Item, Scene};
-use crate::settings::{SIDE_WIDTH, Settings};
+use crate::settings::{SIDE_WIDTH, Settings, data_dir};
 use crate::units::Unit;
 use eframe::egui::{self, Color32, Modifiers, Pos2, Rect, vec2};
 use eframe::glow;
@@ -110,6 +112,8 @@ pub struct App {
     dirty: bool,
     pending: Option<Pending>,
     exports: exports::Exports,
+    imports: imports::Imports,
+    recovery: recovery::Recovery,
     quitting: bool,
     /// Message shown instead of the tool's hint.
     note: String,
@@ -132,6 +136,9 @@ impl App {
         let gl = cc.gl.as_ref().ok_or("OpenGL is not available")?;
         cc.egui_ctx.set_theme(egui::Theme::Light);
         let mut app = Self::with_renderer(Some(Arc::new(Mutex::new(Renderer::new(gl)?))), settings);
+        if let Some(dir) = data_dir() {
+            app.recovery = recovery::Recovery::new(&dir.join("recovery"));
+        }
         if let Some(p) = path {
             app.load(p);
         }
@@ -176,6 +183,8 @@ impl App {
             path: None,
             dirty: false,
             pending: None,
+            imports: imports::Imports::default(),
+            recovery: recovery::Recovery::default(),
             exports: exports::Exports::default(),
             quitting: false,
             note: String::new(),
@@ -240,7 +249,9 @@ impl eframe::App for App {
             egui::Panel::top("scenes").show(ui, |ui| self.page_tabs(ui));
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.viewport(ui));
+        self.dropped(&ctx);
         self.dialogs(&ctx);
+        self.autosave(&ctx);
 
         let name = self.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
         let title = format!("{}{} — sketch-down", if self.dirty { "● " } else { "" }, name.as_deref().unwrap_or(self.t("Adsız", "Untitled")));
@@ -251,6 +262,10 @@ impl eframe::App for App {
         self.remember(&ctx, ctx.input(|i| i.viewport().close_requested()));
     }
     fn on_exit(&mut self, gl: Option<&glow::Context>) {
+        // Ended from outside with work unsaved, the copy is worth keeping.
+        if !self.dirty || self.quitting {
+            self.recovery.close();
+        }
         if let (Some(gl), Some(r)) = (gl, &self.renderer)
             && let Ok(mut r) = r.lock()
         {

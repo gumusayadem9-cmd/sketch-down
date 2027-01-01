@@ -287,13 +287,6 @@ impl Materials {
     pub fn picture(&self, id: Id) -> u32 {
         self.textured().position(|t| t.0 == id).map_or(0, |i| i as u32 + 1)
     }
-    /// Plain colour of a paint; a material that is missing looks unpainted.
-    pub fn rgb(&self, p: Paint) -> Option<Rgb> {
-        match p {
-            Paint::Plain(c) => Some(c),
-            Paint::Material { id, .. } => self.get(id).map(|m| m.color),
-        }
-    }
     /// "Renk" → "Renk 2", unless it is free as it is.
     pub fn free_name(&self, stem: &str) -> String {
         let free = |n: &String| self.0.iter().all(|m| m.name != *n);

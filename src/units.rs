@@ -17,7 +17,8 @@ impl Unit {
             Unit::Mm => "mm",
         }
     }
-    fn scale(self) -> f64 {
+    /// Metres.
+    pub fn scale(self) -> f64 {
         match self {
             Unit::M => 1.0,
             Unit::Cm => 0.01,

@@ -22,7 +22,7 @@ impl App {
         });
         let drop = self.undo.len() - keep.count().max(1);
         self.undo.drain(..drop);
-        self.dirty = true;
+        self.unsaved_change();
         self.touch();
     }
     /// One undoable change of the active model.
@@ -69,7 +69,7 @@ impl App {
         let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
         if let Some(m) = from.pop() {
             to.push(std::mem::replace(&mut self.doc, m));
-            self.dirty = true;
+            self.unsaved_change();
             self.reframe();
         }
     }

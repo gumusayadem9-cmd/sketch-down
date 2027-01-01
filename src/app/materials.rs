@@ -89,7 +89,7 @@ impl App {
             Paint::Material { id, .. } => id,
         };
         self.doc.change_material(id, f);
-        self.dirty = true;
+        self.unsaved_change();
         self.touch();
     }
     fn add_material(&mut self, m: Material) -> Id {

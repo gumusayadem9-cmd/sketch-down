@@ -77,10 +77,20 @@ impl Doc {
         doc.check_out();
         doc
     }
-    pub fn whole(&self) -> super::Clip {
-        let faces = self.model.faces().map(|f| f.0).collect();
-        let edges = self.model.edges().map(|e| e.0).collect();
-        self.copy(&faces, &edges, &(0..self.insts.len() as u32).collect())
+    /// Puts all of another document here as one group and returns its number.
+    pub fn bring_in(&mut self, from: Self, name: &str) -> u32 {
+        let (first, refs) = (self.defs.len(), self.refs());
+        let mut taken: HashSet<String> = self.defs.iter().zip(refs).filter(|(_, r)| *r > 0).map(|(d, _)| d.name.clone()).collect();
+        self.adopt_materials(&from);
+        for i in 0..from.defs.len() {
+            let (model, insts) = from.parts(i);
+            let stem = if i == 0 { name } else { &from.defs[i].name[..] };
+            let insts = insts.iter().map(|x| Inst { def: x.def + first, ..*x }).collect();
+            let def = Def { name: free(stem, &mut taken), component: from.defs[i].component, model: model.clone(), insts, id: Id::default() };
+            self.defs.push(Arc::new(def));
+        }
+        self.insts.push(Inst::new(first, DAffine3::IDENTITY));
+        self.insts.len() as u32 - 1
     }
     /// How many definitions, instances, faces and edges there are in all.
     #[cfg(test)]
@@ -99,6 +109,19 @@ pub struct NewDef {
     pub component: bool,
     pub model: Model,
     pub insts: Vec<(usize, DAffine3)>,
+}
+
+/// The name, with a number behind it if it is taken already.
+fn free(stem: &str, taken: &mut HashSet<String>) -> String {
+    let stem = if stem.trim().is_empty() { "Parça" } else { stem };
+    let mut name = stem.to_owned();
+    for i in taken.len().. {
+        if taken.insert(name.clone()) {
+            break;
+        }
+        name = format!("{stem} #{i}");
+    }
+    name
 }
 
 /// Removes references that lead back to where they came from.

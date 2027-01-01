@@ -163,7 +163,7 @@ pub fn all_closed(t: &Tree) -> bool {
 }
 
 /// Triangles in the world with their normals.
-fn world_triangles(t: &Tree) -> Vec<(DVec3, [DVec3; 3])> {
+pub fn world_triangles(t: &Tree) -> Vec<(DVec3, [DVec3; 3])> {
     let mut out = vec![];
     placed(t, &mut |n, xf, _| {
         let (flip, normals) = (mirrored(&xf), normal_matrix(&xf));
@@ -179,6 +179,11 @@ fn world_triangles(t: &Tree) -> Vec<(DVec3, [DVec3; 3])> {
 pub fn linear(c: u8) -> f64 {
     let c = c as f64 / 255.0;
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+/// The other way.
+pub fn encoded(l: f64) -> u8 {
+    let c = if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
+    (c * 255.0).round() as u8
 }
 
 #[cfg(test)]
@@ -236,7 +241,7 @@ pub mod tests {
         let faces = part.model.faces().map(|f| f.0).collect();
         part.make_group(&faces, &HashSet::new(), &HashSet::from([0]), true, "Kapı \"A\"");
 
-        let clip = part.whole();
+        let clip = part.copy(&HashSet::new(), &HashSet::new(), &HashSet::from([0]));
         let by = DAffine3::from_translation(dvec3(0., 6., 0.));
         d.paste(&clip, &by).unwrap();
         let i = d.insts[0];

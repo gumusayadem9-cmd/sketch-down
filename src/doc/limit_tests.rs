@@ -5,6 +5,29 @@ use super::*;
 use crate::material::{Uv, stock};
 use glam::DQuat;
 
+/// A document of definitions that each hold `copies` of the next.
+fn nested(depth: usize, copies: usize) -> String {
+    let xf = "[1,0,0,0,1,0,0,0,1,0,0,0]";
+    let model = serde_json::to_string(&Model::default()).unwrap();
+    let defs: Vec<String> = (0..depth)
+        .map(|i| {
+            let n = if i + 1 < depth { copies } else { 0 };
+            let insts = vec![format!("{{\"def\":{},\"xf\":{xf}}}", i + 1); n].join(",");
+            format!("{{\"name\":\"\",\"component\":false,\"model\":{model},\"insts\":[{insts}]}}")
+        })
+        .collect();
+    format!("{{\"version\":3,\"defs\":[{}]}}", defs.join(","))
+}
+
+#[test]
+fn files_nested_without_end_are_refused() {
+    assert_eq!(Doc::from_json(&nested(100, 1)).unwrap().flat().len(), 100);
+    assert_eq!(Doc::from_json(&nested(10, 2)).unwrap().flat().len(), 1023);
+    // Visiting the first would overflow the stack, the second would never end.
+    assert!(Doc::from_json(&nested(100_000, 1)).is_err());
+    assert!(Doc::from_json(&nested(60, 2)).is_err());
+}
+
 /// Where the picture on each face is, at a point of the face in the world.
 fn pictures(d: &Doc) -> Vec<(DVec3, glam::DVec2)> {
     let mut v = vec![];

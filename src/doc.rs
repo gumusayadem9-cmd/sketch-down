@@ -677,11 +677,17 @@ impl Doc {
         }
         // Repeatedly drop definitions whose children are all known: leftovers are cyclic.
         let mut done = vec![false; n];
-        loop {
+        let mut copies = vec![1.0f64; n];
+        for depth in 0.. {
             let ready: Vec<usize> =
                 (0..n).filter(|&i| !done[i] && defs[i].insts.iter().all(|x| done[x.def])).collect();
             if ready.is_empty() {
                 break;
+            }
+            // Visiting goes as deep as this and sees every copy.
+            ready.iter().for_each(|&i| copies[i] += defs[i].insts.iter().map(|x| copies[x.def]).sum::<f64>());
+            if depth >= MOST_DEPTH || ready.iter().any(|&i| copies[i] > MOST_COPIES) {
+                return Err("too many groups within groups".into());
             }
             ready.into_iter().for_each(|i| done[i] = true);
         }
@@ -702,6 +708,10 @@ impl Doc {
         Ok(doc)
     }
 }
+
+/// Groups within groups and copies in all that a file may have, far beyond what can be worked with.
+const MOST_DEPTH: usize = 500;
+const MOST_COPIES: f64 = 1e7;
 
 /// Turns and shifts only.
 fn rigid(xf: &DAffine3) -> bool {

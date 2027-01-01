@@ -38,7 +38,7 @@ impl Doc {
         let used = (0..self.defs.len()).filter(|d| *d == 0 || refs[*d] > 0);
         let all: HashSet<&str> = used.flat_map(|d| &self.sections_of(d).list).map(|s| &s.name[..]).collect();
         let k = (1..).find(|k| !all.contains(&format!("{stem} {k}")[..])).unwrap_or(1);
-        let s = Section { id: self.free_section_id(), name: format!("{stem} {k}"), symbol: k.to_string(), p, n: n.normalize(), hidden: 0 };
+        let s = Section { id: self.free_section_id(), name: format!("{stem} {k}"), symbol: k.to_string(), p, n: n.normalize(), hidden: 0, tag: 0 };
         self.sections.list.push(s);
         self.sections.active = Some(self.sections.list.len() - 1);
         self.sections.list.len() - 1
@@ -83,7 +83,10 @@ impl Doc {
     /// Dissolving a group leaves its planes; what cuts here already goes on doing so.
     pub(super) fn adopt_sections(&mut self, d: &Def, x: &Inst) {
         let mut new = self.renumbered(&d.sections).list;
-        new.iter_mut().for_each(|s| s.transform(&x.xf));
+        new.iter_mut().for_each(|s| {
+            s.transform(&x.xf);
+            s.tag = if s.tag > 0 { s.tag } else { x.tag };
+        });
         self.sections.list.extend(new);
     }
 
@@ -110,7 +113,7 @@ impl Doc {
     /// Every plane with a frame around what is in its group.
     pub fn planes(&self, hidden: bool) -> Vec<Shown> {
         let mut out = vec![];
-        self.visit_planes(0, DAffine3::IDENTITY, Some(&self.path), hidden, &mut out);
+        self.visit_planes(0, self.root, Some(&self.path), hidden, &mut out);
         out
     }
     /// `way` leads to the active group, if it is this one or inside it.
@@ -120,7 +123,7 @@ impl Doc {
             let b = self.def_bounds(def, DAffine3::IDENTITY);
             let corners: Vec<DVec3> =
                 b.into_iter().flat_map(crate::camera::corners).map(|c| xf.transform_point3(c)).collect();
-            for (i, x) in s.list.iter().enumerate().filter(|(_, x)| hidden || x.hidden == 0) {
+            for (i, x) in s.list.iter().enumerate().filter(|(_, x)| (hidden || x.hidden == 0) && self.tags.shows(x.tag)) {
                 let (pl, here) = (x.placed(&xf), [xf.transform_point3(x.p)]);
                 out.push(Shown {
                     item: if way == Some(&[]) { Item::Section(i as u32) } else { Item::Outside },
@@ -132,7 +135,7 @@ impl Doc {
                 });
             }
         }
-        for (i, x) in self.parts(def).1.iter().enumerate().filter(|(_, x)| hidden || x.hidden == 0) {
+        for (i, x) in self.parts(def).1.iter().enumerate().filter(|(_, x)| (hidden || x.hidden == 0) && self.tags.shows(x.tag)) {
             let way = way.and_then(|w| w.split_first()).filter(|(k, _)| **k == i).map(|(_, rest)| rest);
             self.visit_planes(x.def, xf * x.xf, way, hidden, out);
         }
@@ -146,7 +149,7 @@ impl Doc {
         let mut segs = vec![];
         let (model, insts) = (&self.model, &self.insts);
         segs.extend(slice(model, &DAffine3::IDENTITY, &pl));
-        for x in insts.iter().filter(|x| x.hidden == 0) {
+        for x in insts.iter().filter(|x| x.hidden == 0 && self.tags.shows(x.tag)) {
             self.visit(x.def, x.xf, &mut |m, xf| segs.extend(slice(m, &xf, &pl)));
         }
         let flat = |p: DVec3| p - pl.n * pl.dist(p);

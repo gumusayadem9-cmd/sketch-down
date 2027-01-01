@@ -8,7 +8,7 @@ use crate::doc::Doc;
 use crate::import::build::{Options, Report, build};
 use crate::import::{self, Kind, Progress, Raw, Trouble, Up};
 use crate::render::Item;
-use crate::units::Unit;
+use crate::units::{Unit, Units};
 use eframe::egui::{self, Align2, Color32, Context, FontId, Id, Modal, ProgressBar, Ui};
 use glam::DVec3;
 use std::path::{Path, PathBuf};
@@ -135,7 +135,7 @@ impl App {
     fn propose(&self, path: &Path, raw: Raw, size: DVec3) -> Choice {
         let usual = match Kind::of(path) {
             Some(Kind::Stl) => 0.001,
-            Some(Kind::Dxf) => self.unit.scale(),
+            Some(Kind::Dxf) => self.unit.base().scale(),
             _ => 1.0,
         };
         let options = Options { unit: raw.unit.or(self.imports.unit).unwrap_or(usual), up: raw.up, merge: true, soften: !raw.edges_known };
@@ -210,7 +210,7 @@ impl App {
             Up::Y => DVec3::new(s.x, s.z, s.y),
             Up::X => DVec3::new(s.y, s.z, s.x),
         };
-        let fmt = |v: f64| if v >= 1000.0 { Unit::M.fmt(v) } else { self.unit.fmt(v) };
+        let fmt = |v: f64| if v >= 1000.0 { Units::of(Unit::M).fmt(v) } else { self.unit.fmt(v) };
         ui.label(format!("{}: {} × {} × {}", t("Boyut", "Size"), fmt(s.x), fmt(s.y), fmt(s.z)));
         ui.add_space(8.0);
         ui.checkbox(&mut c.options.merge, t("Aynı düzlemdeki yüzeyleri birleştir", "Join coplanar faces"));
@@ -260,7 +260,7 @@ impl App {
             line(r.dropped, "alansız ya da yinelenen yüzey atıldı", "faces without area or given twice were dropped");
             line(r.pictures_refused, "resim okunamadı", "pictures could not be read");
             if let Some(d) = r.moved {
-                ui.label(format!("{} ({})", t("Çok uzaktaydı, başlangıç noktasına taşındı", "It was very far away and was moved to the origin"), Unit::M.fmt(d)));
+                ui.label(format!("{} ({})", t("Çok uzaktaydı, başlangıç noktasına taşındı", "It was very far away and was moved to the origin"), Units::of(Unit::M).fmt(d)));
             }
             if !skipped.is_empty() {
                 ui.add_space(6.0);

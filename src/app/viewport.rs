@@ -23,18 +23,21 @@ impl App {
         let mut scene = Scene::new(self.rev);
         (scene.outlines, scene.show_hidden, scene.look) = (outlines, show_hidden, look);
         scene.materials = self.doc.materials.clone();
+        (scene.off, scene.tag_colors) = (self.doc.tags.off(), self.tag_colors());
         scene.sections = self.look.sections;
         scene.add(&self.doc.model, &xf, None, &self.sel);
         self.units.take();
         for &i in &Parts::of(&self.sel).insts {
+            let locked = self.doc.insts.get(i as usize).is_some_and(|i| i.locked);
             for (a, b) in self.doc.inst_box(i as usize) {
-                scene.highlight(xf.transform_point3(a), xf.transform_point3(b));
+                scene.highlight(xf.transform_point3(a), xf.transform_point3(b), locked);
             }
         }
         let volume = match self.sole_inst() {
             Some(i) => self.doc.inst_volume(i as usize),
             None => self.doc.model.volume(),
         };
+        self.show_notes(&mut scene, true);
         self.volume = volume.map(|v| self.frame().volume(v));
         if self.look.sections.planes {
             for s in self.doc.planes(show_hidden).into_iter().filter(|s| s.item != Item::Outside) {
@@ -47,9 +50,10 @@ impl App {
             let mut rest = Scene::new(self.rev);
             (rest.outlines, rest.show_hidden, rest.sections) = (outlines, show_hidden, self.look.sections);
             rest.materials = self.doc.materials.clone();
+            (rest.off, rest.tag_colors) = (self.doc.tags.off(), self.tag_colors());
             let none = HashSet::new();
             self.doc.visit_rest(&mut |m, xf, place, look| {
-                if look.hidden && !show_hidden {
+                if look.hidden && !show_hidden || look.off {
                     return;
                 }
                 rest.look = look;
@@ -59,6 +63,7 @@ impl App {
                 };
                 rest.add(m, &xf, Some(owner), &none);
             });
+            self.show_notes(&mut rest, false);
             if self.look.sections.planes {
                 for s in self.doc.planes(show_hidden).into_iter().filter(|s| s.item == Item::Outside) {
                     rest.show_plane(s, false);
@@ -93,7 +98,7 @@ impl App {
         let ctx = ui.ctx().clone();
         self.advance_play(&ctx);
         self.advance_view(&ctx);
-        let blocked = self.modal();
+        let blocked = self.modal() || self.writing.is_some();
         let (pos, mods) = ui.input(|i| (i.pointer.latest_pos().unwrap_or(rect.center()), i.modifiers));
         // Inference costs time on large models and means nothing while the view turns.
         let moving = self.nav.dragging || self.flying();
@@ -143,6 +148,7 @@ impl App {
 
         let p = ui.painter_at(rect);
         self.paint_model(&p, ctx.pixels_per_point());
+        self.paint_signs(&p, moving);
         self.draw_symbols(&p);
         self.draw_faults(&p);
         self.take_shot(&p, &ctx);
@@ -297,6 +303,7 @@ impl App {
                     self.seg(p, a, b, Stroke::new(1.5, blue));
                 }
             }
+            Item::Note(i) => self.tint_note(p, i, blue),
             Item::Section(i) => self.tint_section(p, i, blue),
             Item::Outside => {}
         }

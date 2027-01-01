@@ -135,7 +135,9 @@ impl App {
             // Not a half-finished preview.
             ctx.request_repaint_after(Duration::from_secs(5));
         } else {
-            self.recovery.write(&self.doc, self.path.as_deref());
+            let mut doc = self.doc.clone();
+            doc.units = Some(self.unit);
+            self.recovery.write(&doc, self.path.as_deref());
         }
     }
 

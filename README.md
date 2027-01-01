@@ -30,12 +30,13 @@ cargo run --release -- ev.skd    # dosya aç
 | M | Taşı | Seçim, köşe, kenar ya da yüzey; taşırken Ctrl: kopyala |
 | E | Silgi | Shift: gizle, Ctrl: yumuşat, Alt: geri göster ve sertleştir |
 | B | Boya | Kapalı gruplar da boyanır; Alt: renk al, Ctrl: bağlı aynı renkler, Shift: aynı renklerin hepsi |
-| T | Ölç | |
+| T | Şerit metre | Ölçer; kenardan paralel, noktadan kılavuz bırakır. Ölçtükten sonra uzunluk yazarsan model ona göre ölçeklenir |
 | G / Ctrl+G | Bileşen / Grup yap | Çift tık: içini düzenle, Esc: çık, Ctrl+Shift+G: dağıt |
 | Q / S / F | Döndür / Ölçekle / Ofset | Aynala araç çubuğunda |
 | O / H / Z | Yörünge / Kaydır / Yakınlaştır | Z'de yaz: `35` derece ya da `50mm`; Shift+Z: tümünü göster |
 
-Araç çubuğunda ayrıca merkezden ve üç noktadan yay, dilim, çokgen, serbest çizim ve döndürülmüş dikdörtgen var.
+Araç çubuğunda ayrıca merkezden ve üç noktadan yay, dilim, çokgen, serbest çizim, döndürülmüş dikdörtgen, açıölçer,
+ölçülendirme, metin, eksenler ve 3B metin var.
 
 - **Kamera:** orta ya da sağ tuşla sürükle: çevresinde dön, Shift ile: kaydır, tekerlek: yakınlaş.
   Kamera menüsünde standart görünümler, paralel ve iki noktalı perspektif, önceki görünüm, yürüme ve etrafa bakma.
@@ -62,6 +63,15 @@ Araç çubuğunda ayrıca merkezden ve üç noktadan yay, dilim, çokgen, serbes
 - **Kesit düzlemi:** bir yüzeye tıkla (oklar: eksene dik, Shift: yönü tut), Taşı ile ilerlet. Her grupta en çok bir düzlem
   keser; çift tık açar kapatır. Sağ tık: ters çevir, görünümü hizala, kesitten grup oluştur. Sahneler hangi düzlemin
   kestiğini de saklar; dolgu ve çizgi kalınlığı Stiller panelindedir.
+- **Kılavuzlar:** şerit metre ve açıölçer noktalı sonsuz doğrular bırakır; yakalanır, silinir, gizlenir. Düzen → Kılavuzları sil.
+- **Ölçü ve metin:** kenarı, daireyi ya da iki noktayı tıkla, sonra yerini göster. Ölçüler geometriyle birlikte değişir; tuttuğu
+  köşe yok olan kırmızı görünür. Metin aracı bir şeye oklu, boşluğa tıklayınca ekrana sabit yazı koyar; çift tık düzenler.
+- **3B metin:** programla gelen ya da sistemdeki yazı tiplerinden, delikleriyle kapalı bir bileşen yapar; tıkladığın yüzeye yaslanır.
+- **Eksenler:** başlangıcı, kırmızıyı ve yeşilin tarafını tıkla; çizim, yakalama ve yazılan noktalar yeni eksenlere uyar.
+  Yüzeye sağ tık → Eksenleri buna hizala; Görünüm → Eksenleri sıfırla.
+- **Etiketler:** sağdaki panelde görünürlük, renk ve klasör; Öğe Bilgisi'nden atanır. Kapalı etiket çizilmez, seçilmez, yakalanmaz.
+- **Ağaç:** grupların listesi: seç, adlandır, gizle, kilitle, sürükleyip başka grubun içine taşı.
+- **Birimler:** Ayarlar → Birimler ve adımlar: biçim (ondalık, fit ve inç), duyarlık, uzunluk ve açı adımı.
 
 ## Grup ve bileşen
 
@@ -77,6 +87,7 @@ Sağdaki listeden bir bileşene tıklayınca yeni kopyası yerleştirilir. "Bağ
 |---|---|
 | `src/model.rs` | Geometri çekirdeği: köşe/kenar/yüzey, bölme, it/çek, silme, dönüştürme |
 | `src/doc.rs` | Gruplar, bileşenler, dosya biçimi |
+| `src/note.rs`, `tags.rs`, `fonts.rs` | Kılavuz, ölçü ve metinler; etiketler; yazı tiplerinden harf çizgileri |
 | `src/section.rs` | Kesit düzlemleri: kesit çizgileri ve dolgusu |
 | `src/frame.rs`, `geom.rs` | Yerel ve dünya koordinatları; düzlem, ışın, üçgenleme |
 | `src/render.rs`, `gl.rs`, `camera.rs` | Çizilecek sahne, OpenGL, kamera |

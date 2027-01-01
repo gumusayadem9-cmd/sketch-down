@@ -2,19 +2,13 @@
 
 use super::App;
 use super::tools::select;
+use crate::doc::Inst;
+pub use crate::doc::Parts;
 use crate::model::{Edge, Face};
 use crate::render::Item;
+use crate::section::Section;
 use eframe::egui::{Modifiers, Pos2, Response};
 use std::collections::{HashMap, HashSet};
-
-/// Selected items by kind.
-#[derive(Default)]
-pub struct Parts {
-    pub faces: HashSet<u32>,
-    pub edges: HashSet<u32>,
-    pub insts: HashSet<u32>,
-    pub sections: HashSet<u32>,
-}
 
 impl Parts {
     /// Nothing but section planes at most, which stay in the group they are in.
@@ -28,6 +22,7 @@ impl Parts {
                 Item::Face(f) => p.faces.insert(f),
                 Item::Edge(e) => p.edges.insert(e),
                 Item::Inst(i) => p.insts.insert(i),
+                Item::Note(i) => p.notes.insert(i),
                 Item::Section(i) => p.sections.insert(i),
                 Item::Outside => false,
             };
@@ -71,10 +66,16 @@ impl App {
     // ---- entities -------------------------------------------------------------------
 
     pub fn sees_edge(&self, e: &Edge) -> bool {
-        self.show_hidden || e.visible()
+        (self.show_hidden || e.visible()) && self.doc.tags.shows(e.tag)
     }
     pub fn sees_face(&self, f: &Face) -> bool {
-        self.show_hidden || f.hidden == 0
+        (self.show_hidden || f.hidden == 0) && self.doc.tags.shows(f.tag)
+    }
+    pub fn sees_inst(&self, i: &Inst) -> bool {
+        (self.show_hidden || i.hidden == 0) && self.doc.tags.shows(i.tag)
+    }
+    pub fn sees_section(&self, s: &Section) -> bool {
+        self.look.sections.planes && (self.show_hidden || s.hidden == 0) && self.doc.tags.shows(s.tag)
     }
     /// Everything that goes with an item: the rest of its curve, or of its smooth surface
     /// with the soft edges inside. Showing hidden geometry takes surfaces apart.
@@ -120,16 +121,16 @@ impl App {
         self.sel.clear();
         self.stale = true;
     }
-    fn everything(&self) -> HashSet<Item> {
+    pub fn everything(&self) -> HashSet<Item> {
         let m = &self.doc.model;
         // Soft edges belong to their surfaces, seen or not.
-        let edges = m.edges().filter(|(_, e)| self.show_hidden || e.hidden == 0).map(|x| Item::Edge(x.0));
+        let edges = m.edges().filter(|(_, e)| (self.show_hidden || e.hidden == 0) && self.doc.tags.shows(e.tag)).map(|x| Item::Edge(x.0));
         let faces = m.faces().filter(|(_, f)| self.sees_face(f)).map(|x| Item::Face(x.0));
-        let insts = self.doc.insts.iter().enumerate().filter(|(_, i)| self.show_hidden || i.hidden == 0);
-        let planes = self.doc.sections.list.iter().enumerate();
-        let planes = planes.filter(|(_, s)| self.look.sections.planes && (self.show_hidden || s.hidden == 0));
-        let insts = insts.map(|x| Item::Inst(x.0 as u32)).chain(planes.map(|x| Item::Section(x.0 as u32)));
-        edges.chain(faces).chain(insts).collect()
+        let insts = self.doc.insts.iter().enumerate().filter(|(_, i)| self.sees_inst(i));
+        let notes = self.doc.notes.iter().enumerate().filter(|(_, n)| self.sees_note(n)).map(|x| Item::Note(x.0 as u32));
+        let planes = self.doc.sections.list.iter().enumerate().filter(|(_, s)| self.sees_section(s));
+        let planes = planes.map(|x| Item::Section(x.0 as u32));
+        edges.chain(faces).chain(insts.map(|x| Item::Inst(x.0 as u32))).chain(notes).chain(planes).collect()
     }
     pub fn invert_selection(&mut self) {
         self.set_tool(&select::INFO);
@@ -161,7 +162,7 @@ impl App {
             match *i {
                 Item::Edge(e) => v.extend(self.doc.model.edge(e).map(|e| [e.a, e.b]).into_iter().flatten()),
                 Item::Face(f) => v.extend(self.doc.model.face(f).into_iter().flat_map(|f| f.loops.iter().flatten())),
-                Item::Inst(_) | Item::Section(_) | Item::Outside => {}
+                Item::Inst(_) | Item::Note(_) | Item::Section(_) | Item::Outside => {}
             }
         }
         v
@@ -187,14 +188,17 @@ impl App {
     }
     pub fn delete(&mut self) {
         self.cancel();
-        let p = Parts::of(&std::mem::take(&mut self.sel));
-        if p.no_geometry() && p.sections.is_empty() {
+        let p = Parts::of(&self.sel);
+        if p.faces.is_empty() && p.edges.is_empty() && self.unlocked(&p.insts).is_empty() && p.notes.is_empty() && p.sections.is_empty() {
+            self.note_locked(&p.insts);
             return;
         }
+        self.sel.clear();
         self.edit_doc(|d| {
             d.model.erase_faces(p.faces);
             d.model.erase_edges(&p.edges);
             d.remove_insts(&p.insts);
+            d.remove_notes(&p.notes);
             d.remove_sections(&p.sections);
         });
     }

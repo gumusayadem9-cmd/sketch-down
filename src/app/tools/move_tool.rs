@@ -379,7 +379,7 @@ impl Tool for Move {
     }
     fn snapping(&self) -> Snapping<'_> {
         match &self.state {
-            State::Drag { from, grab, .. } => Snapping { anchor: Some(*from), axes: true, held: Some(grab) },
+            State::Drag { from, grab, .. } => Snapping { anchor: Some(*from), axes: true, held: Some(grab), ..Default::default() },
             State::Turn(t) => t.snapping(),
             _ => Snapping::default(),
         }

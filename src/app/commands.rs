@@ -10,7 +10,7 @@ use super::exports;
 use super::files::{self, Pending};
 use super::imports;
 use super::tools::{ToolInfo, lasso, skin};
-use super::{inspector, sections, ui, views};
+use super::{inspector, notes, sections, ui, views};
 use eframe::egui::{Context, Key, Modifiers, Ui};
 
 pub struct Command {
@@ -59,8 +59,8 @@ pub static MENUS: &[Menu] = &[
             Cmd(&UNDO), Cmd(&REDO), Line,
             Cmd(&CUT), Cmd(&COPY), Cmd(&PASTE), Cmd(&PASTE_IN_PLACE), Line,
             Cmd(&SELECT_ALL), Cmd(&SELECT_NONE), Cmd(&INVERT), Cmd(&LASSO), Line,
-            Cmd(&DELETE), Cmd(&HIDE), Custom(ui::menu::unhide), Cmd(&SOFTEN), Cmd(&UNSOFTEN), Cmd(&REVERSE), Line,
-            Sub(&cutting::INTERSECT),
+            Cmd(&DELETE), Cmd(&notes::DELETE_GUIDES), Cmd(&HIDE), Custom(ui::menu::unhide), Cmd(&LOCK), Cmd(&UNLOCK), Line,
+            Cmd(&SOFTEN), Cmd(&UNSOFTEN), Cmd(&REVERSE), Sub(&cutting::INTERSECT),
         ],
     },
     Menu { tr: "Grup", en: "Group", entries: &[Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Line, Sub(&cutting::SOLIDS), Cmd(&inspector::INSPECT)] },
@@ -78,6 +78,8 @@ pub static MENUS: &[Menu] = &[
 pub static CONTEXT: &[Entry] = &[
     Custom(ui::menu::edit_inside), Custom(sections::context),
     Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Cmd(&inspector::INSPECT), Line,
+    Cmd(&LOCK), Cmd(&UNLOCK), Line,
+    Custom(ui::menu::particular),
     Cmd(&CONNECTED), Cmd(&REVERSE), Sub(&skin::MENU), Sub(&cutting::INTERSECT), Line,
     Cmd(&HIDE), Custom(ui::menu::unhide), Cmd(&SOFTEN), Cmd(&UNSOFTEN), Line,
     Cmd(&views::ZOOM_SELECTION), Line,
@@ -142,6 +144,9 @@ command!(UNSOFTEN, "Kenarları sertleştir", "Unsoften edges", &[], |a| a.can_so
 command!(CONNECTED, "Bağlı olanları seç", "Select connected", &[], selected, |a, _| a.select_connected());
 command!(DELETE, "Sil", "Delete", &[(NONE, Key::Delete)], selected, |a, _| a.delete());
 command!(REVERSE, "Yüzeyleri ters çevir", "Reverse faces", &[], selected, |a, _| a.reverse());
+
+command!(LOCK, "Kilitle", "Lock", &[], |a| a.any_locked(false), |a, _| a.lock_selected(true));
+command!(UNLOCK, "Kilidi aç", "Unlock", &[], |a| a.any_locked(true), |a, _| a.lock_selected(false));
 
 command!(GROUP, "Grup yap", "Make group", &[(CTRL, Key::G)], selected, |a, _| a.make_group(false));
 command!(COMPONENT, "Bileşen yap", "Make component", &[(NONE, Key::G)], selected, |a, _| a.make_group(true));

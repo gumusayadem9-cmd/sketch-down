@@ -1,8 +1,8 @@
 //! The View and Camera menus.
 
-use super::{App, sections};
+use super::{App, notes, sections};
 use super::commands::{Command, Entry, Menu, command, toggle};
-use super::tools::{navigate, walk};
+use super::tools::{axes, navigate, walk};
 use crate::camera::Projection;
 use crate::look::FaceStyle;
 use Entry::{Cmd, Line, Sub, Tool};
@@ -10,7 +10,7 @@ use eframe::egui::{Key, Modifiers};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 pub static VIEW: &[Entry] = &[
-    Cmd(&AXES), Cmd(&GRID), Cmd(&HIDDEN), Line,
+    Cmd(&AXES), Cmd(&axes::RESET), Cmd(&notes::GUIDES), Cmd(&GRID), Cmd(&HIDDEN), Line,
     Cmd(&sections::PLANES), Cmd(&sections::CUTS), Cmd(&sections::FILL), Line,
     Cmd(&SHADOWS), Cmd(&FOG), Line,
     Sub(&Menu {
@@ -127,12 +127,12 @@ toggle!(PLAY, "Sahneleri oynat", "Play scenes", &[], |a| a.playing(), |a, _| a.p
 command!(PREVIOUS, "Önceki görünüm", "Previous view", &[], |a| a.can_go(true), |a, _| a.go(true));
 command!(NEXT, "Sonraki görünüm", "Next view", &[], |a| a.can_go(false), |a, _| a.go(false));
 
-command!(TOP, "Üst", "Top", &[], always, |a, _| a.view(FRAC_PI_2, -FRAC_PI_2));
-command!(BOTTOM, "Alt", "Bottom", &[], always, |a, _| a.view(FRAC_PI_2, FRAC_PI_2));
-command!(FRONT, "Ön", "Front", &[], always, |a, _| a.view(FRAC_PI_2, 0.0));
-command!(RIGHT, "Sağ", "Right", &[], always, |a, _| a.view(PI, 0.0));
-command!(BACK, "Arka", "Back", &[], always, |a, _| a.view(-FRAC_PI_2, 0.0));
-command!(LEFT, "Sol", "Left", &[], always, |a, _| a.view(0.0, 0.0));
+command!(TOP, "Üst", "Top", &[], always, |a, _| a.axis_view(FRAC_PI_2, -FRAC_PI_2));
+command!(BOTTOM, "Alt", "Bottom", &[], always, |a, _| a.axis_view(FRAC_PI_2, FRAC_PI_2));
+command!(FRONT, "Ön", "Front", &[], always, |a, _| a.axis_view(FRAC_PI_2, 0.0));
+command!(RIGHT, "Sağ", "Right", &[], always, |a, _| a.axis_view(PI, 0.0));
+command!(BACK, "Arka", "Back", &[], always, |a, _| a.axis_view(-FRAC_PI_2, 0.0));
+command!(LEFT, "Sol", "Left", &[], always, |a, _| a.axis_view(0.0, 0.0));
 command!(ISO, "İzometrik", "Isometric", &[], always, |a, _| a.iso_view());
 
 macro_rules! projection {

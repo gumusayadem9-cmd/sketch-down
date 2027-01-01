@@ -83,6 +83,10 @@ fn click_select(app: &mut App, e: &Pointer) {
         app.open_group(i);
         return;
     }
+    if let (2, Pick::Replace, Some(Item::Note(i))) = (e.clicks, how, hit) {
+        app.write(i, false);
+        return;
+    }
     if let (2, Pick::Replace, Some(Item::Section(i))) = (e.clicks, how, hit) {
         app.toggle_cut(i as usize);
         return;
@@ -200,6 +204,7 @@ pub fn region_select(app: &mut App, r: &impl Region, window: bool, how: Pick) {
         }
     }
     items.extend(insts.into_iter().filter(|x| x.1).map(|x| Item::Inst(x.0)));
+    items.extend(app.notes_within(hit, window));
     for s in &app.scene.planes {
         if whole((0..4).map(|i| hit(s.corners[i], s.corners[(i + 1) % 4])).collect()) {
             items.insert(s.item);

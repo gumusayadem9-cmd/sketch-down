@@ -22,6 +22,9 @@ pub struct Section {
     /// Like `Edge::hidden`; the plane is not shown, but still cuts.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub hidden: u32,
+    /// See `tags`; 0 for none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tag: u32,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -271,7 +274,7 @@ mod tests {
                 (dvec3(0., 0., 2.), DVec3::Z, 0.),
                 (dvec3(0., 0., 0.), -DVec3::Z, 0.),
             ] {
-                let s = Section { id: 1, name: String::new(), symbol: String::new(), p, n, hidden: 0 };
+                let s = Section { id: 1, name: String::new(), symbol: String::new(), p, n, hidden: 0, tag: 0 };
                 let pl = s.placed(&xf);
                 let t = fill(&slice(&m, &xf, &pl), &pl);
                 assert!((area(&t, pl.n) - want).abs() < 1e-6, "{p} {n}: {}", area(&t, pl.n));
@@ -310,7 +313,7 @@ mod tests {
 
     #[test]
     fn damaged_planes_are_dropped() {
-        let s = |id, n| Section { id, name: String::new(), symbol: String::new(), p: DVec3::ZERO, n, hidden: 0 };
+        let s = |id, n| Section { id, name: String::new(), symbol: String::new(), p: DVec3::ZERO, n, hidden: 0, tag: 0 };
         let all = Sections { list: vec![s(1, DVec3::ZERO), s(2, DVec3::Z)], active: Some(1) };
         let c = all.clone().checked();
         assert_eq!((c.list.len(), c.active), (1, Some(0)));

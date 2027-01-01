@@ -436,7 +436,7 @@ fn tube(
         let Some(l) = loops.first() else { return };
         let n = newell(&l.iter().map(|&v| m.v(v)).collect::<Vec<_>>());
         if n.length() > 1e-12 {
-            m.faces.push(Some(Face { loops, n: n.normalize(), color, hidden: 0 }));
+            m.faces.push(Some(Face { loops, n: n.normalize(), color, hidden: 0, tag: 0 }));
         }
     };
     // Every visible section of a curve, and every line a corner leaves along one, is a curve.

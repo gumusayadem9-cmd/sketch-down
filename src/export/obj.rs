@@ -71,7 +71,7 @@ pub fn write(t: &Tree, stem: &str) -> Files {
                 o.push('\n');
             }
         }
-        for [a, b] in lines(m, false) {
+        for [a, b] in lines(node, false) {
             writeln!(o, "l {} {}", at[&a], at[&b]).unwrap();
         }
     });

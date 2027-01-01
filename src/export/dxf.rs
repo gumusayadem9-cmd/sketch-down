@@ -14,6 +14,8 @@ pub fn write(t: &Tree, unit: Unit) -> Vec<u8> {
         Unit::M => (6, 1.0),
         Unit::Cm => (5, 100.0),
         Unit::Mm => (4, 1000.0),
+        Unit::Ft => (2, 1.0 / Unit::Ft.scale()),
+        Unit::In => (1, 1.0 / Unit::In.scale()),
     };
     let mut layers: Vec<String> = vec!["0".into()];
     let mut body = String::new();
@@ -27,7 +29,7 @@ pub fn write(t: &Tree, unit: Unit) -> Vec<u8> {
             layers.push(layer.clone());
         }
         let at = |v: u32| xf.transform_point3(m.v(v)) * k;
-        let drawn: HashMap<(u32, u32), bool> = m.edges().map(|(_, e)| ((e.a.min(e.b), e.a.max(e.b)), e.visible())).collect();
+        let drawn: HashMap<(u32, u32), bool> = m.edges().map(|(_, e)| ((e.a.min(e.b), e.a.max(e.b)), node.draws(e))).collect();
         let hidden = |a: u32, b: u32| !drawn.get(&(a.min(b), a.max(b))).copied().unwrap_or(false);
         for (_, f, _) in node.faces() {
             let parts: Vec<Vec<u32>> = if f.loops[0].len() == 4 && convex(m, f) {
@@ -56,7 +58,7 @@ pub fn write(t: &Tree, unit: Unit) -> Vec<u8> {
                 }
             }
         }
-        for [a, b] in lines(m, false) {
+        for [a, b] in lines(node, false) {
             write!(body, "0\nLINE\n8\n{layer}\n").unwrap();
             point(&mut body, 0, at(a));
             point(&mut body, 1, at(b));

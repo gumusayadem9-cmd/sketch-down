@@ -56,7 +56,7 @@ pub fn write(t: &Tree, stem: &str) -> Files {
     for (k, node) in t.nodes.iter().enumerate() {
         let m = node.model;
         let mut used: Vec<usize> = vec![];
-        let edges = lines(m, true);
+        let edges = lines(node, true);
         let any = node.faces().next().is_some() || !edges.is_empty();
         if any {
             let (mut pos, mut at) = (vec![], BTreeMap::new());

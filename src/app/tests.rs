@@ -8,6 +8,8 @@ use glam::{DAffine3, DQuat, dvec3};
 use tools::{Pointer, TOOLS};
 
 mod interaction;
+mod notes;
+mod organise;
 
 impl App {
     pub fn headless() -> Self {

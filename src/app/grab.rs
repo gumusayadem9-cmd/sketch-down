@@ -21,6 +21,7 @@ pub struct Grab {
     items: HashSet<Item>,
     pub verts: HashSet<u32>,
     pub insts: HashSet<u32>,
+    pub notes: HashSet<u32>,
     sections: HashSet<u32>,
     xf: DAffine3,
     /// Leaves the originals behind.
@@ -43,13 +44,15 @@ impl Grab {
     }
     pub fn of(app: &App, items: HashSet<Item>) -> Option<Self> {
         let g = Self::hold(app, items);
-        (!g.verts.is_empty() || !g.insts.is_empty() || !g.sections.is_empty()).then_some(g)
+        let held = !g.verts.is_empty() || !g.insts.is_empty() || !g.notes.is_empty() || !g.sections.is_empty();
+        held.then_some(g)
     }
     fn hold(app: &App, items: HashSet<Item>) -> Self {
         Self {
             base: app.doc.clone(),
             verts: app.item_verts(&items),
-            insts: Parts::of(&items).insts,
+            insts: app.unlocked(&Parts::of(&items).insts),
+            notes: app.movable_notes(&items),
             sections: Parts::of(&items).sections,
             items,
             xf: DAffine3::IDENTITY,
@@ -77,6 +80,12 @@ impl Grab {
             app.doc.transform_sections(&self.sections, &self.xf);
             let m = &mut app.doc.model;
             if last { m.transform(&self.verts, &self.xf) } else { _ = m.drag(&self.verts, &self.xf) }
+            if !self.notes.is_empty() {
+                if last {
+                    app.doc.relink();
+                }
+                app.doc.transform_notes(&self.base, &self.notes, &self.xf);
+            }
         }
         app.touch_model();
         // An active plane cuts the groups here as well.
@@ -94,7 +103,7 @@ impl Grab {
     /// Normals, in active coordinates, of the faces that would bend if this left them.
     pub fn limits(&self) -> Vec<DVec3> {
         // A section plane is moved across itself.
-        if self.verts.is_empty() && self.insts.is_empty() && let Some(i) = self.sections.iter().next() {
+        if self.verts.is_empty() && self.insts.is_empty() && self.notes.is_empty() && let Some(i) = self.sections.iter().next() {
             let f = Frame::new(self.base.xf());
             let b = self.base.sections.list.get(*i as usize).map(|s| s.placed(&self.base.xf()).basis());
             return b.into_iter().flat_map(|b| [b.u, b.v]).map(|v| f.local_normal(v)).collect();
@@ -133,7 +142,7 @@ impl Grab {
         app.lock = None;
         if self.copy {
             let mut taken = vec![DAffine3::IDENTITY];
-            let held = self.held_model();
+            let (held, notes) = (self.held_model(), self.base.loose_notes(&self.notes));
             app.doc = self.base.clone();
             for xf in at {
                 let free = taken.iter().all(|t| !t.abs_diff_eq(*xf, 1e-8));
@@ -141,6 +150,7 @@ impl Grab {
                     taken.push(*xf);
                     app.doc.model.append(&held, xf);
                     app.sel = app.doc.copy_insts(&self.insts, xf).into_iter().map(Item::Inst).collect();
+                    app.sel.extend(app.doc.put_notes(&notes, xf).into_iter().map(Item::Note));
                     app.sel.extend(app.doc.copy_sections(&self.sections, xf).into_iter().map(Item::Section));
                 }
             }

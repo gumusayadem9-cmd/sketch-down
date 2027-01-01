@@ -23,6 +23,8 @@ mod inspector;
 mod marks;
 mod materials;
 mod nav;
+mod notes;
+mod organise;
 mod pages;
 mod recovery;
 #[cfg(test)]
@@ -47,7 +49,7 @@ use crate::look::{Look, Style};
 use crate::material::{Paint, Uv};
 use crate::render::{Item, Scene};
 use crate::settings::{SIDE_WIDTH, Settings, data_dir};
-use crate::units::Unit;
+use crate::units::Units;
 use eframe::egui::{self, Color32, Modifiers, Pos2, Rect, vec2};
 use eframe::glow;
 use files::Pending;
@@ -128,11 +130,25 @@ pub struct App {
     note: String,
     title: String,
     turkish: bool,
-    unit: Unit,
+    unit: Units,
     grid: bool,
     axes: bool,
     /// Show hidden and soft geometry, so that it can be picked.
     show_hidden: bool,
+    hide_guides: bool,
+    /// Shows everything in the colour of its tag.
+    color_by_tag: bool,
+    /// Text being edited in the view.
+    writing: Option<notes::Writing>,
+    order: organise::Order,
+    /// A factor to scale everything by, waiting for confirmation.
+    rescale: Option<f64>,
+    /// The dialog about units is open.
+    units_open: bool,
+    lettering: ui::letters::Lettering,
+    sights: notes::Sights,
+    /// For measuring text outside of drawing; absent in tests.
+    fonts: Option<egui::Context>,
     help: bool,
     /// The style for new documents, window and panels. `remember` adds language, unit, grid and axes.
     settings: Settings,
@@ -148,6 +164,7 @@ impl App {
         if let Some(dir) = data_dir() {
             app.recovery = recovery::Recovery::new(&dir.join("recovery"));
         }
+        app.fonts = Some(cc.egui_ctx.clone());
         if let Some(p) = path {
             app.load(p);
         }
@@ -201,10 +218,19 @@ impl App {
             note: String::new(),
             title: String::new(),
             turkish: settings.turkish,
-            unit: settings.unit,
+            unit: Units { comma: settings.turkish, ..settings.unit },
             grid: settings.grid,
             axes: settings.axes,
             show_hidden: false,
+            hide_guides: false,
+            color_by_tag: false,
+            writing: None,
+            order: organise::Order::default(),
+            rescale: None,
+            units_open: false,
+            lettering: Default::default(),
+            sights: notes::Sights::default(),
+            fonts: None,
             help: false,
             saved: settings.clone(),
             settings,
@@ -232,7 +258,7 @@ impl App {
                 s.window = [r.width(), r.height()];
             }
         });
-        (s.turkish, s.unit, s.grid, s.axes) = (self.turkish, self.unit, self.grid, self.axes);
+        (s.turkish, s.grid, s.axes) = (self.turkish, self.grid, self.axes);
         let old = &self.saved;
         let calm = Settings { window: old.window, maximized: old.maximized, side_width: old.side_width, ..s.clone() };
         // Not at every step of a slider.
@@ -246,13 +272,15 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.unit.comma = self.turkish;
         if ctx.input(|i| i.viewport().close_requested()) && self.dirty && !self.quitting {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.pending = Some(Pending::Quit);
         }
         egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
-        egui::Panel::left("tools").resizable(false).exact_size(84.0).show(ui, |ui| self.toolbar(ui));
+        let columns = ui::toolbar::columns(ui.available_height());
+        egui::Panel::left("tools").resizable(false).exact_size(ui::toolbar::width(columns)).show(ui, |ui| self.toolbar(ui, columns));
         let side = egui::Panel::right("side").resizable(true).default_size(self.settings.side_width);
         let side = side.size_range(SIDE_WIDTH).show(ui, |ui| self.side(ui));
         self.settings.side_width = side.response.rect.width();

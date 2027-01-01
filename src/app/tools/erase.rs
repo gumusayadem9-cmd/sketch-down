@@ -54,7 +54,7 @@ impl Erase {
         // Fast strokes must not jump over anything.
         let n = (from.distance(to) / 5.0).ceil().clamp(1.0, 24.0) as usize;
         for i in 1..=n {
-            let hit = app.edge_at(from.lerp(to, i as f32 / n as f32)).filter(|i| *i != Item::Outside);
+            let hit = app.rubbed_at(from.lerp(to, i as f32 / n as f32));
             if let Some(i) = hit.filter(|i| !self.marked.contains(i)) {
                 self.marked.extend(app.unit(i));
             }
@@ -77,6 +77,7 @@ fn apply(app: &mut App, items: &HashSet<Item>, way: Way) {
         Way::Erase => app.edit_doc(|d| {
             d.model.erase_edges(&p.edges);
             d.remove_insts(&p.insts);
+            d.remove_notes(&p.notes);
         }),
         Way::Hide => app.hide(items),
         Way::Soften if some(app, |e| !e.soft) => app.edit(|m| m.soften(p.edges, true)),
@@ -84,6 +85,7 @@ fn apply(app: &mut App, items: &HashSet<Item>, way: Way) {
             d.model.hide_edges(p.edges.iter().copied(), 0);
             d.model.soften(p.edges, false);
             d.hide_insts(&p.insts, 0);
+            d.hide_notes(&p.notes, 0);
         }),
         _ => {}
     }
@@ -128,7 +130,7 @@ impl Tool for Erase {
     fn overlay(&self, app: &App, p: &Painter, e: &Pointer) {
         if self.at.is_some() {
             app.tint_unit(p, &self.marked);
-        } else if let Some(i) = app.edge_at(e.pos).filter(|i| *i != Item::Outside) {
+        } else if let Some(i) = app.rubbed_at(e.pos) {
             app.tint_unit(p, &app.unit(i));
         }
         let text = match Way::of(e.mods) {

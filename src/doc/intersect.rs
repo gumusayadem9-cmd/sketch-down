@@ -31,18 +31,19 @@ impl Doc {
     /// not take part. Returns the new edges.
     pub fn intersect(&mut self, faces: &HashSet<u32>, insts: &HashSet<u32>, with: With) -> HashSet<u32> {
         let mut all: Vec<(Owner, Vec<Sheet>)> = vec![];
-        for (i, f) in self.model.faces().filter(|(_, f)| f.hidden == 0) {
+        for (i, f) in self.model.faces().filter(|(_, f)| f.hidden == 0 && self.tags.shows(f.tag)) {
             let mut s = vec![];
             Sheet::placed(&self.model, f, &DAffine3::IDENTITY, &mut s);
             all.push((Owner::Face(i), s));
         }
+        let tags = self.tags.clone();
         let gather = |m: &Model, xf: DAffine3, out: &mut Vec<Sheet>| {
-            m.faces().filter(|(_, f)| f.hidden == 0).for_each(|(_, f)| Sheet::placed(m, f, &xf, out));
+            m.faces().filter(|(_, f)| f.hidden == 0 && tags.shows(f.tag)).for_each(|(_, f)| Sheet::placed(m, f, &xf, out));
         };
         for (i, x) in self.insts.iter().enumerate() {
             let mut s = vec![];
-            self.visit_looks(x.def, x.xf, Look::default().within(x), &mut |m, xf, look| {
-                if !look.hidden {
+            self.visit_looks(x.def, x.xf, Look::default().within(x, &self.tags), &mut |m, xf, look| {
+                if !look.hidden && !look.off {
                     gather(m, xf, &mut s);
                 }
             });
@@ -51,7 +52,7 @@ impl Doc {
         if with == With::Model {
             let (back, mut s) = (self.xf().inverse(), vec![]);
             self.visit_rest(&mut |m, xf, place, look| {
-                if place == super::Place::Outside && !look.hidden {
+                if place == super::Place::Outside && !look.hidden && !look.off {
                     gather(m, back * xf, &mut s);
                 }
             });

@@ -25,8 +25,8 @@ impl Model {
         let edges = edges.into_iter().filter(|e| seen.insert(key(e.ends[0], e.ends[1])));
         let m = Self {
             verts: verts.into_iter().map(Some).collect(),
-            edges: edges.map(|e| Some(Edge { a: e.ends[0], b: e.ends[1], soft: e.soft, curve: e.curve > 0, group: e.curve, hidden: 0 })).collect(),
-            faces: faces.into_iter().map(|f| Some(Face { loops: f.loops, n: f.n, color: f.color, hidden: 0 })).collect(),
+            edges: edges.map(|e| Some(Edge { a: e.ends[0], b: e.ends[1], soft: e.soft, curve: e.curve > 0, group: e.curve, hidden: 0, tag: 0 })).collect(),
+            faces: faces.into_iter().map(|f| Some(Face { loops: f.loops, n: f.n, color: f.color, hidden: 0, tag: 0 })).collect(),
             ..Self::default()
         };
         let mut m = m.validated()?;

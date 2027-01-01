@@ -4,7 +4,8 @@
 use super::{Def, Doc, Inst, Look};
 use crate::frame::usable;
 use crate::material::{Materials, Paint};
-use crate::model::{Face, Model};
+use crate::model::{Edge, Face, Model};
+use crate::tags::Tags;
 use glam::DAffine3;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -17,13 +18,18 @@ pub struct Node<'a> {
     pub base: Option<Paint>,
     /// Numbers of other nodes and where they are placed.
     pub children: Vec<(usize, DAffine3)>,
+    tags: &'a Tags,
 }
 
 impl<'a> Node<'a> {
     /// Visible faces with their number and what they are painted with.
     pub fn faces(&self) -> impl Iterator<Item = (u32, &'a Face, Option<Paint>)> + use<'a> {
-        let base = self.base;
-        self.model.faces().filter(|(_, f)| f.hidden == 0).map(move |(i, f)| (i, f, f.color.or(base)))
+        let (base, tags) = (self.base, self.tags);
+        self.model.faces().filter(|(_, f)| f.hidden == 0 && tags.shows(f.tag)).map(move |(i, f)| (i, f, f.color.or(base)))
+    }
+    /// Whether an edge is drawn.
+    pub fn draws(&self, e: &Edge) -> bool {
+        e.visible() && self.tags.shows(e.tag)
     }
 }
 
@@ -43,19 +49,19 @@ impl Doc {
         let mut node = |d: usize, look: Look, nodes: &mut Vec<Node<'a>>, todo: &mut Vec<(usize, usize, Look)>| {
             // Equal paints have equal text, and a paint cannot be hashed as it is.
             *known.entry((d, format!("{:?}", look.color))).or_insert_with(|| {
-                nodes.push(Node { name: self.name(d), model: self.parts(d).0, base: look.color, children: vec![] });
+                nodes.push(Node { name: self.name(d), model: self.parts(d).0, base: look.color, children: vec![], tags: &self.tags });
                 todo.push((nodes.len() - 1, d, look));
                 nodes.len() - 1
             })
         };
         node(0, Look::default(), &mut nodes, &mut todo);
         while let Some((i, d, look)) = todo.pop() {
-            for x in self.parts(d).1.iter().filter(|x| x.hidden == 0) {
-                let child = node(x.def, look.within(x), &mut nodes, &mut todo);
+            for x in self.parts(d).1.iter().filter(|x| x.hidden == 0 && self.tags.shows(x.tag)) {
+                let child = node(x.def, look.within(x, &self.tags), &mut nodes, &mut todo);
                 nodes[i].children.push((child, x.xf));
             }
         }
-        Tree { nodes, at: DAffine3::IDENTITY, materials: &self.materials }
+        Tree { nodes, at: self.root, materials: &self.materials }
     }
 
     /// Builds a document from definitions, the first of which is the scene. References to
@@ -171,6 +177,23 @@ mod tests {
         assert_eq!(t.nodes[0].children.len(), 3);
         assert_eq!(t.nodes[0].children[0].0, t.nodes[0].children[1].0);
         assert_eq!(t.nodes[t.nodes[0].children[2].0].base, Some([9, 9, 9].into()));
+    }
+
+    #[test]
+    fn what_a_tag_hides_is_left_out_and_moved_axes_are_kept() {
+        let mut d = grouped(true);
+        let faces = |d: &Doc| {
+            let t = d.tree();
+            t.nodes.iter().map(|n| n.faces().count()).sum::<usize>()
+        };
+        let (all, tag) = (faces(&d), std::sync::Arc::make_mut(&mut d.tags).add("T"));
+        assert!(all > 0);
+        d.insts[0].tag = tag;
+        assert_eq!(faces(&d), all);
+        std::sync::Arc::make_mut(&mut d.tags).tag_mut(tag, |t| t.visible = false);
+        assert!(faces(&d) < all && d.tree().nodes[0].children.is_empty());
+        d.root = shift(4.);
+        assert_eq!(d.tree().at, shift(4.));
     }
 
     #[test]

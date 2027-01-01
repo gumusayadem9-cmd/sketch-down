@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use crate::app::commands::{Entry, MENUS, UNHIDE};
-use crate::units::Unit;
+use crate::units::{Format, Unit, Units};
 use eframe::egui::{Button, MenuBar, Shape, Stroke, Ui, vec2};
 
 impl App {
@@ -67,10 +67,25 @@ pub fn unhide(app: &mut App, ui: &mut Ui) {
     ui.menu_button(app.t("Göster", "Unhide"), |ui| entries(app, ui, UNHIDE));
 }
 
+/// What only some things offer.
+pub fn particular(app: &mut App, ui: &mut Ui) {
+    for c in crate::app::notes::CONTEXT.iter().chain([&&crate::app::tools::axes::ALIGN]) {
+        if (c.enabled)(app) {
+            entries(app, ui, &[Entry::Cmd(c)]);
+        }
+    }
+}
+
 pub fn settings(app: &mut App, ui: &mut Ui) {
     ui.label(app.t("Birim", "Units"));
     for u in Unit::ALL {
-        ui.radio_value(&mut app.unit, u, u.name());
+        if ui.radio(app.unit.format == Format::Decimal && app.unit.unit == u, u.name()).clicked() {
+            app.set_units(Units { unit: u, format: Format::Decimal, ..app.unit }.settle());
+        }
+    }
+    if ui.button(app.t("Birimler ve adımlar…", "Units and steps…")).clicked() {
+        app.units_open = true;
+        ui.close();
     }
     ui.separator();
     ui.radio_value(&mut app.turkish, true, "Türkçe");

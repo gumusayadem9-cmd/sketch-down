@@ -60,6 +60,7 @@ impl App {
             Refusal::Flaw(Flaw::Empty) => self.t("Yüzeyi yok, katı değil", "Has no faces, not a solid"),
             Refusal::Flaw(Flaw::Twisted) => self.t("İçi ve dışı ayırt edilemiyor, katı değil", "Inside and outside cannot be told apart, not a solid"),
             Refusal::Nested => self.t("İçinde başka gruplar var, katı değil", "Contains other groups, not a solid"),
+            Refusal::Locked => self.t("Kilitli: önce sağ tıkla ve kilidini aç", "Locked: right-click and unlock it first"),
             Refusal::Apart => self.t("Bu katılar birbirinin içine girmiyor", "These solids do not overlap"),
             Refusal::Vanished => self.t("Geriye hiçbir şey kalmıyor", "Nothing would be left"),
             Refusal::Muddled => self.t(

@@ -7,6 +7,7 @@ use crate::frame::{mirrored, normal_matrix};
 use crate::geom::Plane;
 use crate::material::{Materials, Paint, Uv};
 use crate::model::{Face, Model};
+use crate::note::{Note, What};
 use crate::section::{SectionLook, Shown, hides};
 use glam::{DAffine3, DVec2, DVec3, Vec3};
 use std::collections::{HashMap, HashSet};
@@ -18,6 +19,8 @@ pub enum Item {
     Face(u32),
     /// A group or component instance.
     Inst(u32),
+    /// A guide, dimension or text.
+    Note(u32),
     /// A section plane of the group being edited.
     Section(u32),
     /// Geometry outside the group being edited; visible but not selectable.
@@ -60,7 +63,35 @@ pub struct Scene {
     /// The section planes drawn.
     pub planes: Vec<Shown>,
     pub bounds: Option<(DVec3, DVec3)>,
+    /// Tags whose things are left out.
+    pub off: HashSet<u32>,
+    /// Paint everything in the colour of its tag.
+    pub tag_colors: Option<HashMap<u32, [u8; 3]>>,
+    /// Lines without ends, as very long segments.
+    pub guides: Vec<(Item, DVec3, DVec3)>,
+    /// Dimensions and texts, whose writing is added on the screen.
+    pub signs: Vec<Sign>,
 }
+
+/// A note that has writing.
+#[derive(Clone, Debug)]
+pub struct Sign {
+    pub owner: Item,
+    /// With its anchors where they are now.
+    pub note: Note,
+    pub xf: DAffine3,
+    pub picked: bool,
+    /// Hidden, and shown all the same.
+    pub ghost: bool,
+}
+
+/// Half the length of a guide in the world.
+const ENDLESS: f64 = 1000.0;
+/// Guides, and dimension lines.
+const GUIDE: [u8; 4] = [88, 74, 130, 255];
+const DRAWN: [u8; 4] = [40, 44, 54, 255];
+/// Dimensions that no longer measure what they were made for, and frames of locked groups.
+pub const LOST: [u8; 4] = [214, 48, 49, 255];
 
 #[derive(Clone, Copy)]
 pub struct Hit {
@@ -218,8 +249,8 @@ impl Scene {
         Self { rev, ..Default::default() }
     }
 
-    pub fn highlight(&mut self, a: DVec3, b: DVec3) {
-        line(&mut self.lines, a, b, LineLook::fixed(SELECTED, 2.2));
+    pub fn highlight(&mut self, a: DVec3, b: DVec3, locked: bool) {
+        line(&mut self.lines, a, b, LineLook::fixed(if locked { LOST } else { SELECTED }, 2.2));
     }
 
     /// Adds a model placed by `xf`; `owner` is `None` for the active one, whose parts are individually pickable.
@@ -231,14 +262,23 @@ impl Scene {
         let at = |v: u32| xf.transform_point3(m.v(v));
         let (flip, normals) = (mirrored(xf), normal_matrix(xf));
         let normal = |n: DVec3| (normals * n).normalize_or(DVec3::Z);
-        let shown = |e: &crate::model::Edge| s.show_hidden || e.visible();
+        let (off, show_hidden) = (std::mem::take(&mut s.off), s.show_hidden);
+        let on = |tag: u32| tag == 0 || !off.contains(&tag);
+        let shown = |e: &crate::model::Edge| (show_hidden || e.visible()) && on(e.tag);
+        let tag_colors = s.tag_colors.take();
         let mut seen: HashSet<u32> = HashSet::new();
         if m.edges().any(|(_, e)| !shown(e)) {
             seen.extend(m.edges().filter(|(_, e)| shown(e)).flat_map(|(_, e)| [e.a, e.b]));
         } else {
             seen.extend(m.verts().map(|v| v.0));
         }
-        for (i, p) in m.verts() {
+        // Geometry hidden by its tag does not count for the extents, other hidden geometry does.
+        let mut gone: HashSet<u32> = HashSet::new();
+        if !off.is_empty() {
+            gone.extend(m.edges().filter(|(_, e)| !on(e.tag)).flat_map(|(_, e)| [e.a, e.b]));
+            m.edges().filter(|(_, e)| on(e.tag)).for_each(|(_, e)| _ = (gone.remove(&e.a), gone.remove(&e.b)));
+        }
+        for (i, p) in m.verts().filter(|v| !gone.contains(&v.0)) {
             let p = xf.transform_point3(p);
             s.bounds = Some(s.bounds.map_or((p, p), |(l, h)| (l.min(p), h.max(p))));
             if !seen.contains(&i) {
@@ -270,10 +310,14 @@ impl Scene {
             let picked = owner.is_none() && sel.contains(&Item::Face(i));
             // Of hidden faces only the outline is shown, and the face itself while it is selected.
             let ghost = f.hidden > 0 || s.look.hidden;
-            if ghost && !s.show_hidden {
+            if ghost && !s.show_hidden || !on(f.tag) {
                 continue;
             }
-            let coat = f.color.or(s.look.color).and_then(|p| Coat::of(p, &s.materials));
+            let color = match &tag_colors {
+                Some(c) => c.get(if f.tag > 0 { &f.tag } else { &s.look.tag }).map(|c| (*c).into()),
+                None => f.color.or(s.look.color),
+            };
+            let coat = color.and_then(|p| Coat::of(p, &s.materials));
             let c = coat.as_ref().map_or([0, 0, 0, 255], |c| c.rgba);
             let skin = coat.as_ref().and_then(|c| c.skin.as_ref()).map(|k| k.on(m, f));
             let flags = coat.is_some() as u32 | (picked as u32) << 1 | (faded as u32) << 2 | (ghost as u32) << 3;
@@ -303,7 +347,7 @@ impl Scene {
             }
         }
         let first_curve = s.next_curve;
-        for (i, e) in m.edges() {
+        for (i, e) in m.edges().filter(|(_, e)| on(e.tag)) {
             let picked = owner.is_none() && sel.contains(&Item::Edge(i));
             let hidden = e.hidden > 0 || s.look.hidden;
             let shown = s.show_hidden || !(hidden || e.soft);
@@ -333,7 +377,7 @@ impl Scene {
             }
             if let (true, Some(sides)) = (s.outlines, &sides) {
                 for (f, forward) in sides.of(e.a, e.b) {
-                    let Some(f) = m.face(f).filter(|f| f.hidden == 0) else { continue };
+                    let Some(f) = m.face(f).filter(|f| f.hidden == 0 && on(f.tag)) else { continue };
                     if let Some(n) = l.normals.get_mut(l.faces) {
                         *n = normal(f.n).as_vec3() * if forward { 1.0 } else { -1.0 };
                     }
@@ -351,6 +395,47 @@ impl Scene {
             }
         }
         s.look.cuts = cuts;
+        (s.off, s.tag_colors) = (off, tag_colors);
+    }
+
+    /// Adds a note placed by `xf`, its anchors where they are now.
+    pub fn add_note(&mut self, note: Note, xf: DAffine3, owner: Item, picked: bool) {
+        let ghost = note.hidden > 0 || self.look.hidden;
+        if ghost && !self.show_hidden || self.off.contains(&note.tag) {
+            return;
+        }
+        let color = match &note {
+            _ if picked => SELECTED,
+            n if n.lost() => LOST,
+            n if n.is_guide() => GUIDE,
+            _ => DRAWN,
+        };
+        let pale = ghost || owner == Item::Outside;
+        let look = LineLook { dotted: note.is_guide() || ghost, ..LineLook::fixed(if pale { [150, 150, 165, 255] } else { color }, if picked { 2.2 } else { 1.2 }) };
+        let at = |p: DVec3| xf.transform_point3(p);
+        match note.what {
+            What::Line { p, d } => {
+                let (p, d) = (at(p), xf.transform_vector3(d).normalize_or_zero());
+                // In parts, because coordinates are less precise the larger they are.
+                let cuts = [-ENDLESS, -ENDLESS / 30.0, -1.0, 1.0, ENDLESS / 30.0, ENDLESS];
+                cuts.windows(2).for_each(|w| line(&mut self.lines, p + d * w[0], p + d * w[1], look));
+                self.guides.push((owner, p - d * ENDLESS, p + d * ENDLESS));
+                return;
+            }
+            What::Point { p, from } => {
+                self.verts.push((owner, at(p)));
+                if let Some(q) = from {
+                    line(&mut self.lines, at(q), at(p), look);
+                    self.edges.push((owner, at(q), at(p), false));
+                    self.curves.push(0);
+                }
+            }
+            _ => {}
+        }
+        for [a, b] in note.lines() {
+            line(&mut self.lines, at(a), at(b), look);
+        }
+        self.signs.push(Sign { owner, note, xf, picked, ghost });
     }
 
     pub fn raycast(&self, ray: &crate::geom::Ray, skip: impl Fn(Item) -> bool) -> Option<Hit> {

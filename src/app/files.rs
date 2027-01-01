@@ -4,6 +4,7 @@ use super::App;
 use super::pages::Tabs;
 use crate::doc::Doc;
 use crate::look::Look;
+use crate::units::Units;
 use eframe::egui::{self, Ui};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -40,6 +41,7 @@ impl App {
     fn reset(&mut self, d: Doc) {
         self.cancel();
         self.doc = d;
+        self.unit = Units { comma: self.turkish, ..self.doc.units.unwrap_or(self.settings.unit) };
         self.reframe();
         self.undo.clear();
         self.redo.clear();
@@ -59,6 +61,7 @@ impl App {
             rfd::FileDialog::new().add_filter("sketch-down", &["skd"]).set_file_name("model.skd").save_file()
         });
         let Some(path) = path else { return false };
+        self.doc.units = Some(self.unit);
         self.doc.last_view = Some(Arc::new(self.present_view(String::new())));
         // Write next to the target first, so a failure cannot destroy the old file.
         let tmp = path.with_extension("skd.tmp");

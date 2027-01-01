@@ -18,6 +18,8 @@ static SECTIONS: &[&Section] = &[
     &panels::materials::SECTION,
     &panels::info::SECTION,
     &panels::components::SECTION,
+    &panels::tags::SECTION,
+    &panels::outliner::SECTION,
     &panels::styles::SECTION,
     &panels::scenes::SECTION,
     &panels::shadows::SECTION,
@@ -26,7 +28,7 @@ static SECTIONS: &[&Section] = &[
 
 /// Folded until opened; everything else starts open. egui remembers changes while the program runs.
 static FOLDED: &[&Section] =
-    &[&panels::styles::SECTION, &panels::scenes::SECTION, &panels::shadows::SECTION, &panels::fog::SECTION];
+    &[&panels::tags::SECTION, &panels::outliner::SECTION, &panels::styles::SECTION, &panels::scenes::SECTION, &panels::shadows::SECTION, &panels::fog::SECTION];
 
 impl App {
     pub fn side(&mut self, ui: &mut Ui) {

@@ -1,6 +1,7 @@
 //! A scene: a saved way of looking at the model. ("Scene" already names the geometry to draw.)
 
 use crate::camera::Camera;
+use crate::doc::Hidden;
 use crate::look::{Look, lenient};
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +13,12 @@ pub struct Page {
     pub camera: Camera,
     #[serde(deserialize_with = "lenient")]
     pub look: Look,
+    /// Tags and folders of tags that are switched off; files from before that have none.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub off: Option<[Vec<u32>; 2]>,
+    /// What is hidden.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub hidden: Option<Vec<Hidden>>,
     /// The section planes that cut. Absent from older files, whose scenes leave them alone.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub cuts: Option<Vec<u32>>,

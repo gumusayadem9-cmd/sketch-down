@@ -28,6 +28,7 @@ pub enum Refusal {
     Flaw(Flaw),
     /// Holds groups of its own.
     Nested,
+    Locked,
     /// The two have no volume in common.
     Apart,
     /// Nothing would be left.
@@ -40,6 +41,9 @@ impl Doc {
     /// What keeps an instance from being used as a solid.
     pub fn solid_refusal(&self, i: usize) -> Option<Refusal> {
         let x = self.insts.get(i)?;
+        if x.locked {
+            return Some(Refusal::Locked);
+        }
         let (m, insts) = self.parts(x.def);
         if insts.is_empty() { self.placed(x, &DAffine3::IDENTITY, m).flaw().map(Refusal::Flaw) } else { Some(Refusal::Nested) }
     }
@@ -71,6 +75,9 @@ impl Doc {
         let mut solids = vec![];
         for &i in which {
             let Some(x) = self.insts.get(i) else { return Ok(vec![]) };
+            if x.locked {
+                return Err((Some(i), Refusal::Locked));
+            }
             let (m, insts) = self.parts(x.def);
             if !insts.is_empty() {
                 return Err((Some(i), Refusal::Nested));
@@ -93,6 +100,7 @@ impl Doc {
             }
             Ok(m)
         };
+        let tag = which.first().and_then(|&i| self.insts.get(i)).map_or(0, |x| x.tag);
         let results = match op {
             Shell => vec![chain(Op::Union)?.without_voids()],
             Union => vec![chain(Op::Union)?],
@@ -125,7 +133,7 @@ impl Doc {
             let name = self.next_name(stem);
             self.defs.push(Arc::new(Def { name, component: false, model, ..Def::default() }));
             let xf = frame * DAffine3::from_translation(low);
-            self.insts.push(Inst { color: main.color.filter(|_| one), ..Inst::new(self.defs.len() - 1, xf) });
+            self.insts.push(Inst { color: main.color.filter(|_| one), tag, ..Inst::new(self.defs.len() - 1, xf) });
         }
         Ok((first..self.insts.len()).collect())
     }

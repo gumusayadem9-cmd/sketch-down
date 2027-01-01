@@ -70,7 +70,9 @@ impl Start {
             return p;
         }
         let mut along = AXES.into_iter().filter(|a| a.dot(n).abs() < 1e-9).map(|a| self.from + a * (p - self.from).dot(a));
-        along.find(|q| near(app, *q, e, NEAR)).unwrap_or(p)
+        let p = along.find(|q| near(app, *q, e, NEAR)).unwrap_or(p);
+        let (f, d) = (app.frame(), p - self.from);
+        f.along(d, app.unit.round(f.len(d))).map_or(p, |d| self.from + d)
     }
 }
 
@@ -92,9 +94,6 @@ pub fn parse_radius(app: &App, text: &str) -> Option<f64> {
 pub fn parse_angle(text: &str) -> Option<f64> {
     let v: f64 = text.trim().replace(',', ".").parse().ok()?;
     v.is_finite().then_some(v.to_radians())
-}
-pub fn degrees(a: f64) -> String {
-    format!("{:.1}°", a.to_degrees())
 }
 
 /// Adds the shape to the model unless it is degenerate. Its size may be retyped.

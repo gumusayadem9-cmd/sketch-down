@@ -414,8 +414,9 @@ impl App {
         let straight = |id: u32| m.edge(id).is_some_and(|e| !e.curve && !ctx.skips_vert(e.a) && !ctx.skips_vert(e.b));
         let own = self.scene.own_edges.iter().map(|e| (Some(e.0), e.1, e.2));
         let rest = self.rest.edges.iter().filter(|e| !e.3).map(|e| (None, e.1, e.2));
+        let guides = self.scene.guides.iter().chain(&self.rest.guides).map(|e| (None, e.1, e.2));
         let mut v = vec![];
-        for (id, p, q) in own.chain(rest) {
+        for (id, p, q) in own.chain(rest).chain(guides) {
             let (d, r) = (q - p, w - p);
             let t = r.dot(d) / d.length_squared();
             let near = (-1e-3..=1.001).contains(&t) && (r - d * t).length_squared() < EPS * EPS;

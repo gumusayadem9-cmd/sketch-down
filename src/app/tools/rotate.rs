@@ -32,14 +32,13 @@ pub static INFO: ToolInfo = ToolInfo {
 
 /// Radius of the protractor in screen points.
 const RADIUS: f32 = 62.0;
-const TICK: f64 = PI / 12.0;
 
 /// A protractor in the world.
 #[derive(Clone, Copy)]
 pub struct Dial {
-    centre: DVec3,
+    pub centre: DVec3,
     /// Unit normal, which is what things turn about.
-    axis: DVec3,
+    pub axis: DVec3,
 }
 
 impl Dial {
@@ -56,19 +55,19 @@ impl Dial {
         } - self.centre;
         (v - self.axis * v.dot(self.axis)).try_normalize()
     }
-    /// Angle from `zero` to the pointer: exact on corners, else in ticks near the dial
-    /// and in tenths of a degree further out.
-    fn read(&self, app: &App, e: &Pointer, zero: DVec3) -> Option<f64> {
+    /// Angle from `zero` to the pointer: exact on corners, else near the dial in the steps
+    /// chosen for angles, and in tenths of a degree further out.
+    pub fn read(&self, app: &App, e: &Pointer, zero: DVec3) -> Option<f64> {
         let v = self.towards(app, e)?;
         let a = zero.cross(v).dot(self.axis).atan2(zero.dot(v));
         if e.snap.kind.point() {
             return Some(a);
         }
         let near = app.camera.project(self.centre, app.rect).is_some_and(|c| c.distance(e.pos) < RADIUS * 1.2);
-        let step = if near { TICK } else { PI / 1800.0 };
+        let step = if near && app.unit.snap_angle { app.unit.angle_step.to_radians() } else { PI / 1800.0 };
         Some((a / step).round() * step)
     }
-    fn turned(&self, v: DVec3, angle: f64) -> DVec3 {
+    pub fn turned(&self, v: DVec3, angle: f64) -> DVec3 {
         DQuat::from_axis_angle(self.axis, angle) * v
     }
     /// The turn in active coordinates.
@@ -76,12 +75,12 @@ impl Dial {
         let (w, c) = (app.doc.xf(), DAffine3::from_translation(self.centre));
         w.inverse() * c * DAffine3::from_quat(DQuat::from_axis_angle(self.axis, angle)) * c.inverse() * w
     }
-    fn color(&self, app: &App) -> Color32 {
+    pub fn color(&self, app: &App) -> Color32 {
         let f = app.frame();
         let along = |i: &usize| f.vector(AXES[*i]).normalize().dot(self.axis).abs() > 1.0 - 1e-9;
         (0..3).find(along).map_or(Color32::from_rgb(60, 60, 70), |i| AXIS_COLORS[i])
     }
-    fn draw(&self, app: &App, p: &Painter, zero: DVec3) {
+    pub fn draw(&self, app: &App, p: &Painter, zero: DVec3) {
         let at = |v: DVec3| app.camera.project(self.centre + v, app.rect);
         let Some(c) = at(DVec3::ZERO) else { return };
         let r = app.camera.span(self.centre, app.rect, RADIUS as f64);
@@ -97,9 +96,13 @@ impl Dial {
         }
         ring(1.0, 2.0);
         ring(0.62, 1.0);
-        for i in 0..24 {
-            let v = self.turned(zero, i as f64 * TICK) * r;
-            let inner = if i % 6 == 0 { 0.62 } else { 0.86 };
+        // Where the angle settles near the dial, unless those places are too close together.
+        let u = app.unit;
+        let step = if u.snap_angle && u.angle_step >= 5.0 { u.angle_step } else { 15.0 };
+        for i in 0..(360.0 / step).ceil() as u32 {
+            let a = i as f64 * step;
+            let v = self.turned(zero, a.to_radians()) * r;
+            let inner = if a % 90.0 == 0.0 { 0.62 } else { 0.86 };
             if let (Some(a), Some(b)) = (at(v * inner), at(v)) {
                 p.line_segment([a, b], Stroke::new(1.0, color));
             }
@@ -188,17 +191,17 @@ impl Turn {
         world_seg(app, p, d.centre, d.centre + self.zero * reach, Stroke::new(1.2, c));
         world_seg(app, p, d.centre, d.centre + d.turned(self.zero, self.angle) * reach, Stroke::new(2.0, c));
         let plus = if self.grab.copying() { "+ " } else { "" };
-        app.tip(p, e, &format!("{plus}{:.1}°", self.angle.abs().to_degrees()));
+        app.tip(p, e, &format!("{plus}{}", app.unit.angle(self.angle.abs())));
     }
 }
 
 /// World length of the lines drawn from the centre.
-fn reach(app: &App, centre: DVec3) -> f64 {
+pub fn reach(app: &App, centre: DVec3) -> f64 {
     app.camera.span(centre, app.rect, app.rect.height() as f64 * 0.4)
 }
 
 /// Triangles from `c` to consecutive points.
-fn fan(p: &Painter, c: Pos2, pts: &[Pos2], closed: bool, color: Color32) {
+pub fn fan(p: &Painter, c: Pos2, pts: &[Pos2], closed: bool, color: Color32) {
     let mut m = Mesh::default();
     m.colored_vertex(c, color);
     pts.iter().for_each(|q| m.colored_vertex(*q, color));
@@ -208,7 +211,7 @@ fn fan(p: &Painter, c: Pos2, pts: &[Pos2], closed: bool, color: Color32) {
     }
     p.add(m);
 }
-fn world_seg(app: &App, p: &Painter, a: DVec3, b: DVec3, s: Stroke) {
+pub fn world_seg(app: &App, p: &Painter, a: DVec3, b: DVec3, s: Stroke) {
     if let Some(q) = app.camera.project_seg(a, b, app.rect) {
         p.line_segment(q, s);
     }
@@ -239,7 +242,7 @@ enum State {
 }
 
 /// Normal, in the world, of the plane the protractor lies in at the pointer.
-fn plane_at(app: &App, e: &Pointer) -> DVec3 {
+pub fn plane_at(app: &App, e: &Pointer) -> DVec3 {
     let f = app.frame();
     if let Some(n) = e.snap.n {
         return f.normal(n);
@@ -249,7 +252,7 @@ fn plane_at(app: &App, e: &Pointer) -> DVec3 {
     let i = if facing(2) > 0.2 { 2 } else { (0..3).max_by(|a, b| facing(*a).total_cmp(&facing(*b))).unwrap_or(2) };
     f.normal(AXES[i])
 }
-fn locked(app: &App) -> Option<DVec3> {
+pub fn locked(app: &App) -> Option<DVec3> {
     app.lock.map(|i| app.frame().vector(AXES[i]).normalize()).or_else(|| app.infer.down_axis())
 }
 

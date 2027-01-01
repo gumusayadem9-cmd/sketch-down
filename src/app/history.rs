@@ -11,6 +11,7 @@ impl App {
     /// Records a change that has already been made; `before` is the state to go back to.
     pub fn commit(&mut self, before: Doc) {
         self.undo.push(before);
+        self.doc.relink();
         self.doc.model.group_curves();
         self.infer.release_down();
         self.redo.clear();
@@ -45,6 +46,7 @@ impl App {
         let (m, n) = (&self.doc.model, self.doc.insts.len());
         self.sel.retain(|i| match i {
             Item::Inst(i) => (*i as usize) < n,
+            Item::Note(i) => (*i as usize) < self.doc.notes.len(),
             Item::Section(i) => (*i as usize) < self.doc.sections.list.len(),
             Item::Outside => false,
             Item::Edge(e) => m.edge(*e).is_some(),

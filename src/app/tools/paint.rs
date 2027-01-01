@@ -57,7 +57,7 @@ fn targets(app: &App, hit: Item, fill: Fill) -> HashSet<Item> {
     let colour = colour.map(material::Paint::bare);
     let same = |i: &Item| match *i {
         Item::Face(f) => m.face(f).is_some_and(|f| f.color.map(material::Paint::bare) == colour && app.sees_face(f)),
-        Item::Inst(i) => insts.get(i as usize).is_some_and(|i| i.color.map(material::Paint::bare) == colour && (app.show_hidden || i.hidden == 0)),
+        Item::Inst(i) => insts.get(i as usize).is_some_and(|x| x.color.map(material::Paint::bare) == colour && app.sees_inst(x)),
         _ => false,
     };
     let mut items: HashSet<Item> = match (fill, hit) {

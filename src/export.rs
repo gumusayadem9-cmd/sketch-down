@@ -141,9 +141,10 @@ pub fn places(f: &Face, p: Option<Paint>, t: &Texture) -> impl Fn(DVec3) -> DVec
 }
 
 /// Visible edges, as pairs of vertices. Of those beside faces, only when `all`.
-pub fn lines(m: &Model, all: bool) -> Vec<[u32; 2]> {
+pub fn lines(n: &Node, all: bool) -> Vec<[u32; 2]> {
+    let m = n.model;
     let used: HashSet<u32> = if all { HashSet::new() } else { m.edge_faces().into_keys().collect() };
-    m.edges().filter(|(i, e)| e.visible() && !used.contains(i)).map(|(_, e)| [e.a, e.b]).collect()
+    m.edges().filter(|(i, e)| n.draws(e) && !used.contains(i)).map(|(_, e)| [e.a, e.b]).collect()
 }
 
 /// Visits every node where it appears in the world, with the name of the outermost group around it.
@@ -159,7 +160,7 @@ pub fn placed<'t>(t: &'t Tree<'_>, f: &mut dyn FnMut(&'t Node<'t>, DAffine3, &'t
 
 /// Whether everything with faces is a closed solid, as 3D printing needs.
 pub fn all_closed(t: &Tree) -> bool {
-    t.nodes.iter().all(|n| n.model.faces().next().is_none() || n.model.volume().is_some() && n.model.faces().all(|f| f.1.hidden == 0))
+    t.nodes.iter().all(|n| n.model.faces().next().is_none() || n.model.volume().is_some() && n.faces().count() == n.model.faces().count())
 }
 
 /// Triangles in the world with their normals.

@@ -299,7 +299,7 @@ impl Tool for Offset {
         let Some(op) = &mut self.op else { return };
         if let Some(p) = app.onto(e, &op.outline.local) {
             let d = op.outline.measure(op.outline.plane.to2(app.frame().world(p)));
-            op.set(app, d);
+            op.set(app, if e.snap.kind.exact() { d } else { app.unit.round(d) });
         }
     }
     fn release(&mut self, app: &mut App, e: &Pointer) {

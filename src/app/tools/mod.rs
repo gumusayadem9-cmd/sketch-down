@@ -6,18 +6,22 @@
 mod arc;
 mod arc2;
 mod circle;
+pub mod axes;
+pub mod dimension;
 mod entry;
 mod erase;
 mod flip;
 mod follow_me;
 mod freehand;
 pub mod lasso;
+pub mod letters;
 mod line;
 mod measure;
 pub mod move_tool;
 pub mod navigate;
 pub mod paint;
 mod offset;
+pub mod protractor;
 mod push_pull;
 pub mod rect;
 mod rotate;
@@ -31,6 +35,7 @@ pub mod solid;
 mod still;
 #[cfg(test)]
 mod transform_tests;
+pub mod text;
 pub mod walk;
 
 use super::snap::{Snap, Snapping};
@@ -45,7 +50,8 @@ pub static TOOLS: &[&[&ToolInfo]] = &[
     &[&rect::INFO, &rotated_rect::INFO, &circle::INFO, &circle::POLYGON],
     &[&arc2::INFO, &arc::CENTRE, &arc::THREE, &arc::PIE],
     &[&push_pull::INFO, &follow_me::INFO, &move_tool::INFO, &rotate::INFO, &scale::INFO, &flip::INFO, &offset::INFO, &erase::INFO],
-    &[&paint::INFO, &skin::INFO, &measure::INFO],
+    &[&paint::INFO, &skin::INFO],
+    &[&measure::INFO, &protractor::INFO, &dimension::INFO, &text::INFO, &axes::INFO, &letters::INFO],
     &[&solid::SHELL, &solid::UNION, &solid::SUBTRACT, &solid::TRIM, &solid::INTERSECT, &solid::SPLIT],
     &[&section::INFO],
     &[&navigate::ORBIT, &navigate::PAN, &navigate::ZOOM, &navigate::ZOOM_WINDOW],

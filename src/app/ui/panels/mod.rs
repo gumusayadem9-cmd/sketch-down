@@ -7,3 +7,5 @@ pub mod materials;
 pub mod scenes;
 pub mod shadows;
 pub mod styles;
+pub mod outliner;
+pub mod tags;

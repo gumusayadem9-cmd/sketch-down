@@ -533,7 +533,7 @@ impl Cut {
                 }
                 Some(e)
             });
-            let plain = Edge { a: k.0, b: k.1, soft: false, curve: false, group: 0, hidden: 0 };
+            let plain = Edge { a: k.0, b: k.1, soft: false, curve: false, group: 0, hidden: 0, tag: 0 };
             let curve = src.iter().flatten().find(|e| e.curve);
             // Smooth or hidden only as far as the faces beside it are still the ones it joined.
             let mut whole = src.iter().enumerate().filter(|(s, e)| e.is_some() && beside[k].iter().all(|b| b == s));
@@ -595,7 +595,7 @@ impl Cut {
             if loops.iter().any(|l| l.len() < 3) {
                 return None;
             }
-            m.faces.push(Some(Face { loops, n, color: f.color, hidden: f.hidden }));
+            m.faces.push(Some(Face { loops, n, color: f.color, hidden: f.hidden, tag: f.tag }));
         }
         m.renumber_curves(1);
         // Points within the tolerance of each other have become one, which may have bent a face.

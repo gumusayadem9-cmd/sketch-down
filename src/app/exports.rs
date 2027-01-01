@@ -126,7 +126,7 @@ impl App {
             Format::Obj => obj::write(&tree, &stem),
             Format::Glb => plain(glb::write(&tree)),
             Format::Stl => plain(stl::write(&tree)),
-            Format::Dxf => plain(dxf::write(&tree, self.unit)),
+            Format::Dxf => plain(dxf::write(&tree, self.unit.base())),
         };
         let open = format == Format::Stl && !all_closed(&tree);
         let warning = if open { self.t(" — kapalı olmayan parçalar var, baskıda sorun çıkabilir", " — some parts are not closed, which may not print") } else { "" };

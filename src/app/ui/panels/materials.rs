@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::app::ui::side::Section;
 use crate::material::{Material, Paint, stock};
-use crate::units::Unit;
+use crate::units::Units;
 use eframe::egui::{Button, Color32, DragValue, Popup, Rect, Response, Sense, Slider, Stroke, StrokeKind, TextEdit, TextureHandle, Ui, pos2, vec2};
 use std::sync::Arc;
 
@@ -214,7 +214,7 @@ fn details(app: &mut App, ui: &mut Ui, p: Paint, m: &Material) {
 }
 
 /// A length that can be dragged or typed in any unit.
-fn length(ui: &mut Ui, unit: Unit, v: &mut f64) -> bool {
+fn length(ui: &mut Ui, unit: Units, v: &mut f64) -> bool {
     let speed = (*v * 0.01).max(1e-4);
     let d = DragValue::new(v).speed(speed).range(1e-3..=1e5).update_while_editing(false);
     ui.add(d.custom_formatter(move |x, _| unit.fmt(x)).custom_parser(move |s| unit.parse(s))).changed()

@@ -1,6 +1,6 @@
 //! The View and Camera menus.
 
-use super::App;
+use super::{App, sections};
 use super::commands::{Command, Entry, Menu, command, toggle};
 use super::tools::{navigate, walk};
 use crate::camera::Projection;
@@ -11,6 +11,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 pub static VIEW: &[Entry] = &[
     Cmd(&AXES), Cmd(&GRID), Cmd(&HIDDEN), Line,
+    Cmd(&sections::PLANES), Cmd(&sections::CUTS), Cmd(&sections::FILL), Line,
     Cmd(&SHADOWS), Cmd(&FOG), Line,
     Sub(&Menu {
         tr: "Kenar stili",

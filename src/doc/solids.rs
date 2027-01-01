@@ -1,6 +1,6 @@
 //! The solid tools on groups and components.
 
-use super::{Def, Doc, Id, Inst};
+use super::{Def, Doc, Inst};
 use crate::frame::{mirrored, usable};
 use crate::model::Model;
 use crate::model::solid::{Flaw, Op, combine};
@@ -121,7 +121,7 @@ impl Doc {
             let all = model.verts().map(|v| v.0).collect();
             model.translate(&all, -low);
             let name = self.next_name(stem);
-            self.defs.push(Arc::new(Def { name, component: false, model, insts: vec![], id: Id::default() }));
+            self.defs.push(Arc::new(Def { name, component: false, model, ..Def::default() }));
             let xf = frame * DAffine3::from_translation(low);
             self.insts.push(Inst { color: main.color.filter(|_| one), ..Inst::new(self.defs.len() - 1, xf) });
         }

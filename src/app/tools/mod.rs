@@ -23,6 +23,7 @@ pub mod rect;
 mod rotate;
 mod rotated_rect;
 mod scale;
+pub mod section;
 pub mod select;
 mod shape;
 pub mod solid;
@@ -45,6 +46,7 @@ pub static TOOLS: &[&[&ToolInfo]] = &[
     &[&push_pull::INFO, &follow_me::INFO, &move_tool::INFO, &rotate::INFO, &scale::INFO, &flip::INFO, &offset::INFO, &erase::INFO],
     &[&paint::INFO, &measure::INFO],
     &[&solid::SHELL, &solid::UNION, &solid::SUBTRACT, &solid::TRIM, &solid::INTERSECT, &solid::SPLIT],
+    &[&section::INFO],
     &[&navigate::ORBIT, &navigate::PAN, &navigate::ZOOM, &navigate::ZOOM_WINDOW],
     &[&walk::POSITION, &walk::WALK, &navigate::LOOK],
 ];

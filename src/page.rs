@@ -12,6 +12,9 @@ pub struct Page {
     pub camera: Camera,
     #[serde(deserialize_with = "lenient")]
     pub look: Look,
+    /// The section planes that cut. Absent from older files, whose scenes leave them alone.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub cuts: Option<Vec<u32>>,
 }
 
 impl Page {

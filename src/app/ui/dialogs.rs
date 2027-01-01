@@ -13,6 +13,7 @@ impl App {
                 self.pending = None;
             }
         }
+        self.section_dialog(ctx);
         if self.help {
             let r = Modal::new(Id::unique("help")).show(ctx, |ui| self.shortcuts(ui));
             if r.should_close() {

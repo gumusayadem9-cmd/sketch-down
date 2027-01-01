@@ -6,6 +6,7 @@ use super::{App, ui};
 use crate::doc::{Look, Place};
 use crate::gl::{Casting, Sunlight, View};
 use crate::render::{Item, Scene};
+use crate::section::clip_seg;
 use eframe::egui::{self, Color32, Event, Painter, Pos2, Rect, Sense, Stroke, vec2};
 use eframe::egui_glow;
 use glam::{DMat4, DVec3, Vec4};
@@ -21,6 +22,7 @@ impl App {
         let look = Look { hidden: false, ..self.doc.look() };
         let mut scene = Scene::new(self.rev);
         (scene.outlines, scene.show_hidden, scene.look) = (outlines, show_hidden, look);
+        scene.sections = self.look.sections;
         scene.add(&self.doc.model, &xf, None, &self.sel);
         self.units.take();
         for &i in &Parts::of(&self.sel).insts {
@@ -33,10 +35,16 @@ impl App {
             None => self.doc.model.volume(),
         };
         self.volume = volume.map(|v| self.frame().volume(v));
+        if self.look.sections.planes {
+            for s in self.doc.planes(show_hidden).into_iter().filter(|s| s.item != Item::Outside) {
+                let selected = self.sel.contains(&s.item);
+                scene.show_plane(s, selected);
+            }
+        }
         self.scene = Arc::new(scene);
         if self.stale_rest {
             let mut rest = Scene::new(self.rev);
-            (rest.outlines, rest.show_hidden) = (outlines, show_hidden);
+            (rest.outlines, rest.show_hidden, rest.sections) = (outlines, show_hidden, self.look.sections);
             let none = HashSet::new();
             self.doc.visit_rest(&mut |m, xf, place, look| {
                 if look.hidden && !show_hidden {
@@ -49,6 +57,11 @@ impl App {
                 };
                 rest.add(m, &xf, Some(owner), &none);
             });
+            if self.look.sections.planes {
+                for s in self.doc.planes(show_hidden).into_iter().filter(|s| s.item == Item::Outside) {
+                    rest.show_plane(s, false);
+                }
+            }
             self.rest = Arc::new(rest);
         }
         self.stale = false;
@@ -63,7 +76,7 @@ impl App {
         // The first frame, after a file given on the command line was loaded blindly.
         let first = self.rect.width() <= 1.0;
         self.rect = rect;
-        if self.scene.outlines != self.look.style.profiles {
+        if (self.scene.outlines, self.scene.sections) != (self.look.style.profiles, self.look.sections) {
             (self.stale, self.stale_rest) = (true, true);
         }
         if self.stale {
@@ -78,7 +91,7 @@ impl App {
         let ctx = ui.ctx().clone();
         self.advance_play(&ctx);
         self.advance_view(&ctx);
-        let blocked = self.pending.is_some() || self.help;
+        let blocked = self.pending.is_some() || self.help || self.naming.is_some();
         let (pos, mods) = ui.input(|i| (i.pointer.latest_pos().unwrap_or(rect.center()), i.modifiers));
         // Inference costs time on large models and means nothing while the view turns.
         let moving = self.nav.dragging || self.flying();
@@ -128,6 +141,7 @@ impl App {
 
         let p = ui.painter_at(rect);
         self.paint_model(&p, ctx.pixels_per_point());
+        self.draw_symbols(&p);
         if (inside && !moving) || self.tool().busy() {
             self.tool().overlay(self, &p, &e);
         }
@@ -262,7 +276,11 @@ impl App {
             Item::Face(f) => self.tint_face(p, f, Color32::from_rgba_unmultiplied(40, 120, 255, 45)),
             Item::Edge(e) => {
                 if let Some(e) = self.doc.model.edge(e) {
-                    self.seg(p, self.doc.model.v(e.a), self.doc.model.v(e.b), Stroke::new(3.0, blue));
+                    let (f, m) = (self.frame(), &self.doc.model);
+                    let cuts = if self.scene.sections.cuts { &self.scene.look.cuts[..] } else { &[] };
+                    if let Some((a, b)) = clip_seg(f.world(m.v(e.a)), f.world(m.v(e.b)), cuts) {
+                        self.seg(p, f.local(a), f.local(b), Stroke::new(3.0, blue));
+                    }
                 }
             }
             Item::Inst(i) => {
@@ -270,6 +288,7 @@ impl App {
                     self.seg(p, a, b, Stroke::new(1.5, blue));
                 }
             }
+            Item::Section(i) => self.tint_section(p, i, blue),
             Item::Outside => {}
         }
     }

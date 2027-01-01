@@ -45,6 +45,7 @@ impl App {
         let (m, n) = (&self.doc.model, self.doc.insts.len());
         self.sel.retain(|i| match i {
             Item::Inst(i) => (*i as usize) < n,
+            Item::Section(i) => (*i as usize) < self.doc.sections.list.len(),
             Item::Outside => false,
             Item::Edge(e) => m.edge(*e).is_some(),
             Item::Face(f) => m.face(*f).is_some(),

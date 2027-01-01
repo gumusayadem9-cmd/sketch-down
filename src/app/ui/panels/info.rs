@@ -12,6 +12,9 @@ fn show(app: &mut App, ui: &mut Ui) {
     if app.sel.is_empty() {
         ui.weak(app.t("Seçim yok", "Nothing selected"));
     }
+    for name in app.section_names() {
+        ui.label(format!("{}: {name}", app.t("Kesit düzlemi", "Section plane")));
+    }
     let (p, m, f, u) = (Parts::of(&app.sel), &app.doc.model, app.frame(), app.unit);
     if !p.faces.is_empty() {
         let area: f64 = p.faces.iter().filter_map(|&i| m.face(i)).map(|x| f.area(x.n, m.area(x))).sum();

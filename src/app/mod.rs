@@ -20,6 +20,9 @@ mod input;
 mod marks;
 mod nav;
 mod pages;
+#[cfg(test)]
+mod section_tests;
+mod sections;
 mod selection;
 mod snap;
 #[cfg(test)]
@@ -106,6 +109,7 @@ pub struct App {
     path: Option<PathBuf>,
     dirty: bool,
     pending: Option<Pending>,
+    naming: Option<sections::Naming>,
     quitting: bool,
     /// Message shown instead of the tool's hint.
     note: String,
@@ -170,6 +174,7 @@ impl App {
             path: None,
             dirty: false,
             pending: None,
+            naming: None,
             quitting: false,
             note: String::new(),
             title: String::new(),

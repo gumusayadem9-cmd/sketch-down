@@ -13,7 +13,7 @@ impl App {
     pub fn make_group(&mut self, component: bool) {
         self.cancel();
         let p = Parts::of(&self.sel);
-        if self.sel.is_empty() {
+        if p.no_geometry() {
             self.note = self.t("Önce bir şey seç", "Select something first").into();
             return;
         }

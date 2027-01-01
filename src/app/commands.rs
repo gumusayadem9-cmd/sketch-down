@@ -8,7 +8,7 @@ use super::cutting;
 use super::clipboard::{COPY, CUT, PASTE, PASTE_IN_PLACE};
 use super::files::Pending;
 use super::tools::{ToolInfo, lasso};
-use super::{ui, views};
+use super::{sections, ui, views};
 use eframe::egui::{Context, Key, Modifiers, Ui};
 
 pub struct Command {
@@ -74,7 +74,7 @@ pub static MENUS: &[Menu] = &[
 
 /// Right click in the viewport.
 pub static CONTEXT: &[Entry] = &[
-    Custom(ui::menu::edit_inside),
+    Custom(ui::menu::edit_inside), Custom(sections::context),
     Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Line,
     Cmd(&CONNECTED), Cmd(&REVERSE), Sub(&cutting::INTERSECT), Line,
     Cmd(&HIDE), Custom(ui::menu::unhide), Cmd(&SOFTEN), Cmd(&UNSOFTEN), Line,

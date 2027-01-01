@@ -30,7 +30,7 @@ enum Play {
 impl App {
     /// The present view as a scene.
     pub fn present_view(&self, name: String) -> Page {
-        Page { name, camera: self.camera, look: self.look }
+        Page { name, camera: self.camera, look: self.look, cuts: Some(self.doc.cuts()) }
     }
     fn edit_pages(&mut self, f: impl FnOnce(&mut Vec<Page>)) {
         self.cancel();
@@ -85,8 +85,14 @@ impl App {
     }
     fn show_page(&mut self, i: usize, seconds: f64) {
         if let Some(p) = self.doc.pages.get(i) {
-            let camera = p.camera;
+            let (camera, cuts) = (p.camera, p.cuts.clone());
             self.look = p.look;
+            // Like the camera this is a way of looking and no change to undo.
+            if let Some(cuts) = cuts.filter(|c| *c != self.doc.cuts()) {
+                self.cancel();
+                self.doc.set_cuts(&cuts);
+                self.touch();
+            }
             self.tabs.current = Some(i);
             self.fly_to(camera, seconds);
         }

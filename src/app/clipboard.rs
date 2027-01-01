@@ -66,7 +66,7 @@ impl App {
     fn copy(&mut self, ctx: &Context) -> bool {
         self.cancel();
         let p = Parts::of(&self.sel);
-        if self.sel.is_empty() {
+        if p.no_geometry() {
             self.note = self.t("Önce bir şey seç", "Select something first").into();
             return false;
         }

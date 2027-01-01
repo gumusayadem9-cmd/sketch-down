@@ -1,7 +1,7 @@
 //! A model put together from finished parts, as read from another program's file.
 
 use super::{Edge, Face, Model, key};
-use crate::material::Paint;
+use crate::material::Paints;
 use glam::DVec3;
 
 /// An edge between two vertices by number.
@@ -15,7 +15,7 @@ pub struct NewFace {
     /// Outer contour first, counter-clockwise about the normal, then holes.
     pub loops: Vec<Vec<u32>>,
     pub n: DVec3,
-    pub color: Option<Paint>,
+    pub color: Paints,
 }
 
 impl Model {

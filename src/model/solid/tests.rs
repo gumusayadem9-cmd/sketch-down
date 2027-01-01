@@ -192,9 +192,9 @@ fn colours_and_drawn_lines_are_kept() {
     b.faces().map(|f| f.0).collect::<Vec<_>>().into_iter().for_each(|f| b.paint(f, blue));
     a.draw(&[(p(0.5, 0., 0.), p(0.5, 0., 2.))], false);
     let [u, _, x, _] = sane(&a, &b);
-    assert_eq!(x.faces().filter(|(_, f)| f.color == blue).count(), 3);
-    assert_eq!(x.faces().filter(|(_, f)| f.color == red).count(), 7);
-    assert_eq!(u.faces().filter(|(_, f)| f.color == red).count(), 7);
+    assert_eq!(x.faces().filter(|(_, f)| f.color.front == blue).count(), 3);
+    assert_eq!(x.faces().filter(|(_, f)| f.color.front == red).count(), 7);
+    assert_eq!(u.faces().filter(|(_, f)| f.color.front == red).count(), 7);
     // Differently coloured faces in one plane stay apart.
     let mut c = cuboid(p(2., 0., 0.), DVec3::splat(2.));
     c.faces().map(|f| f.0).collect::<Vec<_>>().into_iter().for_each(|f| c.paint(f, blue));

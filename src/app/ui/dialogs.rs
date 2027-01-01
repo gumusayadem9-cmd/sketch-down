@@ -8,7 +8,7 @@ use eframe::egui::{Context, Grid, Id, Modal, ScrollArea, Ui};
 impl App {
     /// A dialog keeps the viewport from being used.
     pub fn modal(&self) -> bool {
-        self.pending.is_some() || self.help || self.naming.is_some() || self.exports.image.open || self.imports.open() || !self.recovery.left.is_empty()
+        self.pending.is_some() || self.help || self.naming.is_some() || self.exports.image.open || self.exports.sheet.open || self.imports.open() || !self.recovery.left.is_empty()
             || self.units_open || self.rescale.is_some() || self.lettering.shown
     }
     pub fn dialogs(&mut self, ctx: &Context) {
@@ -20,6 +20,7 @@ impl App {
             }
         }
         self.image_dialog(ctx);
+        self.sheet_dialog(ctx);
         self.import_dialog(ctx);
         self.recovery_dialog(ctx);
         if let Some(k) = self.rescale {

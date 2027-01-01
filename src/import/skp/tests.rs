@@ -39,7 +39,7 @@ fn a_model_comes_with_everything_it_has() {
     let (doc, r) = load(&b.to_bytes().unwrap()).unwrap();
     assert_eq!((r.version, r.faces, r.groups, r.components, r.materials, r.tags, r.scenes, r.notes, r.sections), (2017, 2, 0, 1, 2, 1, 1, 2, 1));
     assert!(r.old() && r.moved.is_none());
-    assert_eq!(r.lost, [(Loss::Backs, 1), (Loss::Names, 1), (Loss::SectionStates, 1)].into());
+    assert_eq!(r.lost, [(Loss::Names, 1), (Loss::SectionStates, 1)].into());
 
     assert_eq!(doc.insts.len(), 2);
     let def = doc.insts[0].def;
@@ -50,11 +50,10 @@ fn a_model_comes_with_everything_it_has() {
     assert!((at[0].0 + 100.0).abs() < 1e-6 && (at[1].0 - 100.0).abs() < 1e-6 && at[0].1 && !at[1].1);
     let (_, f) = model.faces().next().unwrap();
     assert!((crate::geom::newell(&f.loops[0].iter().map(|v| model.v(*v)).collect::<Vec<_>>()).z / 2.0 - 100.0 * IN * IN).abs() < 1e-6);
-    let name = |f: &crate::model::Face| doc.materials.get(f.color.unwrap().id().unwrap()).unwrap().name.clone();
-    assert_eq!(name(f), "Cam");
-    // A face with nothing on the front shows what is on its back.
+    let name = |p: Option<crate::material::Paint>| doc.materials.get(p.unwrap().id().unwrap()).unwrap().name.clone();
+    assert_eq!((name(f.color.front), name(f.color.back)), ("Cam".into(), "Arka".into()));
     let (_, top) = doc.model.faces().next().unwrap();
-    assert_eq!((name(top), top.hidden > 0), ("Arka".into(), true));
+    assert_eq!((name(top.color.back), top.color.front, top.hidden > 0), ("Arka".into(), None, true));
 
     assert_eq!((doc.tags.list[0].name.as_str(), doc.tags.list[0].visible), ("Duvar", false));
     assert!(doc.insts.iter().all(|i| i.tag == doc.tags.list[0].id));
@@ -95,7 +94,7 @@ fn pictures_of_the_oldest_files_are_kept() {
     let (doc, r) = load(ANCIENT).unwrap();
     assert_eq!((r.version, r.faces, r.edges, r.materials), (3, 1, 4, 1));
     let (_, f) = doc.model.faces().next().unwrap();
-    let paint = f.color.unwrap();
+    let paint = f.color.front.unwrap();
     assert!(doc.materials.get(paint.id().unwrap()).unwrap().texture.is_some());
 }
 

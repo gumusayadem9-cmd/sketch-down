@@ -3,7 +3,8 @@
 use super::App;
 use super::commands::{Command, Entry, Menu, command};
 use super::selection::Parts;
-use crate::export::{self, Files, all_closed, dae, dxf, glb, obj, stl};
+use super::sheets::{self, Sheet};
+use crate::export::{self, Files, all_closed, dae, drawing::Drawing, dxf, glb, obj, stamp::{self, Painted}, stl};
 use crate::gl::View;
 use crate::render::Scene;
 use eframe::egui::{self, Context, DragValue, Id, Modal, Painter, Rect, Slider, Ui, vec2};
@@ -51,6 +52,7 @@ pub static MENU: Menu = Menu {
     en: "Export",
     entries: &[
         Entry::Cmd(&IMAGE),
+        Entry::Cmd(&sheets::SHEET),
         Entry::Line,
         Entry::Cmd(&DAE),
         Entry::Cmd(&OBJ),
@@ -71,6 +73,8 @@ pub struct Exports {
     /// Write only what is selected.
     pub selected: bool,
     pub image: ImageDialog,
+    pub sheet: Sheet,
+    pub job: Option<Job>,
 }
 
 /// How a picture is to be made. The height follows the width and the view.
@@ -81,14 +85,25 @@ pub struct ImageDialog {
     pub height: u32,
     pub clear: bool,
     pub lines: f32,
-    /// Where to write the picture that the next frame draws, and the picture once it is drawn.
-    job: Option<(PathBuf, Arc<Mutex<Option<Shot>>>)>,
+}
+
+/// A file being made from the view.
+pub struct Job {
+    pub to: PathBuf,
+    /// The picture, once a frame has drawn it.
+    pub slot: Arc<Mutex<Option<Shot>>>,
+    pub order: Order,
+}
+pub enum Order {
+    Picture,
+    /// A page, which is composed when the picture for it is drawn.
+    Sheet { print: bool, drawing: Option<Drawing> },
 }
 type Shot = Result<([u32; 2], Vec<u8>), String>;
 
 impl Default for ImageDialog {
     fn default() -> Self {
-        Self { open: false, width: 0, height: 0, clear: false, lines: 1.0, job: None }
+        Self { open: false, width: 0, height: 0, clear: false, lines: 1.0 }
     }
 }
 
@@ -96,7 +111,7 @@ const SIDES: std::ops::RangeInclusive<u32> = 16..=8192;
 
 impl App {
     /// The name proposed for a file made from the document.
-    fn stem(&self) -> String {
+    pub fn stem(&self) -> String {
         self.path.as_ref().and_then(|p| p.file_stem()).map_or("model".into(), |s| s.to_string_lossy().into_owned())
     }
     fn ask_export(&mut self, format: Format) {
@@ -139,7 +154,7 @@ impl App {
     // ---- pictures ------------------------------------------------------------------
 
     pub fn image_dialog(&mut self, ctx: &Context) {
-        self.finish_shot(ctx);
+        self.finish_shot();
         if !self.exports.image.open {
             return;
         }
@@ -199,23 +214,49 @@ impl App {
     /// The next frame draws the picture, since only then OpenGL is at hand.
     pub fn request_shot(&mut self, to: PathBuf) {
         self.cancel();
-        self.exports.image.job = Some((to, Arc::default()));
+        self.exports.job = Some(Job { to, slot: Arc::default(), order: Order::Picture });
     }
-    /// Draws a requested picture, without the marks that belong to working on the model.
-    pub fn take_shot(&mut self, p: &Painter, ctx: &Context) {
-        let d = &self.exports.image;
-        let (Some((_, slot)), Some(renderer)) = (&d.job, self.renderer.clone()) else { return };
-        let (slot, size) = (slot.clone(), [d.width, d.height]);
-        let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(size[0] as f32, size[1] as f32));
-        let (lines, clear) = (d.lines, d.clear);
+    /// The scenes without the marks that belong to working on the model.
+    pub fn plain_scenes(&mut self) -> [Arc<Scene>; 2] {
         let sel = std::mem::take(&mut self.sel);
         let hidden = std::mem::take(&mut self.show_hidden);
         self.stale_rest |= hidden;
         self.rebuild();
-        let scale = rect.height() / self.rect.height().max(1.0) * lines;
-        let view = View { grid: false, axes: false, backdrop: !clear, ..self.gl_view_in(rect, 1.0) };
-        let scenes: [Arc<Scene>; 2] = [self.scene.clone(), self.rest.clone()];
+        let scenes = [self.scene.clone(), self.rest.clone()];
         (self.sel, self.show_hidden, self.stale, self.stale_rest) = (sel, hidden, true, hidden);
+        scenes
+    }
+    /// Draws a requested picture, or what goes under the lines of a drawing.
+    pub fn take_shot(&mut self, p: &Painter, ctx: &Context) {
+        let waiting = self.exports.job.as_ref().is_some_and(|j| j.slot.lock().is_ok_and(|s| s.is_none()));
+        let Some(renderer) = self.renderer.clone().filter(|_| waiting) else { return };
+        let Some(job) = self.exports.job.take() else { return };
+        let Job { to, slot, mut order } = job;
+        let scenes = self.plain_scenes();
+        ctx.request_repaint();
+        let (size, view, scale, marks) = match &mut order {
+            Order::Picture => {
+                let d = &self.exports.image;
+                let (size, lines, clear) = ([d.width, d.height], d.lines, d.clear);
+                let marks = self.paint_marks(size);
+                let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(size[0] as f32, size[1] as f32));
+                let view = View { grid: false, axes: false, backdrop: !clear, ..self.gl_view_in(rect, 1.0) };
+                (size, view, marks.1 * lines, Some(marks))
+            }
+            Order::Sheet { drawing, .. } => {
+                let (d, under) = self.compose([&scenes[0], &scenes[1]]);
+                *drawing = Some(d);
+                let Some(u) = under else {
+                    if let Ok(mut slot) = slot.lock() {
+                        *slot = Some(Ok(([0, 0], vec![])));
+                    }
+                    self.exports.job = Some(Job { to, slot, order });
+                    return;
+                };
+                (u.size, u.view, u.scale, None)
+            }
+        };
+        self.exports.job = Some(Job { to, slot: slot.clone(), order });
         p.add(egui::PaintCallback {
             rect: self.rect,
             callback: Arc::new(egui_glow::CallbackFn::new(move |_, painter| {
@@ -223,24 +264,49 @@ impl App {
                     && slot.is_none()
                 {
                     let px = r.shoot(painter.gl(), [&scenes[0], &scenes[1]], &view, scale, painter.intermediate_fbo());
-                    *slot = Some(px.map(|px| (size, px)));
+                    *slot = Some(px.map(|mut px| {
+                        if let Some((m, scale)) = &marks {
+                            m.stamp(&mut px, size, *scale);
+                        }
+                        (size, px)
+                    }));
                 }
             })),
         });
-        ctx.request_repaint();
     }
-    fn finish_shot(&mut self, _: &Context) {
-        let Some((to, slot)) = &self.exports.image.job else { return };
-        let Some(shot) = slot.lock().ok().and_then(|mut s| s.take()) else { return };
-        let done = shot.and_then(|([w, h], px)| {
-            let picture = image::RgbaImage::from_raw(w, h, px).ok_or("size")?;
-            picture.save_with_format(to, image::ImageFormat::Png).map_err(|e| e.to_string())
+    /// The writing and symbols over the view for a picture of that size, and its pixels per point.
+    pub fn paint_marks(&mut self, size: [u32; 2]) -> (Painted, f32) {
+        let scale = size[1] as f32 / self.rect.height().max(1.0);
+        // The same view, as wide as the picture's rounded size makes it.
+        let sheet = Rect::from_min_size(egui::Pos2::ZERO, vec2(size[0] as f32, size[1] as f32) / scale);
+        let screen = std::mem::replace(&mut self.rect, sheet);
+        let painted = stamp::paint(sheet, scale, |p| {
+            self.paint_signs(p, false);
+            self.draw_symbols(p);
+        });
+        self.rect = screen;
+        (painted, scale)
+    }
+    fn finish_shot(&mut self) {
+        let Some(shot) = self.exports.job.as_ref().and_then(|j| j.slot.lock().ok()?.take()) else { return };
+        let Some(Job { to, order, .. }) = self.exports.job.take() else { return };
+        let mut print = false;
+        let done = shot.and_then(|(size, px)| match order {
+            Order::Picture => std::fs::write(&to, export::png(size, &px).ok_or("size")?).map_err(|e| e.to_string()),
+            Order::Sheet { print: p, drawing } => {
+                let mut d = drawing.ok_or("size")?;
+                d.under = Some((size, px)).filter(|u| !u.1.is_empty());
+                print = p;
+                sheets::write(&to, &d).map_err(|e| e.to_string())?;
+                // Without a viewer the file can still be opened by hand.
+                if p { sheets::show(&to).map_err(|e| format!("{e} ({})", to.display())) } else { Ok(()) }
+            }
         });
         self.note = match done {
+            Ok(()) if print => self.t("Çizim PDF görüntüleyicide açılıyor; oradan yazdırabilirsin", "The drawing opens in the PDF viewer, where it can be printed").into(),
             Ok(()) => format!("{}: {}", self.t("Dışa aktarıldı", "Exported"), to.display()),
             Err(e) => format!("{}: {e}", self.t("Dışa aktarılamadı", "Could not export")),
         };
-        self.exports.image.job = None;
     }
 }
 

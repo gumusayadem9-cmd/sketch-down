@@ -3,7 +3,7 @@
 use super::{Loss, Report};
 use crate::geom::newell;
 use crate::look::Rgb;
-use crate::material::{Material, Materials, Paint, Picture, Texture, Uv};
+use crate::material::{self, Material, Materials, Paint, Picture, Texture, Uv};
 use glam::{DVec2, DVec3};
 use openskp::model::{Face, SkpModel};
 use std::collections::HashMap;
@@ -61,25 +61,23 @@ impl<'a> Paints<'a> {
         Paint::of(id)
     }
 
-    /// What a face is painted with. `n` is its front.
-    ///
-    /// The one place that decides between front and back: faces here have a single paint so
-    /// far, which is that of the front, or that of the back when the front has none.
-    pub fn face(&mut self, f: &Face, n: DVec3, loops: &[Vec<u32>], verts: &[DVec3], moved: DVec3, report: &mut Report) -> Option<Paint> {
-        let differs = f.back_material_id.is_some() && f.material_id.is_some() && f.back_material_id != f.material_id;
-        report.add(Loss::Backs, differs as usize);
-        let front = f.material_id.is_some();
-        let (id, t, projected) =
-            if front { (f.material_id, f.uv_transform, f.uv_projected) } else { (f.back_material_id, f.uv_transform_back, f.uv_projected_back) };
-        let paint = self.of(id, report)?;
-        if self.all.get(paint.id()?)?.texture.is_none() {
-            return Some(paint);
+    /// What the two sides of a face are painted with. `n` is its front.
+    pub fn face(&mut self, f: &Face, n: DVec3, loops: &[Vec<u32>], verts: &[DVec3], moved: DVec3, report: &mut Report) -> material::Paints {
+        let corners: Vec<DVec3> = loops.first().into_iter().flatten().map(|v| verts[*v as usize] - moved).collect();
+        let mut side = |id, t: Option<&[f64; 9]>, projected: bool| {
+            let paint = self.of(id, report)?;
+            if self.all.get(paint.id()?)?.texture.is_none() {
+                return Some(paint);
+            }
+            let (uv, exact) = lie(t, n, &corners);
+            report.add(Loss::Warped, !(exact && !projected) as usize);
+            let uv = uv.and_then(|uv| uv.moved(&glam::DAffine3::from_translation(moved)));
+            Some(uv.map_or(paint, |uv| paint.placed(uv)))
+        };
+        material::Paints {
+            front: side(f.material_id, f.uv_transform.as_ref(), f.uv_projected),
+            back: side(f.back_material_id, f.uv_transform_back.as_ref(), f.uv_projected_back),
         }
-        let corners: Vec<DVec3> = loops.first()?.iter().map(|v| verts[*v as usize] - moved).collect();
-        let (uv, exact) = lie(t.as_ref(), n, &corners);
-        report.add(Loss::Warped, !(exact && !projected) as usize);
-        let uv = uv.and_then(|uv| uv.moved(&glam::DAffine3::from_translation(moved)));
-        Some(uv.map_or(paint, |uv| paint.placed(uv)))
     }
 }
 

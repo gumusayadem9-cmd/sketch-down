@@ -11,6 +11,7 @@ mod letters;
 mod push;
 mod settle;
 mod skin;
+mod smooth;
 pub mod solid;
 mod tagged;
 mod sweep;
@@ -21,7 +22,7 @@ pub use sweep::{Path, SweepError};
 
 use crate::frame::mirrored;
 use crate::geom::*;
-use crate::material::Paint;
+use crate::material::{Paint, Paints};
 use glam::{DAffine3, DMat3, DVec2, DVec3};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -66,7 +67,7 @@ pub struct Face {
     pub loops: Vec<Vec<u32>>,
     pub n: DVec3,
     #[serde(default)]
-    pub color: Option<Paint>,
+    pub color: Paints,
     /// Like `Edge::hidden`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub hidden: u32,
@@ -94,7 +95,7 @@ pub struct Model {
 struct Patch {
     loops: Vec<Vec<DVec3>>,
     n: DVec3,
-    color: Option<Paint>,
+    color: Paints,
     /// Union with existing faces instead of toggling them.
     union: bool,
 }
@@ -435,7 +436,8 @@ impl Model {
                     if !sheets.contains(&o.id) {
                         continue;
                     }
-                    (p.n, p.color.or(self.face(o.id).unwrap().color), 0, 0)
+                    let old = self.face(o.id).unwrap();
+                    (p.n, p.color.or(if old.n.dot(p.n) < 0.0 { old.color.turned() } else { old.color }), 0, 0)
                 }
                 (Some(o), _) => {
                     if !keep.contains(&o.id) && o.key == loop_key(&loops) {
@@ -454,7 +456,7 @@ impl Model {
                     }
                     // Fresh faces look up when they can.
                     let up = if plane.n.z.abs() > 1e-6 { plane.n.z } else { -plane.n.y - plane.n.x * 1e-3 };
-                    (if up < 0.0 { -plane.n } else { plane.n }, None, 0, 0)
+                    (if up < 0.0 { -plane.n } else { plane.n }, Paints::default(), 0, 0)
                 }
             };
             let mut loops = loops;
@@ -686,9 +688,16 @@ impl Model {
         self.sweep_orphans();
     }
 
+    /// Paints both sides of a face.
+    #[cfg(test)]
     pub fn paint(&mut self, id: u32, color: Option<Paint>) {
         if let Some(Some(f)) = self.faces.get_mut(id as usize) {
-            f.color = color;
+            f.color = color.into();
+        }
+    }
+    pub fn paint_side(&mut self, id: u32, back: bool, color: Option<Paint>) {
+        if let Some(Some(f)) = self.faces.get_mut(id as usize) {
+            *f.color.on_mut(back) = color;
         }
     }
 
@@ -696,6 +705,13 @@ impl Model {
         if let Some(Some(f)) = self.faces.get_mut(id as usize) {
             f.n = -f.n;
             f.loops.iter_mut().for_each(|l| l.reverse());
+        }
+    }
+    /// The same, with each side keeping its looks.
+    fn turn(&mut self, id: u32) {
+        self.reverse(id);
+        if let Some(Some(f)) = self.faces.get_mut(id as usize) {
+            f.color = f.color.turned();
         }
     }
 
@@ -755,9 +771,9 @@ impl Model {
                 *p = xf.transform_point3(*p);
             }
         }
-        for f in self.faces.iter_mut().flatten().filter(|f| f.color.is_some_and(|c| c.uv().is_some())) {
+        for f in self.faces.iter_mut().flatten().filter(|f| f.color.any().any(|c| c.uv().is_some())) {
             if f.loops.iter().flatten().all(|v| ids.contains(v)) {
-                f.color = f.color.map(|c| c.moved(xf));
+                f.color = f.color.map(|c| Some(c.moved(xf)));
             }
         }
         if mirrored(xf) {

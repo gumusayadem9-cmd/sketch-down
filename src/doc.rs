@@ -27,7 +27,7 @@ pub use whole::{Part, Whole};
 
 use crate::frame::usable;
 use crate::geom::{EPS, Plane};
-use crate::look::lenient;
+use crate::look::{Named, lenient};
 use crate::material::{Material, Materials, Paint};
 use crate::model::Model;
 use crate::note::Note;
@@ -173,6 +173,8 @@ pub struct Doc {
     pub sections: Sections,
     /// Saved views, shown as tabs.
     pub pages: Arc<Vec<Page>>,
+    /// Kept by name.
+    pub styles: Arc<Vec<Named>>,
     /// How lengths are shown; not kept up to date in between either.
     pub units: Option<Units>,
     /// The view when the file was saved; not kept up to date in between.
@@ -197,6 +199,8 @@ struct File {
     /// Absent from older files, and ignored by older programs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pages: Vec<Page>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient")]
+    styles: Vec<Named>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     view: Option<Page>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -227,6 +231,7 @@ impl Doc {
             tags: Arc::default(),
             units: None,
             pages: Arc::default(),
+            styles: Arc::default(),
             last_view: None,
         }
     }
@@ -647,7 +652,7 @@ impl Doc {
         }
         let (pages, view) = (pages, d.last_view.as_deref().cloned());
         let axes = Some(d.root).filter(|r| *r != DAffine3::IDENTITY);
-        serde_json::to_string(&File { version: 3, defs, materials, pages, view, axes, tags: (*d.tags).clone(), units: d.units })
+        serde_json::to_string(&File { version: 3, defs, materials, pages, styles: d.styles.to_vec(), view, axes, tags: (*d.tags).clone(), units: d.units })
     }
 
     pub fn from_json(s: &str) -> Result<Self, String> {
@@ -693,6 +698,7 @@ impl Doc {
             defs,
             materials: Arc::new(Materials::from_file(file.materials)?),
             pages: Arc::new(file.pages.into_iter().map(Page::checked).collect()),
+            styles: Arc::new(file.styles),
             last_view: file.view.map(|v| Arc::new(v.checked())),
             tags: Arc::new(file.tags.checked()),
             units: file.units.map(Units::checked),
@@ -862,6 +868,10 @@ pub mod tests {
         let r = Doc::from_json(&d.to_json().unwrap()).unwrap();
         assert_eq!(*r.pages, *d.pages);
         assert_eq!(r.last_view.as_deref(), Some(&p));
+
+        d.styles = Arc::new(vec![Named { name: "Sunum".into(), style: crate::look::PRESETS[2].2 }]);
+        assert_eq!(Doc::from_json(&d.to_json().unwrap()).unwrap().styles, d.styles);
+        assert!(Doc::from_json(&plain.replacen('{', r#"{"styles":7,"#, 1)).unwrap().styles.is_empty());
 
         // Damaged or newer views do not keep the model from opening.
         let odd = plain.replacen('{', r#"{"pages":[{"name":"a","camera":{"fov":-3},"look":5},{"camera":"x"}],"#, 1);
@@ -1067,7 +1077,7 @@ pub mod tests {
         assert_eq!(looks(&d), [(red, false), (blue, true)]);
         let mut d = Doc::from_json(&d.to_json().unwrap()).unwrap();
         assert_eq!(looks(&d), [(red, false), (blue, true)]);
-        let colours: Vec<_> = d.painted().iter().filter_map(|(m, _)| Some(m.faces().next()?.1.color)).collect();
+        let colours: Vec<_> = d.painted().iter().filter_map(|(m, _)| Some(m.faces().next()?.1.color.front)).collect();
         assert_eq!(colours, [red, blue]);
         d.enter(0);
         assert_eq!(d.look(), Look { color: red, ..Look::default() });
@@ -1079,8 +1089,8 @@ pub mod tests {
         d.explode(&set([0]));
         assert_eq!([d.insts[0].color, d.insts[1].color], [red, blue]);
         d.explode(&set([0, 1]));
-        assert_eq!(d.model.faces().filter(|(_, f)| f.color == red).count(), 6);
-        assert_eq!(d.model.faces().filter(|(_, f)| f.color == blue).count(), 6);
+        assert_eq!(d.model.faces().filter(|(_, f)| f.color.front == red).count(), 6);
+        assert_eq!(d.model.faces().filter(|(_, f)| f.color.front == blue).count(), 6);
     }
 
     #[test]

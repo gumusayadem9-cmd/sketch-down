@@ -5,7 +5,7 @@ pub mod cut;
 use crate::doc::Look;
 use crate::frame::{mirrored, normal_matrix};
 use crate::geom::Plane;
-use crate::material::{Materials, Paint, Uv};
+use crate::material::{Materials, Paint, Paints, Uv};
 use crate::model::{Face, Model};
 use crate::note::{Note, What};
 use crate::section::{SectionLook, Shown, hides};
@@ -33,8 +33,9 @@ pub struct Scene {
     pub rev: u64,
     /// Work out the outlines of smooth surfaces and solids; costs time while building only.
     pub outlines: bool,
-    /// position, normal, rgba, flags (1 painted, 2 selected, 4 outside the group being edited, 8 hidden,
-    /// 16 always in its own colour) plus 32 times the number of the picture, and the place on the picture,
+    /// position, normal, rgba, flags (1 painted in front, 2 selected, 4 outside the group being edited, 8 hidden,
+    /// 16 always in its own colour, 32 painted behind, 64 seen only from the painted side) plus 128
+    /// times the number of the picture, and the place on the picture,
     /// one copy of which is 1 × 1
     pub tris: Vec<u32>,
     /// The same for what can be seen through.
@@ -169,7 +170,7 @@ pub fn line(out: &mut Vec<u32>, a: DVec3, b: DVec3, l: LineLook) {
 }
 
 /// The faces beside each edge. Laid out in arrays, since it is rebuilt on every change.
-struct Sides {
+pub struct Sides {
     /// Where the entries of each vertex begin, a vertex holding those edges for which it is the lower one.
     start: Vec<u32>,
     /// Higher vertex, face, and whether the face's contour runs from the lower to the higher one.
@@ -177,7 +178,7 @@ struct Sides {
 }
 
 impl Sides {
-    fn new(m: &Model) -> Self {
+    pub fn new(m: &Model) -> Self {
         let around = |f: &mut dyn FnMut(u32, u32, u32, bool)| {
             for (i, face) in m.faces() {
                 for l in &face.loops {
@@ -203,7 +204,7 @@ impl Sides {
         Self { start, entries }
     }
     /// Faces using the edge, and whether their contours run from `a` to `b`.
-    fn of(&self, a: u32, b: u32) -> impl Iterator<Item = (u32, bool)> + '_ {
+    pub fn of(&self, a: u32, b: u32) -> impl Iterator<Item = (u32, bool)> + '_ {
         let (low, high) = (a.min(b), a.max(b));
         let r = self.start[low as usize] as usize..self.start[low as usize + 1] as usize;
         self.entries[r].iter().filter(move |e| e.0 == high).map(move |e| (e.1, e.2 == (a < b)))
@@ -232,6 +233,24 @@ impl Coat {
         let [r, g, b] = m.color;
         let skin = m.texture.as_ref().map(|t| Skin { number: all.picture(id), size: t.size.into(), uv: p.uv() });
         Some(Self { rgba: [r, g, b, m.alpha], clear: m.see_through(), skin })
+    }
+    /// What a face is drawn with, each with the flags for the sides it is for: once, or once
+    /// for each side if they differ.
+    fn both(p: Paints, all: &Materials) -> Vec<(Option<Self>, u32)> {
+        let of = |p: Option<Paint>| p.and_then(|p| Self::of(p, all));
+        if p.front == p.back {
+            let c = of(p.front);
+            let sides = if c.is_some() { 1 | 32 } else { 0 };
+            return vec![(c, sides)];
+        }
+        match (of(p.front), of(p.back)) {
+            (Some(f), Some(b)) => vec![(Some(f), 1 | 64), (Some(b), 32 | 64)],
+            // Glass on one side is seen through from the other as well.
+            (Some(c), None) | (None, Some(c)) if c.clear => vec![(Some(c), 1 | 32)],
+            (Some(c), None) => vec![(Some(c), 1)],
+            (None, Some(c)) => vec![(Some(c), 32)],
+            (None, None) => vec![(None, 0)],
+        }
     }
 }
 impl Skin {
@@ -291,21 +310,10 @@ impl Scene {
         }
         let soft = m.edges().any(|(_, e)| e.soft);
         let sides = (soft || s.outlines).then(|| Sides::new(m));
-        // Average normals across soft edges.
-        let mut smooth: HashMap<(u32, u32), DVec3> = HashMap::new();
-        if let (true, Some(sides)) = (soft, &sides) {
-            for (_, e) in m.edges().filter(|(_, e)| e.soft) {
-                let mut fs = sides.of(e.a, e.b).map(|x| x.0);
-                if let (Some(f), Some(g), None) = (fs.next(), fs.next(), fs.next()) {
-                    let [nf, ng] = [f, g].map(|x| normal(m.face(x).unwrap().n));
-                    for (x, nx, ny) in [(f, nf, ng), (g, ng, nf)] {
-                        for v in [e.a, e.b] {
-                            *smooth.entry((x, v)).or_insert(nx) += ny * nx.dot(ny).signum();
-                        }
-                    }
-                }
-            }
-        }
+        let smooth = match &sides {
+            Some(sides) if soft => m.smooth_normals(|_, e| sides.of(e.a, e.b), normal),
+            _ => HashMap::new(),
+        };
         for (i, f) in m.faces() {
             let picked = owner.is_none() && sel.contains(&Item::Face(i));
             // Of hidden faces only the outline is shown, and the face itself while it is selected.
@@ -314,21 +322,18 @@ impl Scene {
                 continue;
             }
             let color = match &tag_colors {
-                Some(c) => c.get(if f.tag > 0 { &f.tag } else { &s.look.tag }).map(|c| (*c).into()),
+                Some(c) => Paints::from(c.get(if f.tag > 0 { &f.tag } else { &s.look.tag }).map(|c| (*c).into())),
                 None => f.color.or(s.look.color),
             };
-            let coat = color.and_then(|p| Coat::of(p, &s.materials));
-            let c = coat.as_ref().map_or([0, 0, 0, 255], |c| c.rgba);
-            let skin = coat.as_ref().and_then(|c| c.skin.as_ref()).map(|k| k.on(m, f));
-            let flags = coat.is_some() as u32 | (picked as u32) << 1 | (faded as u32) << 2 | (ghost as u32) << 3;
-            let flags = flags + 32 * skin.as_ref().map_or(0, |k| k.0);
-            let clear = coat.is_some_and(|c| c.clear);
+            let coats = Coat::both(color, &s.materials);
+            let flags = (picked as u32) << 1 | (faded as u32) << 2 | (ghost as u32) << 3;
             if ghost && !picked {
                 for l in &f.loops {
                     (0..l.len()).for_each(|i| line(&mut s.lines, at(l[i]), at(l[(i + 1) % l.len()]), GHOST));
                 }
             }
             let flat = normal(f.n);
+            let skins: Vec<_> = coats.iter().map(|c| Some(c.0.as_ref()?.skin.as_ref()?.on(m, f))).collect();
             for mut t in m.triangles(f) {
                 if flip {
                     t.swap(1, 2);
@@ -337,12 +342,16 @@ impl Scene {
                 if ghost && !picked {
                     continue;
                 }
-                let out = if clear { &mut s.clear } else { &mut s.tris };
-                for v in t {
-                    push3(out, at(v).as_vec3());
-                    push3(out, smooth.get(&(i, v)).map_or(flat, |n| n.normalize_or(flat)).as_vec3());
-                    let uv = skin.as_ref().map_or(DVec2::ZERO, |k| k.1(m.v(v))).as_vec2();
-                    out.extend([rgba(c), (flags as f32).to_bits(), uv.x.to_bits(), uv.y.to_bits()]);
+                for ((coat, sides), skin) in coats.iter().zip(&skins) {
+                    let out = if coat.as_ref().is_some_and(|c| c.clear) { &mut s.clear } else { &mut s.tris };
+                    let c = coat.as_ref().map_or([0, 0, 0, 255], |c| c.rgba);
+                    let flags = flags + sides + 128 * skin.as_ref().map_or(0, |k| k.0);
+                    for v in t {
+                        push3(out, at(v).as_vec3());
+                        push3(out, smooth.get(&(i, v)).copied().unwrap_or(flat).as_vec3());
+                        let uv = skin.as_ref().map_or(DVec2::ZERO, |k| k.1(m.v(v))).as_vec2();
+                        out.extend([rgba(c), (flags as f32).to_bits(), uv.x.to_bits(), uv.y.to_bits()]);
+                    }
                 }
             }
         }

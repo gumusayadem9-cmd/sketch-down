@@ -1,7 +1,7 @@
 //! Wavefront OBJ (metres, Y up) with its material library. Colours are written as they
 //! are shown, which is how SketchUp and most readers take them.
 
-use super::{Coats, Files, convex, lines, placed, places, smooth_normals, triangles};
+use super::{Coats, Files, convex, lines, placed, places, sides, smooth_normals, triangles};
 use crate::doc::Tree;
 use crate::frame::{mirrored, normal_matrix};
 use std::collections::HashMap;
@@ -28,10 +28,10 @@ pub fn write(t: &Tree, stem: &str) -> Files {
             writeln!(o, "v {} {} {}", p.x, p.z, -p.y).unwrap();
         }
         let (flip, normals, soft) = (mirrored(&xf), normal_matrix(&xf), smooth_normals(m));
-        let mut faces: Vec<_> = node.faces().map(|(i, f, p)| (coats.of(p), i, f, p)).collect();
+        let mut faces: Vec<_> = node.faces().flat_map(|(i, f, p)| sides(p).map(move |s| (i, f, s))).map(|(i, f, (p, back))| (coats.of(p), i, f, p, back)).collect();
         faces.sort_by_key(|f| (f.0, f.1));
         let mut last = usize::MAX;
-        for (c, i, f, p) in faces {
+        for (c, i, f, p, back) in faces {
             if c != last {
                 last = c;
                 writeln!(o, "usemtl {}", coats.list[c].code).unwrap();
@@ -49,7 +49,7 @@ pub fn write(t: &Tree, stem: &str) -> Files {
                     write!(s, "/{nt}").unwrap();
                 }
                 if curved {
-                    let n = (normals * soft.get(&(i, v)).copied().unwrap_or(f.n)).normalize_or_zero();
+                    let n = (normals * soft.get(&(i, v)).copied().unwrap_or(f.n)).normalize_or_zero() * if back { -1.0 } else { 1.0 };
                     nn += 1;
                     writeln!(o, "vn {:.6} {:.6} {:.6}", n.x, n.z, -n.y).unwrap();
                     write!(s, "{}/{nn}", if place.is_some() { "" } else { "/" }).unwrap();
@@ -58,12 +58,12 @@ pub fn write(t: &Tree, stem: &str) -> Files {
             }
             let parts: Vec<Vec<u32>> = if convex(m, f) {
                 let mut l = f.loops[0].clone();
-                if flip {
+                if flip != back {
                     l.reverse();
                 }
                 vec![l]
             } else {
-                triangles(m, f, flip).iter().map(|t| t.to_vec()).collect()
+                triangles(m, f, flip != back).iter().map(|t| t.to_vec()).collect()
             };
             for l in parts {
                 o.push('f');

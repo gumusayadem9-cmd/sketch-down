@@ -102,7 +102,6 @@ impl App {
             Loss::Materials => ("malzeme yalnızca renk oldu (çok fazla malzeme)", "material became a plain colour (too many of them)"),
             Loss::Textures => ("malzemenin resmi okunamadı, rengi kaldı", "picture of a material could not be read, its colour stays"),
             Loss::Warped => ("yüzeyde perspektifli ya da yansıtılmış doku yaklaşık", "face with a picture in perspective or projected, which is approximate"),
-            Loss::Backs => ("yüzeyin arkasındaki ayrı malzeme", "different material on the back of a face"),
             Loss::Bent => ("tam düz olmayan yüzey üçgenlere bölündü", "face a little out of plane, split into triangles"),
             Loss::Names => ("bileşen kopyasının kendi adı", "name of a single copy of a component"),
             Loss::SectionStates => ("kesit düzlemi kapalı geldi (eski dosyada hangisinin kestiği okunamıyor)", "section plane switched off (which one cuts cannot be read from older files)"),

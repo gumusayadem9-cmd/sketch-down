@@ -52,7 +52,6 @@ pub enum Loss {
     /// Pictures stretched in perspective or projected from somewhere else, kept nearly as they were.
     Warped,
     /// Another material on the back of a face.
-    Backs,
     /// Faces a little out of plane, which were split into triangles.
     Bent,
     /// Names of single copies of a component.

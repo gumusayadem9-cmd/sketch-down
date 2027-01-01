@@ -407,7 +407,7 @@ fn tube(
     seg: usize,
     loops: &[Vec<Corner>],
     sections: &[Vec<DVec3>],
-    color: Option<crate::material::Paint>,
+    color: crate::material::Paints,
     xf: &DAffine3,
 ) -> (Model, HashSet<u32>, DVec3) {
     let (inv, turned) = (xf.inverse(), mirrored(xf));

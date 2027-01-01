@@ -32,6 +32,7 @@ mod section_tests;
 mod sections;
 mod selection;
 mod sketchup;
+mod sheets;
 mod snap;
 #[cfg(test)]
 mod tests;

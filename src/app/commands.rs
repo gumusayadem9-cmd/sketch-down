@@ -10,7 +10,7 @@ use super::exports;
 use super::files::{self, Pending};
 use super::imports;
 use super::tools::{ToolInfo, lasso, skin};
-use super::{inspector, notes, sections, ui, views};
+use super::{inspector, notes, sections, sheets, ui, views};
 use eframe::egui::{Context, Key, Modifiers, Ui};
 
 pub struct Command {
@@ -49,7 +49,7 @@ pub static MENUS: &[Menu] = &[
         entries: &[
             Cmd(&NEW), Cmd(&OPEN), Custom(files::recent), Line,
             Cmd(&SAVE), Cmd(&SAVE_AS), Line,
-            Cmd(&imports::IMPORT), Sub(&exports::MENU),
+            Cmd(&imports::IMPORT), Sub(&exports::MENU), Cmd(&sheets::PRINT),
         ],
     },
     Menu {

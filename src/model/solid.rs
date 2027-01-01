@@ -149,7 +149,7 @@ impl Model {
             let o = bounds[i].0;
             let six: f64 = tris[i].iter().map(|t| (t[0] - o).dot((t[1] - o).cross(t[2] - o))).sum();
             if (six > 0.0) != (depth % 2 == 0) {
-                shell.iter().for_each(|&f| m.reverse(f));
+                shell.iter().for_each(|&f| m.turn(f));
             }
         }
         Ok(m)
@@ -178,7 +178,7 @@ impl Model {
                     if seen.insert(g) {
                         shell.push(g);
                         if !agree {
-                            self.reverse(g);
+                            self.turn(g);
                         }
                     } else if !agree {
                         return None;
@@ -483,7 +483,7 @@ impl Cut {
                 let on = |pl: &Plane, p: &Part| p.loops.iter().flatten().all(|&v| pl.contains(self.graph.at(v)));
                 x.n.dot(y.n) > 0.9 && on(&pl[0], y) && on(&pl[1], x)
             };
-            let alike = Paint::joins(x.f.color, y.f.color, x.n) && x.f.hidden == y.f.hidden;
+            let alike = Paints::joins(x.f.color, y.f.color, x.n) && x.f.hidden == y.f.hidden;
             if one || x.r.solid != y.r.solid && alike && level() {
                 let (i, j) = (find(&mut root, i), find(&mut root, j));
                 root[i.max(j)] = i.min(j);

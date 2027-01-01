@@ -107,8 +107,7 @@ impl Tape {
     fn about(app: &App, e: &Pointer) -> Option<String> {
         let (m, f, s) = (&app.doc.model, app.frame(), &e.snap);
         if s.kind.point() {
-            let v = f.guides().inverse().transform_vector3(f.world(s.p) - f.world(DVec3::ZERO));
-            return Some(v.to_array().map(|x| app.unit.fmt(x)).join("; "));
+            return Some(app.place_text(s.p));
         }
         match (line_under(s), s.via.face) {
             _ if s.via.guide.is_some() => None,

@@ -1,6 +1,7 @@
 //! Guides, dimensions and texts, and what they hold on to.
 
 use super::*;
+use crate::doc::Doc;
 use crate::note::{Note, What};
 use crate::render::Item;
 
@@ -235,4 +236,198 @@ fn guides_are_copied_grouped_and_saved() {
     app.explode();
     assert_eq!(app.doc.notes.len(), 2);
     near(points(&app)[0].distance(dvec3(3., 0., 0.)), 0.0);
+}
+
+// ---- dimensions and texts -------------------------------------------------------------
+
+fn texts(app: &mut App) -> Vec<(String, bool)> {
+    app.touch();
+    app.rebuild();
+    let all = [app.scene.clone(), app.rest.clone()];
+    all.iter().flat_map(|s| s.signs.iter().map(|s| (app.sign_text(s), s.note.lost())).collect::<Vec<_>>()).collect()
+}
+fn says(app: &mut App, want: &[&str]) {
+    let got = texts(app);
+    assert_eq!(got.iter().map(|t| &t.0[..]).collect::<Vec<_>>(), want);
+    assert!(got.iter().all(|t| !t.1), "nothing is lost");
+}
+/// The box with a dimension along its top edge on the left.
+fn measured() -> App {
+    let mut app = cube();
+    app.unit.comma = false;
+    app.set_tool(&tools::dimension::INFO);
+    app.click(dvec3(0., 1.3, 2.));
+    app.hover(dvec3(-0.6, 1., 2.));
+    app.click(dvec3(-0.6, 1., 2.));
+    assert_eq!(app.doc.notes.len(), 1);
+    app
+}
+
+#[test]
+fn a_dimension_follows_its_edge() {
+    let mut app = measured();
+    says(&mut app, &["2.000 m"]);
+    let What::Linear { off, along, .. } = &app.doc.notes[0].what else { panic!() };
+    assert!(along.is_none() && off.y.abs() < 1e-9 && off.length() > 0.3, "{off}");
+    // Pushing the side that the edge ends at.
+    app.keys_typed("p");
+    app.click(dvec3(0.9, 0., 1.2));
+    app.measure("1.5", dvec3(0.9, 0., 1.2));
+    says(&mut app, &["3.500 m"]);
+    app.step(true);
+    says(&mut app, &["2.000 m"]);
+    // Moving everything takes it along, and resizing changes it.
+    app.select_all();
+    app.keys_typed("m");
+    app.click(dvec3(0., 0., 2.));
+    app.measure("[5,5,2]", dvec3(1., 1., 2.));
+    let p = app.doc.place(0, app.doc.notes[0].anchors()[0]);
+    near(p.z, 2.0);
+    near(p.x, 5.0);
+    app.resize_all(0.5);
+    says(&mut app, &["1.000 m"]);
+}
+
+#[test]
+fn a_dimension_survives_grouping_and_saving() {
+    let mut app = measured();
+    // The box goes into a group and the dimension stays outside.
+    app.select_all();
+    app.sel.retain(|i| !matches!(i, Item::Note(_)));
+    app.make_group(false);
+    says(&mut app, &["2.000 m"]);
+    let xf = DAffine3::from_scale_rotation_translation(dvec3(1., 1.5, 1.), DQuat::from_rotation_z(0.2), dvec3(1., 2., 3.));
+    app.edit_doc(|d| d.transform_insts(&HashSet::from([0]), &xf));
+    says(&mut app, &["3.000 m"]);
+    // Also while it is changed from inside, and when that is saved.
+    app.fit();
+    app.open_group(0);
+    app.keys_typed("p");
+    app.click(dvec3(0.9, 0., 1.2));
+    app.measure("1.5", dvec3(0.9, 0., 1.2));
+    says(&mut app, &["4.500 m"]);
+    app.exit_group();
+    let mut back = App::headless();
+    back.unit.comma = false;
+    back.doc = Doc::from_json(&app.doc.to_json().unwrap()).unwrap();
+    says(&mut back, &["4.500 m"]);
+    back.edit_doc(|d| d.transform_insts(&HashSet::from([0]), &DAffine3::from_scale(DVec3::splat(2.0))));
+    says(&mut back, &["9.000 m"]);
+    // Dissolving the group leaves it on the same corners.
+    back.select_all();
+    back.explode();
+    says(&mut back, &["9.000 m"]);
+    back.resize_all(0.5);
+    says(&mut back, &["4.500 m"]);
+}
+
+#[test]
+fn a_dimension_that_lost_its_edge_says_so() {
+    let mut app = measured();
+    let n = app.undo.len();
+    app.select_all();
+    app.sel.retain(|i| !matches!(i, Item::Note(_)));
+    app.delete();
+    assert_eq!(texts(&mut app), [("2.000 m".to_owned(), true)]);
+    app.step(true);
+    assert_eq!(app.undo.len(), n);
+    says(&mut app, &["2.000 m"]);
+}
+
+#[test]
+fn a_dimension_is_put_elsewhere() {
+    let mut app = measured();
+    // Started on the corner that the first one begins at, this is a new one.
+    app.click(dvec3(0., 0., 2.));
+    app.click(dvec3(2., 0., 2.));
+    app.click(dvec3(1., -0.7, 2.));
+    says(&mut app, &["2.000 m", "2.000 m"]);
+    let What::Linear { off: was, .. } = app.doc.notes[0].what else { panic!() };
+    let [a, b] = app.doc.notes[0].span().unwrap();
+    app.click(a.lerp(b, 0.3));
+    let n = app.undo.len();
+    app.click(a.lerp(b, 0.3) - DVec3::Z * 0.6);
+    let What::Linear { off, .. } = app.doc.notes[0].what else { panic!() };
+    assert!(off.z < was.z - 0.5, "{was} {off}");
+    assert_eq!((app.doc.notes.len(), app.undo.len()), (2, n + 1));
+}
+
+#[test]
+fn dimensions_along_axes_and_moved_by_hand() {
+    let mut app = cube();
+    app.unit.comma = false;
+    app.set_tool(&tools::dimension::INFO);
+    app.click(dvec3(0., 0., 2.));
+    app.click(dvec3(2., 2., 2.));
+    app.hover(dvec3(1., -0.8, 2.));
+    app.lock = Some(0);
+    app.click(dvec3(1., -0.8, 2.));
+    says(&mut app, &["2.000 m"]);
+    // Without a lock the side decides: between the points in X means X, far off both the line itself.
+    app.click(dvec3(0., 0., 2.));
+    app.click(dvec3(2., 2., 2.));
+    app.click(dvec3(3.2, 3.4, 2.));
+    assert!(texts(&mut app)[1].0.starts_with("2.828"));
+    // With the move tool only the place of the text changes.
+    app.sel = HashSet::from([Item::Note(0)]);
+    app.keys_typed("m");
+    let before = app.doc.notes[0].clone();
+    app.click(dvec3(0., 0., 2.));
+    app.measure("[0,-1,2]", dvec3(0., -0.5, 2.));
+    let (What::Linear { off: a, .. }, What::Linear { off: b, .. }) = (&before.what, &app.doc.notes[0].what) else { panic!() };
+    near((*b - *a).distance(-DVec3::Y), 0.0);
+    sized(&app, 2., 2., 2.);
+}
+
+#[test]
+fn radius_and_diameter() {
+    let mut app = App::headless();
+    app.unit.comma = false;
+    app.keys_typed("c");
+    app.click(DVec3::ZERO);
+    app.measure("1.5", dvec3(1., 0., 0.));
+    for group in [false, true] {
+        if group {
+            app.select_all();
+            app.sel.retain(|i| !matches!(i, Item::Note(_)));
+            app.make_group(false);
+        }
+        app.set_tool(&tools::dimension::INFO);
+        let edge = app.scene.own_edges.iter().chain([]).map(|e| (e.1 + e.2) * 0.5).next();
+        let edge = edge.or_else(|| app.rest.edges.first().map(|e| (e.1 + e.2) * 0.5)).unwrap();
+        // Off the middle, which would be a point.
+        let on = edge + (app.rest.edges.first().map(|e| e.2).or(app.scene.own_edges.first().map(|e| e.2)).unwrap() - edge) * 0.4;
+        app.click(on);
+        app.click(on * 1.4);
+    }
+    says(&mut app, &["Ø 3.000 m", "Ø 3.000 m"]);
+    app.sel = HashSet::from([Item::Note(0)]);
+    (crate::app::notes::ROUND_KIND.run)(&mut app, &Context::default());
+    says(&mut app, &["R 1.500 m", "Ø 3.000 m"]);
+    app.edit_doc(|d| d.transform_insts(&HashSet::from([0]), &DAffine3::from_scale(DVec3::splat(2.0))));
+    says(&mut app, &["R 3.000 m", "Ø 6.000 m"]);
+}
+
+#[test]
+fn labels_say_what_they_point_at() {
+    let mut app = cube();
+    app.unit.comma = false;
+    app.set_tool(&tools::text::INFO);
+    app.click(dvec3(0.7, 1.2, 2.));
+    app.click(dvec3(1.5, 3., 2.));
+    says(&mut app, &["4.00 m²"]);
+    assert!(app.writing_note().is_some());
+    app.leave_writing();
+    app.clicks(dvec3(1.3, 0., 2.), 1);
+    app.clicks(dvec3(1.3, 0., 2.), 2);
+    app.leave_writing();
+    says(&mut app, &["4.00 m²", "2.000 m"]);
+    assert!(matches!(app.doc.notes[1].what, What::Label { leader: false, .. }));
+    // Its own text can hold the measurement of a dimension.
+    let mut app = measured();
+    app.edit_doc(|d| d.notes[0].set_text("en az <>".into()));
+    says(&mut app, &["en az 2.000 m"]);
+    app.sel = HashSet::from([Item::Note(0)]);
+    (crate::app::notes::MEASURED.run)(&mut app, &Context::default());
+    says(&mut app, &["2.000 m"]);
 }

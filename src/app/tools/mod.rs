@@ -6,6 +6,7 @@
 mod arc;
 mod arc2;
 mod circle;
+pub mod dimension;
 mod entry;
 mod erase;
 mod flip;
@@ -29,6 +30,7 @@ mod shape;
 mod still;
 #[cfg(test)]
 mod transform_tests;
+pub mod text;
 pub mod walk;
 
 use super::snap::{Snap, Snapping};
@@ -43,7 +45,7 @@ pub static TOOLS: &[&[&ToolInfo]] = &[
     &[&rect::INFO, &rotated_rect::INFO, &circle::INFO, &circle::POLYGON],
     &[&arc2::INFO, &arc::CENTRE, &arc::THREE, &arc::PIE],
     &[&push_pull::INFO, &follow_me::INFO, &move_tool::INFO, &rotate::INFO, &scale::INFO, &flip::INFO, &offset::INFO, &erase::INFO],
-    &[&paint::INFO, &measure::INFO, &protractor::INFO],
+    &[&paint::INFO, &measure::INFO, &protractor::INFO, &dimension::INFO, &text::INFO],
     &[&navigate::ORBIT, &navigate::PAN, &navigate::ZOOM, &navigate::ZOOM_WINDOW],
     &[&walk::POSITION, &walk::WALK, &navigate::LOOK],
 ];

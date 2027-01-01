@@ -255,6 +255,7 @@ impl Model {
         } else {
             HashSet::new()
         };
+        let corners: Vec<(u32, DVec3)> = f.loops.iter().flatten().map(|&v| (v, self.v(v) + shift)).collect();
         let mut touched = vec![];
         let mut ends: HashSet<u32> = f.loops.iter().flatten().copied().collect();
         let mut walls: Vec<(Plane, Vec<Patch>)> = vec![];
@@ -340,6 +341,12 @@ impl Model {
             }
         }
         self.tidy(&touched, ends);
+        // To whatever holds on to them, corners that went with the face have moved.
+        for (v, to) in corners {
+            if let (false, Some(new)) = (self.has_vertex(v), self.vertex_at(to)) {
+                self.welded.insert(v, new);
+            }
+        }
 
         let q = at.p + shift;
         self.faces()

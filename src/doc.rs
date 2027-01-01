@@ -8,6 +8,7 @@
 mod clip;
 mod notes;
 mod organise;
+pub use notes::Round;
 pub use organise::{Hidden, Parts};
 
 pub use clip::Clip;

@@ -48,9 +48,9 @@ fn sizes(app: &App, ui: &mut Ui) {
         let first = groups.next().unwrap_or(0);
         if first > 0
             && groups.all(|g| g == first)
-            && let Some((r, three)) = m.round(*p.edges.iter().next().unwrap())
+            && let Some((r, _)) = p.edges.iter().next().and_then(|e| m.round(*e))
         {
-            let [a, b, c] = three.map(|v| f.dist(m.v(v), r.centre));
+            let [a, b, c] = r.rim.map(|v| f.dist(v, r.centre));
             if (a - b).abs().max((a - c).abs()) < 1e-6 * (1.0 + a) {
                 ui.label(format!("{}: {}", app.t("Yarıçap", "Radius"), u.fmt(a)));
             }

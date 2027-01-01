@@ -8,12 +8,12 @@ use glam::{DAffine3, DVec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-/// A circle or arc, in the coordinates of its model.
+/// A circle or arc.
 #[derive(Clone, Copy, Debug)]
 pub struct Round {
     pub centre: DVec3,
-    pub radius: f64,
-    pub n: DVec3,
+    /// Places on it, well apart.
+    pub rim: [DVec3; 3],
     pub closed: bool,
 }
 
@@ -48,11 +48,11 @@ impl Model {
             return None;
         }
         let centre = a + (m.cross(x) * y.length_squared() + y.cross(m) * x.length_squared()) / (2.0 * m.length_squared());
-        let (radius, m) = (centre.distance(a), m.normalize());
+        let (radius, m, rim) = (centre.distance(a), m.normalize(), [a, b, c]);
         let tol = EPS + radius * 1e-6;
         // Later cuts may have put corners onto its sides.
         let on = line.iter().map(|v| self.v(*v)).filter(|p| (p.distance(centre) - radius).abs() < tol && (*p - centre).dot(m).abs() < tol);
-        (on.count() >= 3.max(n * 2 / 3)).then_some((Round { centre, radius, n: m, closed: end.is_none() }, three))
+        (on.count() >= 3.max(n * 2 / 3)).then_some((Round { centre, rim, closed: end.is_none() }, three))
     }
 
     /// The corners that give this place, if it is on any of the geometry.
@@ -151,6 +151,30 @@ impl Doc {
             Some((path, c))
         });
         own.into_iter().chain(all).min_by_key(|(_, c)| c.len())
+    }
+    /// The circle or arc that runs through a place in the active definition, whichever
+    /// group it is in, with its corner nearest to there.
+    pub fn round_at(&self, p: DVec3) -> Option<(Round, DVec3)> {
+        self.round_in(self.active(), p)
+    }
+    fn round_in(&self, def: usize, p: DVec3) -> Option<(Round, DVec3)> {
+        let (m, insts) = self.parts(def);
+        let on = |e: &Edge| {
+            let (a, d) = (m.v(e.a), m.v(e.b) - m.v(e.a));
+            let t = ((p - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+            (a + d * t).distance(p) < EPS
+        };
+        let own = m.edges().filter(|(_, e)| e.group > 0 && on(e)).find_map(|(i, e)| {
+            let ends = [m.v(e.a), m.v(e.b)];
+            Some((m.round(i)?.0, if ends[0].distance(p) < ends[1].distance(p) { ends[0] } else { ends[1] }))
+        });
+        own.or_else(|| {
+            insts.iter().find_map(|x| {
+                let (r, at) = self.round_in(x.def, x.xf.inverse().transform_point3(p))?;
+                let out = |p| x.xf.transform_point3(p);
+                Some((Round { centre: out(r.centre), rim: r.rim.map(out), closed: r.closed }, out(at)))
+            })
+        })
     }
     /// An anchor in `def` that holds on to whatever is at `p`.
     fn hold(&mut self, def: usize, p: DVec3) -> Option<Hold> {

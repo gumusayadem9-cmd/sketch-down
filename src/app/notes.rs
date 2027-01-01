@@ -5,7 +5,7 @@
 
 use super::App;
 use super::commands::{Command, command, toggle};
-use super::snap::closest;
+use super::snap::{Kind, Snap, closest};
 use crate::doc::Place;
 use crate::note::{MOST_TEXT, Note, What};
 use crate::render::{Item, LOST, Scene, Sign};
@@ -191,6 +191,17 @@ impl App {
             }
         }
     }
+    /// A note that is not in the document yet, in active coordinates.
+    pub fn preview_note(&self, p: &Painter, note: Note) {
+        let s = Sign { owner: Item::Outside, note, xf: self.doc.xf(), picked: false, ghost: false };
+        for [a, b] in s.note.lines() {
+            self.seg(p, a, b, Stroke::new(1.3, INK));
+        }
+        self.paint_ends(p, &s, INK);
+        if let Some(w) = self.written(p, &s) {
+            paint_text(p, &w, INK);
+        }
+    }
     fn paint_ends(&self, p: &Painter, s: &Sign, c: Color32) {
         let at = |q: DVec3| self.camera.project(s.xf.transform_point3(q), self.rect);
         let pen = Stroke::new(1.4, c);
@@ -251,19 +262,47 @@ impl App {
         self.raycast(&ray, |_| false).is_some_and(|h| h.t < len - slack)
     }
 
+    /// What a label at the pointer says to begin with: a length, an area, a name or a place.
+    pub fn describe(&self, s: &Snap) -> String {
+        let (m, f) = (&self.doc.model, self.frame());
+        let on_edge = s.kind == Kind::Edge && s.via.guide.is_none();
+        match (s.via.owner, s.via.edge, s.via.face) {
+            _ if s.kind.point() => {}
+            (Some(Item::Inst(i)), _, _) => {
+                if let Some(i) = self.doc.insts.get(i as usize) {
+                    return self.doc.name(i.def).to_owned();
+                }
+            }
+            (None, Some([a, b]), _) if on_edge => return self.unit.fmt(f.dist(a, b)),
+            (None, _, Some(i)) => {
+                if let Some(x) = m.face(i) {
+                    return self.unit.area(f.area(x.n, m.area(x)));
+                }
+            }
+            _ => {}
+        }
+        self.place_text(s.p)
+    }
+    /// Coordinates of an active point, in the lengths of the world.
+    pub fn place_text(&self, p: DVec3) -> String {
+        let f = self.frame();
+        let v = f.guides().inverse().transform_vector3(f.world(p) - f.world(DVec3::ZERO));
+        v.to_array().map(|x| self.unit.fmt(x)).join("; ")
+    }
+
     // ---- picking ----------------------------------------------------------------------------
 
     /// The dimension or text under the pointer, or what it belongs to.
     pub fn sign_at(&self, pos: Pos2) -> Option<Item> {
-        let ctx = self.fonts.as_ref()?;
-        let p = Painter::new(ctx.clone(), eframe::egui::LayerId::background(), self.rect);
+        let layer = eframe::egui::LayerId::background();
+        let p = self.fonts.as_ref().map(|ctx| Painter::new(ctx.clone(), layer, self.rect));
         let mut best: Option<(f32, Item)> = None;
         for (k, scene) in [&self.scene, &self.rest].into_iter().enumerate() {
             for (i, s) in scene.signs.iter().enumerate() {
                 if !self.sights.seen[k].get(i).copied().unwrap_or(true) {
                     continue;
                 }
-                let d = if self.written(&p, s).is_some_and(|w| w.holds(pos, 3.0)) {
+                let d = if p.as_ref().and_then(|p| self.written(p, s)).is_some_and(|w| w.holds(pos, 3.0)) {
                     0.0
                 } else {
                     let f = |[a, b]: [DVec3; 2]| {
@@ -400,8 +439,20 @@ impl App {
         }
         self.writing = Some(Writing { note, text, fresh, begun: false });
     }
+    /// The note whose text is being edited.
+    pub fn writing_note(&self) -> Option<&Note> {
+        self.doc.notes.get(self.writing.as_ref()?.note as usize)
+    }
+    pub fn leave_writing(&mut self) {
+        self.writing = None;
+    }
     /// The field over the text. Enter starts a new line, and on an empty one it finishes.
     pub fn writing_field(&mut self, ctx: &Context) {
+        // The button that is still down would take the keyboard away again when it is released.
+        if self.writing.as_ref().is_some_and(|w| !w.begun) && ctx.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
+            ctx.request_repaint();
+            return;
+        }
         let Some(mut w) = self.writing.take() else { return };
         let sign = self.scene.signs.iter().find(|s| s.owner == Item::Note(w.note));
         let painter = ctx.layer_painter(eframe::egui::LayerId::background());

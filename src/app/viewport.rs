@@ -9,7 +9,7 @@ use crate::render::{Item, Scene};
 use crate::section::clip_seg;
 use eframe::egui::{self, Color32, Event, Painter, Pos2, Rect, Sense, Stroke, vec2};
 use eframe::egui_glow;
-use glam::{DMat4, DVec3, Vec4};
+use glam::{DMat4, DVec3, Mat4, Vec4};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -232,6 +232,7 @@ impl App {
             mvp: mvp.as_mat4(),
             guides: (mvp * DMat4::from(guides)).as_mat4(),
             eye,
+            axes_along: Mat4::from_mat3(guides.matrix3.as_mat3()),
             depth: f.extend(-f.dot(c.eye)).as_vec4(),
             rays: rays.map(|v| v.as_vec3()),
             light: (-f + r * -0.4 + u * 0.6).normalize().as_vec3(),

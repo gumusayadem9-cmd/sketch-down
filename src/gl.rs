@@ -4,7 +4,7 @@
 mod shot;
 
 use crate::camera::corners;
-use crate::look::{FaceStyle, Rgb, Style};
+use crate::look::{FaceStyle, Rgb, STRAY, STROKES, Style};
 use crate::material::{Id, Materials, Picture, Texture};
 use crate::render::{LINE_WORDS, LineLook, Scene, TRI_WORDS, line};
 use eframe::glow::{self, HasContext};
@@ -30,6 +30,8 @@ pub struct View {
     pub pull: f32,
     /// Depth of the model's near and far side.
     pub extent: [f32; 2],
+    /// Directions of the drawing axes, as columns.
+    pub axes_along: Mat4,
     pub grid: bool,
     pub axes: bool,
     /// Edges, and everything else made of lines.
@@ -266,8 +268,14 @@ layout(location=0) in vec3 a; layout(location=1) in vec3 b; layout(location=2) i
 layout(location=4) in vec4 m; layout(location=5) in vec4 n;
 uniform mat4 mvp; uniform vec2 size; uniform float scale; uniform float bias; uniform float pull;
 uniform vec4 eye; uniform vec4 depth; uniform vec3 ink; uniform vec3 paper;
+uniform float stray; uniform float stroke; uniform mat4 axis; uniform float by_axis;
 uniform float thin; uniform float outline; uniform float run_on; uniform float tips; uniform vec2 cue;
 out vec4 vc; out float off; out float along; out float far; flat out float half_w; flat out float len; flat out int vf;
+// Where a stroke misses a point, from -1 to 1. It hangs on the point alone, so that curves stay whole.
+vec2 miss(vec3 p){
+  float h = mod(dot(p, vec3(12.9898, 78.233, 37.719)) + stroke*5.31, 6.2831853);
+  return fract(sin(vec2(h, h + 2.1))*437.585)*2.0 - 1.0;
+}
 void main(){
   vf = int(n.w + 0.5);
   bool styled = w == 0.0;
@@ -298,6 +306,9 @@ void main(){
     if (fp < 0.0 && fq > 0.0) p = mix(p, q, fp/(fp-fq));
     else if (fq < 0.0 && fp > 0.0) q = mix(q, p, fq/(fq-fp));
   }
+  float off_by = styled ? stray : 0.0;
+  p.xy += miss(a)*off_by*scale*2.0/size*p.w;
+  q.xy += miss(b)*off_by*scale*2.0/size*q.w;
   vec2 d = (q.xy/q.w - p.xy/p.w)*size*0.5;
   len = length(d);
   d = len > 1e-6 ? d/len : vec2(1.0,0.0);
@@ -324,7 +335,7 @@ void main(){
       vec3 side = i == 0 ? m.xyz : n.xyz;
       if (dot(side, side) > 0.0) {
         float k = abs(dot(normalize(side), v));
-        steep = max(steep, min((half_w + 0.7)*sqrt(1.0 - min(k*k, 1.0))/max(k, 0.05)*0.5, 2.5*max(half_w/scale, 1.0)));
+        steep = max(steep, min((half_w + off_by*scale + 0.7)*sqrt(1.0 - min(k*k, 1.0))/max(k, 0.05)*0.5, 2.5*max(half_w/scale, 1.0) + off_by));
       }
     }
   }
@@ -336,7 +347,14 @@ void main(){
   // What sticks out beyond the end keeps to the line's own slope.
   if (len > 1.0) r.z += (end ? cap : -cap)*(q.z/q.w - p.z/p.w)/len;
   gl_Position = r;
-  vc = c.a > 0.0 ? c : vec4((vf & 4) != 0 ? mix(ink, paper, 0.6) : ink, 1.0);
+  vec3 own = ink;
+  if (by_axis > 0.5) {
+    vec3 along_axis = abs(normalize(b - a)*mat3(axis));
+    if (along_axis.x > 0.99999) own = AXIS_X;
+    else if (along_axis.y > 0.99999) own = AXIS_Y;
+    else if (along_axis.z > 0.99999) own = AXIS_Z;
+  }
+  vc = c.a > 0.0 ? c : vec4((vf & 4) != 0 ? mix(own, paper, 0.6) : own, 1.0);
   if (!plain) vf |= 16;
 }";
 const WIRE_FS: &str = "
@@ -359,6 +377,12 @@ fn rgb(c: Rgb) -> Vec3 {
     Vec3::from(c.map(|x| x as f32 / 255.0))
 }
 pub const SELECT: Rgb = [25, 90, 255];
+pub const AXIS_COLORS: [Rgb; 3] = [[214, 48, 49], [30, 150, 70], [40, 90, 220]];
+/// The same for the shaders.
+fn axis_colors() -> String {
+    let one = |(name, c): (char, Rgb)| format!("#define AXIS_{name} vec3({:?}, {:?}, {:?})\n", rgb(c).x, rgb(c).y, rgb(c).z);
+    "XYZ".chars().zip(AXIS_COLORS).map(one).collect()
+}
 
 impl Program {
     /// # Safety
@@ -540,7 +564,7 @@ impl Renderer {
             line(&mut grid, DVec3::new(t, -r, 0.), DVec3::new(t, r, 0.), LineLook::fixed(c, 1.0));
             line(&mut grid, DVec3::new(-r, t, 0.), DVec3::new(r, t, 0.), LineLook::fixed(c, 1.0));
         }
-        for (d, [r, g, b]) in [(DVec3::X, [214, 48, 49]), (DVec3::Y, [30, 150, 70]), (DVec3::Z, [40, 90, 220])] {
+        for (d, [r, g, b]) in [DVec3::X, DVec3::Y, DVec3::Z].into_iter().zip(AXIS_COLORS) {
             line(&mut axes, DVec3::ZERO, d * 1000.0, LineLook::fixed([r, g, b, 255], 1.5));
             line(&mut axes, DVec3::ZERO, d * -1000.0, LineLook { dotted: true, ..LineLook::fixed([r, g, b, 255], 1.5) });
         }
@@ -548,7 +572,7 @@ impl Renderer {
         unsafe {
             let mut r = Self {
                 mesh: Program::new(gl, &[MESH_VS], &[MESH_FS])?,
-                wire: Program::new(gl, &[WIRE_VS], &[WIRE_FS])?,
+                wire: Program::new(gl, &[&axis_colors(), WIRE_VS], &[WIRE_FS])?,
                 sky: Program::new(gl, &[SKY_VS], &[SKY_FS])?,
                 layers: [layer(gl)?, layer(gl)?],
                 axes: stream(gl, true)?,
@@ -805,6 +829,10 @@ impl Renderer {
             p.set(gl, "run_on", &[if s.extensions { s.extension } else { 0.0 }]);
             p.set(gl, "tips", &[if s.endpoints { 1.2 } else { 0.0 }]);
             p.set(gl, "cue", &if s.depth_cue { view.extent } else { [0.0; 2] });
+            p.set(gl, "by_axis", &[s.by_axis as u8 as f32]);
+            p.set(gl, "axis", &view.axes_along.to_cols_array());
+            p.set(gl, "stray", &[if s.jitter { STRAY } else { 0.0 }]);
+            p.set(gl, "stroke", &[0.0]);
             p.set(gl, "dash", &[0.0; 2]);
             p.set(gl, "fade", &[1.0]);
             // Grid and axes sit just behind faces lying on the ground, and below every edge.
@@ -836,9 +864,12 @@ impl Renderer {
                 p.set(gl, "fade", &[1.0]);
             }
             gl.depth_mask(true);
-            for t in layers {
-                gl.bind_vertex_array(Some(t.vao));
-                gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 4, t.count);
+            for i in 0..if s.jitter { STROKES } else { 1 } {
+                p.set(gl, "stroke", &[i as f32]);
+                for t in layers.clone() {
+                    gl.bind_vertex_array(Some(t.vao));
+                    gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 4, t.count);
+                }
             }
         }
     }

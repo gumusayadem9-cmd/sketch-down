@@ -111,3 +111,24 @@ fn drawings_show_what_the_view_shows() {
         }
     }
 }
+
+#[test]
+fn styles_of_lines_reach_the_drawing() {
+    let mut app = cube();
+    app.camera.set_projection(Projection::Parallel, DVec3::ONE);
+    app.fit();
+    let exact: Vec<_> = lines(&composed(&mut app).0).collect();
+    assert_eq!(exact.len(), 9);
+    app.look.style.jitter = true;
+    let d = composed(&mut app).0;
+    let rough: Vec<_> = lines(&d).collect();
+    assert_eq!(rough.len(), 27);
+    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1.5;
+    assert!(rough.iter().all(|r| exact.iter().any(|e| near(r.0[0], e.0[0]) && near(r.0[1], e.0[1]))));
+    app.look.style.jitter = false;
+    app.look.style.by_axis = true;
+    let d = composed(&mut app).0;
+    for [r, g, b] in crate::gl::AXIS_COLORS {
+        assert_eq!(lines(&d).filter(|l| l.2 == [r, g, b, 255]).count(), 3);
+    }
+}

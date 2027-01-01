@@ -3,11 +3,12 @@
 use super::hidden::{Cover, Span, without};
 use crate::camera::Camera;
 use crate::fonts::Letters;
-use crate::gl::View;
-use crate::look::{FaceStyle, Rgb};
+use crate::gl::{AXIS_COLORS, View};
+use crate::look::{FaceStyle, Rgb, STRAY, STROKES};
 use crate::render::{LINE_WORDS, Scene, TRI_WORDS};
-use eframe::egui::{Color32, Pos2, Rect, Shape, Stroke, Vec2};
+use eframe::egui::{Color32, Pos2, Rect, Shape, Stroke, Vec2, vec2};
 use glam::{DVec3, Vec3, vec3};
+use std::hash::{Hash, Hasher};
 
 /// Lengths are in millimetres, Y down.
 pub struct Drawing {
@@ -75,6 +76,17 @@ struct Pen {
     dotted: bool,
     /// Neither part of a curve nor of a smooth surface, so that the style may decorate its ends.
     plain: bool,
+    /// Drawn in one exact stroke.
+    steady: bool,
+}
+
+/// Where a stroke misses a point of the model, in points; the same for every line that ends there.
+fn miss(p: DVec3, stroke: u32) -> Vec2 {
+    let mut h = std::hash::DefaultHasher::new();
+    p.to_array().map(f64::to_bits).hash(&mut h);
+    stroke.hash(&mut h);
+    let part = |k: u32| ((h.finish() >> k & 0xffff) as f32 / 65535.0 * 2.0 - 1.0) * STRAY;
+    vec2(part(0), part(16))
 }
 
 impl Pen {
@@ -101,15 +113,20 @@ impl Pen {
             return None;
         }
         let [r, g, b, alpha] = w[6].to_ne_bytes();
+        let along = || {
+            let d = (v.axes_along.transpose().transform_vector3((point(&w[3..]) - point(w)).normalize_or_zero().as_vec3())).abs();
+            d.to_array().iter().position(|c| *c > 0.99999).map(|i| AXIS_COLORS[i])
+        };
+        let ink = if s.by_axis { along().unwrap_or(s.edge) } else { s.edge };
         let mut color = match (alpha > 0, flags & 4 != 0) {
             (true, _) => [r, g, b],
-            (_, true) => mix(s.edge, s.background, 0.6),
-            _ => s.edge,
+            (_, true) => mix(ink, s.background, 0.6),
+            _ => ink,
         };
         if let Some(([from, to], haze)) = v.fog {
             color = mix(color, haze, ((v.depth.dot(mid.extend(1.0)) - from) / (to - from)).clamp(0.0, 1.0));
         }
-        Some(Self { width: width * lines, color, dotted: flags & 8 != 0, plain: own == 0.0 && flags & 3 == 0 })
+        Some(Self { width: width * lines, color, dotted: flags & 8 != 0, plain: own == 0.0 && flags & 3 == 0, steady: own > 0.0 || !s.jitter })
     }
 }
 
@@ -128,11 +145,15 @@ pub fn edges(scenes: [&Scene; 2], camera: &Camera, v: &View, on: &Placing, lines
         let Some(pen) = Pen::of(w, v, lines) else { continue };
         let Some(whole) = cover.within(a, b) else { continue };
         let seen = if solid { cover.visible(a, b, whole) } else { vec![whole] };
-        let mut draw = |t: Span, pen: &Pen, dash: Option<[f64; 2]>, pale: f32| {
+        let mut draw = |t: Span, pen: &Pen, dash: Option<[f64; 2]>, pale: f32, stroke: u32| {
             let Some([mut p, mut q]) = camera.project_seg(a.lerp(b, t[0]), a.lerp(b, t[1]), on.screen) else { return };
             if p.distance(q) < 1e-3 {
                 // Seen from its end.
                 return;
+            }
+            if !pen.steady {
+                let [from, to] = [miss(a, stroke), miss(b, stroke)];
+                (p, q) = (p + from + (to - from) * t[0] as f32, q + from + (to - from) * t[1] as f32);
             }
             let d = (q - p).normalized();
             let ends = [t[0] <= 1e-9, t[1] >= 1.0 - 1e-9];
@@ -161,11 +182,13 @@ pub fn edges(scenes: [&Scene; 2], camera: &Camera, v: &View, on: &Placing, lines
         let dots = |on_off: [f64; 2]| Some(on_off.map(|x| x * on.scale * lines as f64));
         if (s.back_edges || s.xray) && solid {
             for t in without(whole, seen.clone()) {
-                if s.back_edges { draw(t, &pen, dots([4.0, 3.0]), 0.25) } else { draw(t, &pen, None, 0.6) }
+                if s.back_edges { draw(t, &pen, dots([4.0, 3.0]), 0.25, 0) } else { draw(t, &pen, None, 0.6, 0) }
             }
         }
-        for t in seen {
-            draw(t, &pen, if pen.dotted { dots([2.0, 4.0]) } else { None }, 0.0);
+        for stroke in 0..if pen.steady { 1 } else { STROKES } {
+            for t in &seen {
+                draw(*t, &pen, if pen.dotted { dots([2.0, 4.0]) } else { None }, 0.0, stroke);
+            }
         }
     }
     // Thin lines must not cut through outlines.

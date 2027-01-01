@@ -7,9 +7,11 @@
 
 mod clip;
 mod intersect;
+mod solids;
 
 pub use clip::Clip;
 pub use intersect::With;
+pub use solids::{Refusal, SolidOp};
 
 use crate::frame::usable;
 use crate::geom::EPS;

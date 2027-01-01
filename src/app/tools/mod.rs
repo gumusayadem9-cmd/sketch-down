@@ -25,6 +25,7 @@ mod rotated_rect;
 mod scale;
 pub mod select;
 mod shape;
+pub mod solid;
 mod still;
 #[cfg(test)]
 mod transform_tests;
@@ -43,6 +44,7 @@ pub static TOOLS: &[&[&ToolInfo]] = &[
     &[&arc2::INFO, &arc::CENTRE, &arc::THREE, &arc::PIE],
     &[&push_pull::INFO, &follow_me::INFO, &move_tool::INFO, &rotate::INFO, &scale::INFO, &flip::INFO, &offset::INFO, &erase::INFO],
     &[&paint::INFO, &measure::INFO],
+    &[&solid::SHELL, &solid::UNION, &solid::SUBTRACT, &solid::TRIM, &solid::INTERSECT, &solid::SPLIT],
     &[&navigate::ORBIT, &navigate::PAN, &navigate::ZOOM, &navigate::ZOOM_WINDOW],
     &[&walk::POSITION, &walk::WALK, &navigate::LOOK],
 ];

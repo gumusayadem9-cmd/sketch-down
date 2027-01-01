@@ -6,6 +6,8 @@
 mod cage;
 mod clipboard;
 mod commands;
+#[cfg(test)]
+mod cut_tests;
 mod cutting;
 #[cfg(test)]
 mod draw_tests;

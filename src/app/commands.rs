@@ -61,7 +61,7 @@ pub static MENUS: &[Menu] = &[
             Sub(&cutting::INTERSECT),
         ],
     },
-    Menu { tr: "Grup", en: "Group", entries: &[Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE)] },
+    Menu { tr: "Grup", en: "Group", entries: &[Cmd(&GROUP), Cmd(&COMPONENT), Cmd(&EXPLODE), Cmd(&MAKE_UNIQUE), Line, Sub(&cutting::SOLIDS)] },
     Menu {
         tr: "Görünüm",
         en: "View",

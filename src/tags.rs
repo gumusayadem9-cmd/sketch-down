@@ -84,6 +84,16 @@ impl Tags {
         self.folders.push(Folder { id, name, visible: true });
         id
     }
+    pub fn tag_mut(&mut self, id: u32, f: impl FnOnce(&mut Tag)) {
+        if let Some(t) = self.list.iter_mut().find(|t| t.id == id) {
+            f(t);
+        }
+    }
+    pub fn folder_mut(&mut self, id: u32, f: impl FnOnce(&mut Folder)) {
+        if let Some(t) = self.folders.iter_mut().find(|t| t.id == id) {
+            f(t);
+        }
+    }
     /// The tags in the folder stay, outside of it.
     pub fn remove_folder(&mut self, id: u32) {
         self.folders.retain(|f| f.id != id);

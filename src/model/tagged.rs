@@ -21,6 +21,16 @@ impl Model {
             self.edges.get_mut(i as usize).into_iter().flatten().for_each(|e| e.tag = tag);
         }
     }
+    /// Hides these and shows all others.
+    pub fn hide_only(&mut self, edges: &HashSet<u32>, faces: &HashSet<u32>) {
+        let set = |hidden: &mut u32, on: bool| *hidden = if on { (*hidden).max(1) } else { 0 };
+        for (i, e) in self.edges.iter_mut().enumerate() {
+            e.iter_mut().for_each(|e| set(&mut e.hidden, edges.contains(&(i as u32))));
+        }
+        for (i, f) in self.faces.iter_mut().enumerate() {
+            f.iter_mut().for_each(|f| set(&mut f.hidden, faces.contains(&(i as u32))));
+        }
+    }
     /// Replaces every tag in use. Returns whether that changed anything.
     pub fn retag(&mut self, new: impl Fn(u32) -> u32) -> bool {
         let edges = self.edges.iter_mut().flatten().map(|e| &mut e.tag);

@@ -1,16 +1,13 @@
 //! Saved views.
 
 use crate::app::App;
+use crate::app::ui::rows::{PLUS, button};
 use crate::app::ui::side::Section;
 use crate::icons::Icon;
-use eframe::egui::{Button, Rect, Role, Ui, WidgetInfo, vec2};
+use eframe::egui::Ui;
 
 pub static SECTION: Section = Section { tr: "Sahneler", en: "Scenes", visible: |_| true, show };
 
-const PLUS: fn(&Icon) = |i| {
-    i.line(&[(5., 12.), (19., 12.)]);
-    i.line(&[(12., 5.), (12., 19.)]);
-};
 const MINUS: fn(&Icon) = |i| i.line(&[(5., 12.), (19., 12.)]);
 const UPDATE: fn(&Icon) = |i| {
     let arc = |k: i32| {
@@ -27,14 +24,6 @@ const PAUSE: fn(&Icon) = |i| {
     i.line(&[(8., 5.), (8., 19.)]);
     i.line(&[(16., 5.), (16., 19.)]);
 };
-
-fn button(ui: &mut Ui, on: bool, icon: fn(&Icon), tip: &str) -> bool {
-    let r = ui.add_enabled(on, Button::new("").min_size(vec2(26.0, 24.0)));
-    let color = ui.visuals().text_color().gamma_multiply(if on { 1.0 } else { 0.4 });
-    icon(&Icon::new(ui.painter(), Rect::from_center_size(r.rect.center(), vec2(18.0, 18.0)), color));
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, on, tip));
-    r.on_hover_text(tip).clicked()
-}
 
 fn show(app: &mut App, ui: &mut Ui) {
     let n = app.doc.pages.len();

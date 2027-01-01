@@ -8,6 +8,7 @@
 mod clip;
 mod notes;
 mod organise;
+pub use organise::{Hidden, Parts};
 
 pub use clip::Clip;
 
@@ -594,7 +595,14 @@ impl Doc {
                 x
             })
             .collect();
-        let (pages, view) = (d.pages.to_vec(), d.last_view.as_deref().cloned());
+        let mut pages = d.pages.to_vec();
+        for h in pages.iter_mut().filter_map(|p| p.hidden.as_mut()) {
+            h.retain_mut(|h| {
+                h.def = map.get(h.def).copied().unwrap_or(usize::MAX);
+                h.def != usize::MAX
+            });
+        }
+        let (pages, view) = (pages, d.last_view.as_deref().cloned());
         let axes = Some(d.root).filter(|r| *r != DAffine3::IDENTITY);
         serde_json::to_string(&File { version: 3, defs, pages, view, axes, tags: (*d.tags).clone() })
     }
@@ -671,7 +679,7 @@ fn box_edges((lo, hi): (DVec3, DVec3)) -> Vec<(DVec3, DVec3)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use glam::{DQuat, dvec3};
 

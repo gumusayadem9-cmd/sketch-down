@@ -9,6 +9,7 @@ use tools::{Pointer, TOOLS};
 
 mod interaction;
 mod notes;
+mod organise;
 
 impl App {
     pub fn headless() -> Self {

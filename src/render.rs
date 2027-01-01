@@ -71,7 +71,7 @@ const ENDLESS: f64 = 1000.0;
 /// Guides, and dimension lines.
 const GUIDE: [u8; 4] = [88, 74, 130, 255];
 const DRAWN: [u8; 4] = [40, 44, 54, 255];
-/// Dimensions that no longer measure what they were made for.
+/// Dimensions that no longer measure what they were made for, and frames of locked groups.
 pub const LOST: [u8; 4] = [214, 48, 49, 255];
 
 #[derive(Clone, Copy)]
@@ -196,8 +196,8 @@ impl Scene {
         Self { rev, ..Default::default() }
     }
 
-    pub fn highlight(&mut self, a: DVec3, b: DVec3) {
-        line(&mut self.lines, a, b, LineLook::fixed(SELECTED, 2.2));
+    pub fn highlight(&mut self, a: DVec3, b: DVec3, locked: bool) {
+        line(&mut self.lines, a, b, LineLook::fixed(if locked { LOST } else { SELECTED }, 2.2));
     }
 
     /// Adds a model placed by `xf`; `owner` is `None` for the active one, whose parts are individually pickable.

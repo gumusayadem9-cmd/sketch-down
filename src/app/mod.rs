@@ -120,6 +120,7 @@ pub struct App {
     color_by_tag: bool,
     /// Text being edited in the view.
     writing: Option<notes::Writing>,
+    order: organise::Order,
     /// A factor to scale everything by, waiting for confirmation.
     rescale: Option<f64>,
     sights: notes::Sights,
@@ -191,6 +192,7 @@ impl App {
             hide_guides: false,
             color_by_tag: false,
             writing: None,
+            order: organise::Order::default(),
             rescale: None,
             sights: notes::Sights::default(),
             fonts: None,

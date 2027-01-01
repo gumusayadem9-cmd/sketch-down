@@ -1,0 +1,243 @@
+//! Tags, locks, the tree of groups, and what scenes remember of them.
+
+use super::*;
+use crate::app::organise::Naming;
+use crate::doc::Doc;
+use crate::page::Page;
+use crate::render::Item;
+
+/// The 2 m box and another group 1 m to the right of it, 1 m wide and high.
+fn two_groups() -> App {
+    let mut app = cube();
+    app.select_all();
+    app.make_group(false);
+    app.keys_typed("r");
+    app.click(dvec3(3., 0., 0.));
+    app.measure("1;1", dvec3(3.5, 0.5, 0.));
+    app.keys_typed("p");
+    app.click(dvec3(3.6, 0.4, 0.));
+    app.measure("1", dvec3(3.6, 0.4, 0.));
+    app.select_all();
+    app.sel.remove(&Item::Inst(0));
+    app.make_group(false);
+    assert_eq!(app.doc.insts.len(), 2);
+    near(app.world_volume(), 9.0);
+    app.fit();
+    app
+}
+fn only(app: &mut App, i: u32) {
+    app.sel = HashSet::from([Item::Inst(i)]);
+}
+fn corners(app: &App) -> Vec<[i64; 3]> {
+    let all = app.doc.flat().into_iter().flat_map(|(m, xf)| m.verts().map(move |v| xf.transform_point3(v.1)).collect::<Vec<_>>());
+    let mut v: Vec<_> = all.map(|p| (p * 1e6).round().to_array().map(|x| x as i64)).collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn a_hidden_tag_takes_things_out_of_everything() {
+    let mut app = two_groups();
+    only(&mut app, 1);
+    app.tag_anew();
+    let id = app.doc.tags.list[0].id;
+    assert_eq!(app.tag_selected(), Some(Some(id)));
+    let on_top = dvec3(3.5, 0.5, 1.);
+    let corner = app.project(dvec3(4., 0., 1.)).unwrap();
+    assert!(app.item_at(app.project(on_top).unwrap()).is_some());
+    near(app.pointer(corner, Modifiers::NONE).snap.p.distance(dvec3(4., 0., 1.)), 0.0);
+    near(app.bounds().unwrap().1.x, 4.0);
+
+    app.edit_tags(|t| t.tag_mut(id, |t| t.visible = false));
+    app.rebuild();
+    assert!(app.sel.is_empty());
+    assert!(app.item_at(app.project(on_top).unwrap()).is_none());
+    assert!(app.pointer(corner, Modifiers::NONE).snap.p.distance(dvec3(4., 0., 1.)) > 1e-3);
+    near(app.bounds().unwrap().1.x, 2.0);
+    app.select_all();
+    assert_eq!(app.sel, HashSet::from([Item::Inst(0)]));
+    app.step(true);
+    app.rebuild();
+    near(app.bounds().unwrap().1.x, 4.0);
+}
+
+#[test]
+fn tags_on_loose_geometry() {
+    let mut app = cube();
+    let face = app.surface_at(app.project(dvec3(0.7, 1.2, 2.)).unwrap()).unwrap();
+    app.sel = HashSet::from([face]);
+    app.tag_anew();
+    app.edit_tags(|t| t.list[0].visible = false);
+    app.rebuild();
+    // The rim of the face is not tagged and stays, what is below comes into reach.
+    assert_ne!(app.surface_at(app.project(dvec3(0.7, 1.2, 2.)).unwrap()), Some(face));
+    near(app.bounds().unwrap().1.z, 2.0);
+    let all: HashSet<u32> = app.doc.model.edges().map(|e| e.0).collect();
+    let faces: HashSet<u32> = app.doc.model.faces().map(|f| f.0).collect();
+    app.doc.model.set_tag(&faces, &all, 1);
+    app.touch();
+    app.rebuild();
+    assert!(app.bounds().is_none());
+    // Deleting the tag brings everything back.
+    app.remove_tag(1);
+    app.rebuild();
+    sized(&app, 2., 2., 2.);
+    assert!(app.bounds().is_some() && app.doc.used_tags().is_empty());
+}
+
+#[test]
+fn colours_of_tags() {
+    let mut app = two_groups();
+    only(&mut app, 1);
+    app.tag_anew();
+    app.colour_tag(1, [10, 20, 30]);
+    app.show_by_tag(true);
+    app.rebuild();
+    assert_eq!(app.tag_colors().unwrap()[&1], [10, 20, 30]);
+    app.show_by_tag(false);
+    assert!(app.tag_colors().is_none());
+}
+
+#[test]
+fn locked_groups_stay_as_they_are() {
+    let mut app = two_groups();
+    only(&mut app, 1);
+    app.lock_selected(true);
+    let (doc, steps) = (corners(&app), app.undo.len());
+    app.delete();
+    only(&mut app, 1);
+    app.explode();
+    app.open_group(1);
+    assert_eq!((app.undo.len(), app.doc.depth()), (steps, 0));
+    assert!(!app.note.is_empty());
+    // Moving everything moves only the other one.
+    app.select_all();
+    app.keys_typed("m");
+    app.click(dvec3(0., 0., 2.));
+    app.measure("[0,0,3]", dvec3(0., 0.5, 2.5));
+    near(app.doc.insts[1].xf.translation.z, 0.0);
+    near(app.doc.insts[0].xf.translation.z, 1.0);
+    app.step(true);
+    assert_eq!(corners(&app), doc);
+    // The eraser and the paint tool leave it alone.
+    app.keys_typed("e");
+    app.click(dvec3(3.5, 0., 1.));
+    assert_eq!(app.doc.insts.len(), 2);
+    app.color = Some([1, 2, 3]);
+    app.keys_typed("b");
+    app.click(dvec3(3.5, 0.5, 1.));
+    assert_eq!(app.doc.insts[1].color, None);
+    only(&mut app, 1);
+    app.lock_selected(false);
+    app.delete();
+    assert_eq!(app.doc.insts.len(), 1);
+}
+
+#[test]
+fn dragging_in_the_tree_moves_nothing_in_the_world() {
+    let mut app = skewed();
+    app.keys_typed("r");
+    app.select_none();
+    app.edit_doc(|d| {
+        crate::doc::tests::add_box(d, 7.0);
+        let all = d.model.faces().map(|f| f.0).collect();
+        let edges = d.model.edges().map(|e| e.0).collect();
+        d.make_group(&all, &edges, &HashSet::new(), false, "Grup").unwrap();
+    });
+    assert_eq!(app.doc.insts.len(), 2);
+    // Turned only: a box does not keep its shape inside a skewed group otherwise.
+    app.doc.insts[0].xf = DAffine3::from_rotation_z(0.6);
+    let (was, n) = (corners(&app), app.undo.len());
+    app.move_into(&[1], &[0]);
+    assert_eq!((app.doc.path(), app.doc.insts.len(), app.undo.len()), (&[0][..], 1, n + 1));
+    assert_eq!(corners(&app), was);
+    assert_eq!(app.sole_inst(), Some(0));
+    // Not into itself or what it holds.
+    app.move_into(&[0], &[0, 0]);
+    assert_eq!((app.undo.len(), app.note.is_empty()), (n + 1, false));
+    // And out again.
+    app.move_into(&[0, 0], &[]);
+    assert_eq!((app.doc.depth(), app.doc.insts.len()), (0, 2));
+    assert_eq!(corners(&app), was);
+    // A group left empty goes, and numbers after it change.
+    app.doc.enter(0);
+    app.reframe();
+    app.select_all();
+    app.make_group(false);
+    app.exit_group();
+    app.move_into(&[0, 0], &[1]);
+    assert_eq!(app.doc.path(), [0]);
+    assert_eq!(corners(&app), was);
+    app.exit_group();
+    assert_eq!(app.doc.insts.len(), 1);
+}
+
+#[test]
+fn the_tree_reaches_into_groups() {
+    let mut app = two_groups();
+    app.select_all();
+    app.make_group(false);
+    // A copy of the outer one shares everything until one of them is changed.
+    only(&mut app, 0);
+    let xf = DAffine3::from_translation(DVec3::Y * 9.0);
+    app.edit_doc(|d| d.copy_insts(&HashSet::from([0]), &xf));
+    app.hide_at(&[1, 0], true);
+    assert!(app.doc.inst_at(&[1, 0]).unwrap().hidden > 0);
+    assert_eq!(app.doc.inst_at(&[0, 0]).unwrap().hidden, 0);
+    assert_eq!(app.doc.depth(), 0);
+    app.rename(&Naming::Inst(vec![0, 1]), "Kapı".into());
+    assert_eq!(app.doc.name(app.doc.inst_at(&[0, 1]).unwrap().def), "Kapı");
+    assert_ne!(app.doc.name(app.doc.inst_at(&[1, 1]).unwrap().def), "Kapı");
+    app.select_at(&[1, 1], Modifiers::NONE);
+    assert_eq!((app.doc.path(), app.sole_inst()), (&[1][..], Some(1)));
+    app.lock_at(&[0], true);
+    app.select_at(&[0, 1], Modifiers::NONE);
+    assert_eq!(app.doc.path(), [1]);
+    assert!(app.doc.reparent(&[1, 0], &[0]).is_none());
+    near(app.world_volume(), 18.0);
+}
+
+#[test]
+fn scenes_bring_back_what_was_to_be_seen() {
+    let mut app = two_groups();
+    only(&mut app, 1);
+    app.tag_anew();
+    app.add_page();
+    app.hide(&HashSet::from([Item::Inst(0)]));
+    app.edit_tags(|t| t.list[0].visible = false);
+    app.add_page();
+    app.go_page(0);
+    assert!(app.doc.tags.shows(1) && app.doc.insts[0].hidden == 0);
+    let n = app.undo.len();
+    app.go_page(1);
+    assert!(!app.doc.tags.shows(1) && app.doc.insts[0].hidden > 0);
+    assert_eq!(app.undo.len(), n);
+    // Also from a file, and after the groups have changed places.
+    app.doc.insts.swap(0, 1);
+    let mut back = App::headless();
+    back.doc = Doc::from_json(&app.doc.to_json().unwrap()).unwrap();
+    back.touch();
+    back.go_page(0);
+    assert!(back.doc.insts.iter().all(|i| i.hidden == 0));
+    back.go_page(1);
+    assert!(back.doc.insts[1].hidden > 0 && back.doc.insts[0].hidden == 0 && !back.doc.tags.shows(1));
+    // Scenes of older files say nothing about it.
+    let old = Page { off: None, hidden: None, ..back.doc.pages[0].clone() };
+    back.doc.pages = Arc::new(vec![old]);
+    back.go_page(0);
+    assert!(back.doc.insts[1].hidden > 0 && !back.doc.tags.shows(1));
+}
+
+#[test]
+fn tags_travel_with_the_clipboard() {
+    let mut app = two_groups();
+    only(&mut app, 1);
+    app.tag_anew();
+    app.rename(&Naming::Tag(1), "Kapılar".into());
+    let clip = app.doc.copy(&HashSet::new(), &HashSet::new(), &HashSet::from([1]));
+    let mut other = Doc::default();
+    Arc::make_mut(&mut other.tags).add("Duvar");
+    other.paste(&clip, &DAffine3::IDENTITY);
+    assert_eq!(other.tags.list.iter().map(|t| &t.name[..]).collect::<Vec<_>>(), ["Duvar", "Kapılar"]);
+    assert_eq!(other.insts[0].tag, 2);
+}

@@ -30,7 +30,33 @@ enum Play {
 impl App {
     /// The present view as a scene.
     pub fn present_view(&self, name: String) -> Page {
-        Page { name, camera: self.camera, look: self.look }
+        Page { name, camera: self.camera, look: self.look, ..Page::default() }
+    }
+    /// The present view, with what is to be seen in it.
+    fn present_scene(&mut self, name: String) -> Page {
+        let t = &self.doc.tags;
+        let off = [
+            t.list.iter().filter(|t| !t.visible).map(|t| t.id).collect(),
+            t.folders.iter().filter(|f| !f.visible).map(|f| f.id).collect(),
+        ];
+        Page { off: Some(off), hidden: Some(self.doc.hidden()), ..self.present_view(name) }
+    }
+    /// Hides and shows things as a scene wants it. Like its camera this is no step to undo.
+    fn show_as(&mut self, p: &Page) {
+        let mut tags = (*self.doc.tags).clone();
+        if let Some([off, folders]) = &p.off {
+            tags.list.iter_mut().for_each(|t| t.visible = !off.contains(&t.id));
+            tags.folders.iter_mut().for_each(|f| f.visible = !folders.contains(&f.id));
+        }
+        let retagged = tags != *self.doc.tags;
+        let lists = p.hidden.as_deref().unwrap_or_default();
+        if retagged || self.doc.clone().set_hidden(lists) {
+            self.cancel();
+            self.doc.tags = Arc::new(tags);
+            self.doc.set_hidden(lists);
+            self.touch();
+            self.drop_unseen();
+        }
     }
     fn edit_pages(&mut self, f: impl FnOnce(&mut Vec<Page>)) {
         self.cancel();
@@ -39,16 +65,16 @@ impl App {
     /// Adds the present view after the current scene.
     pub fn add_page(&mut self) {
         let name = free_name(&self.doc.pages, self.t("Sahne", "Scene"));
-        let page = self.present_view(name);
+        let page = self.present_scene(name);
         let n = self.doc.pages.len();
         let at = self.tabs.current.map_or(n, |i| (i + 1).min(n));
         self.edit_pages(|p| p.insert(at, page));
         self.tabs.current = Some(at);
     }
     pub fn update_page(&mut self, i: usize) {
-        if let Some(old) = self.doc.pages.get(i) {
-            let page = self.present_view(old.name.clone());
-            if *old != page {
+        if let Some(old) = self.doc.pages.get(i).cloned() {
+            let page = self.present_scene(old.name.clone());
+            if old != page {
                 self.edit_pages(|p| p[i] = page);
             }
             self.tabs.current = Some(i);
@@ -84,9 +110,10 @@ impl App {
         self.show_page(i, TRAVEL);
     }
     fn show_page(&mut self, i: usize, seconds: f64) {
-        if let Some(p) = self.doc.pages.get(i) {
+        if let Some(p) = self.doc.pages.get(i).cloned() {
             let camera = p.camera;
             self.look = p.look;
+            self.show_as(&p);
             self.tabs.current = Some(i);
             self.fly_to(camera, seconds);
         }

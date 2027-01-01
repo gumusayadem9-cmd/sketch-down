@@ -3,19 +3,11 @@
 use super::App;
 use super::tools::select;
 use crate::doc::Inst;
+pub use crate::doc::Parts;
 use crate::model::{Edge, Face};
 use crate::render::Item;
 use eframe::egui::{Modifiers, Pos2, Response};
 use std::collections::{HashMap, HashSet};
-
-/// Selected items by kind.
-#[derive(Default)]
-pub struct Parts {
-    pub faces: HashSet<u32>,
-    pub edges: HashSet<u32>,
-    pub insts: HashSet<u32>,
-    pub notes: HashSet<u32>,
-}
 
 impl Parts {
     pub fn of<'a>(items: impl IntoIterator<Item = &'a Item>) -> Self {
@@ -120,7 +112,7 @@ impl App {
         self.sel.clear();
         self.stale = true;
     }
-    fn everything(&self) -> HashSet<Item> {
+    pub fn everything(&self) -> HashSet<Item> {
         let m = &self.doc.model;
         // Soft edges belong to their surfaces, seen or not.
         let edges = m.edges().filter(|(_, e)| (self.show_hidden || e.hidden == 0) && self.doc.tags.shows(e.tag)).map(|x| Item::Edge(x.0));

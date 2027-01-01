@@ -25,8 +25,9 @@ impl App {
         scene.add(&self.doc.model, &xf, None, &self.sel);
         self.units.take();
         for &i in &Parts::of(&self.sel).insts {
+            let locked = self.doc.insts.get(i as usize).is_some_and(|i| i.locked);
             for (a, b) in self.doc.inst_box(i as usize) {
-                scene.highlight(xf.transform_point3(a), xf.transform_point3(b));
+                scene.highlight(xf.transform_point3(a), xf.transform_point3(b), locked);
             }
         }
         let volume = match self.sole_inst() {

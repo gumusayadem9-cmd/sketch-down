@@ -11,11 +11,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Download and verify Windows v0.1.1
+      - name: Download and verify latest Windows release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/v0.1.1" | ConvertFrom-Json
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
           foreach ($name in 'SketchDown-Setup-x64.exe','SketchDown-Portable.exe') {
             $asset = $release.assets | Where-Object name -EQ $name
             Invoke-WebRequest $asset.browser_download_url -OutFile $name

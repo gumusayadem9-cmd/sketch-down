@@ -2,7 +2,7 @@
 
 SketchDown is a free, open-source 3D modeler for Windows and macOS, written in Rust. Draw a closed outline to create a face, then push or pull it into a solid. Open a SketchUp model, take a section through it, and export a scaled drawing.
 
-**[Download v0.1.1](#download)** · [Example interiors](#example-interiors) · [Draw your first model](#draw-your-first-model) · [File formats](#file-formats) · [Keyboard shortcuts](#keyboard-shortcuts) · [Report a bug](https://github.com/gumusayadem9-cmd/sketch-down/issues/new)
+**[Download SketchDown](#download)** · [Example interiors](#example-interiors) · [Draw your first model](#draw-your-first-model) · [File formats](#file-formats) · [Keyboard shortcuts](#keyboard-shortcuts) · [Report a bug](https://github.com/gumusayadem9-cmd/sketch-down/issues/new)
 
 [![Mora café with terracotta arches, a fluted green counter and sunlit tables](docs/interiors/mora-interior.png)](#example-interiors)
 
@@ -23,7 +23,7 @@ SketchDown is a free, open-source 3D modeler for Windows and macOS, written in R
 
 The Windows executables have no publisher signature. The Mac apps are ad hoc signed and have not been notarized by Apple. Your operating system may display a warning. Compare the downloaded file’s SHA-256 hash with the [published checksums][checksums].
 
-[Release notes for v0.1.1][release] · [All releases](https://github.com/gumusayadem9-cmd/sketch-down/releases)
+[Latest release notes][release] · [All releases](https://github.com/gumusayadem9-cmd/sketch-down/releases)
 
 ## Example interiors
 
@@ -45,6 +45,12 @@ Open `Mora.skd` and switch between four views to see how the counter, window sea
 | --- | --- |
 | ![Teal desk drawers, an orange chair and a wall of open shelves](docs/interiors/studio.png) | ![Olive sofa, pendant lamp and bookcases around a wood panel wall](docs/interiors/library.png) |
 | Rearrange the desk and shelves to try another workspace layout. | Move the coffee table or change the sofa color to explore a different palette. |
+
+## What changed in v0.1.2
+
+- **Live line lengths.** Press **L**, click the start point, point in a direction and type `120cm`. The preview updates as you type. Press Enter to commit.
+- **Edit last line.** Click **Edit last line** before starting another operation, enter a new length and press Enter. Escape cancels the edit.
+- **Centimeters for new settings.** Existing preferences and saved document units are preserved.
 
 ## What changed in v0.1.1
 
@@ -164,7 +170,11 @@ cargo test --locked
 cargo test --release --locked -- --ignored --nocapture speed
 ```
 
-For packaged builds, see [Windows Build](.github/workflows/windows.yml) and [macOS DMG](.github/workflows/mac.yml). The [Windows Test](.github/workflows/windows-test.yml) workflow checks the published v0.1.1 executables.
+For packaged builds, see [Windows Build](.github/workflows/windows.yml) and [macOS DMG](.github/workflows/mac.yml). The [Windows Test](.github/workflows/windows-test.yml) workflow checks the latest published executables.
+
+### Publishing a release
+
+Update the package version in `Cargo.toml` and `Cargo.lock`. Push a matching tag such as `v0.1.3`, or update `.github/release-version` to that tag in the final commit pushed to main. Use one trigger per release. The [release workflow](.github/workflows/release.yml) runs tests and both packaging workflows before publishing four downloads, license notices and SHA-256 checksums. Regular pushes to main and pull requests run tests only.
 
 <details>
 <summary>Source tree</summary>
@@ -202,4 +212,4 @@ SketchUp is a trademark of Trimble Inc. SketchDown is independent of Trimble and
 [intel]: https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/SketchDown-Intel.dmg
 [checksums]: https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/SHA256SUMS.txt
 [notices]: https://github.com/gumusayadem9-cmd/sketch-down/releases/latest/download/THIRD-PARTY.txt
-[release]: https://github.com/gumusayadem9-cmd/sketch-down/releases/tag/v0.1.1
+[release]: https://github.com/gumusayadem9-cmd/sketch-down/releases/latest

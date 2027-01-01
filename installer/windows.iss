@@ -1,5 +1,5 @@
 #ifndef AppVersion
-#define AppVersion "0.1.1"
+#error AppVersion must be supplied by the build
 #endif
 [Setup]
 AppId=SketchDown.Desktop

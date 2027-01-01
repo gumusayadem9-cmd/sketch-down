@@ -1,0 +1,94 @@
+name: Test and release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          tag="v$version"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then exit 0; fi
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" == "$tag" ]]
+          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              git diff --name-only HEAD^ HEAD -- .github/release-version | grep -qx '.github/release-version' || exit 0
+            fi
+            [[ "$(cat .github/release-version)" == "$tag" ]]
+          else
+            exit 0
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y libwayland-dev libxkbcommon-dev libx11-dev libgl1-mesa-dev
+      - run: rustup default stable
+      - run: cargo test --locked
+
+  mac:
+    needs: plan
+    if: needs.plan.outputs.tag != ''
+    uses: ./.github/workflows/mac.yml
+  windows:
+    needs: plan
+    if: needs.plan.outputs.tag != ''
+    uses: ./.github/workflows/windows.yml
+
+  publish:
+    needs: [plan, test, mac, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: publish-sketchdown
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: SketchDown-*
+          merge-multiple: true
+          path: dist
+      - name: Verify packages and publish a complete release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          files=(SketchDown-Setup-x64.exe SketchDown-Portable.exe SketchDown-Intel.dmg SketchDown-AppleSilicon.dmg LICENSE.txt THIRD-PARTY.txt)
+          for f in "${files[@]}"; do test -s "$f"; done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]
+            [[ "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" == "$GITHUB_SHA" ]]
+          else
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "SketchDown $TAG" --generate-notes
+          fi
+          gh release upload "$TAG" "${files[@]}" SHA256SUMS.txt --clobber
+          gh release edit "$TAG" --draft=false

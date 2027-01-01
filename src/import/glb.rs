@@ -113,7 +113,7 @@ pub fn read(b: &[u8], p: &Progress) -> Result<Raw, Trouble> {
     for (i, m) in meshes.iter().enumerate() {
         p.at(i, meshes.len())?;
         let d = mesh(&f, m, used.get(&i).is_some_and(|n| *n > 1), &mut raw);
-        faces += d.faces.len();
+        faces += d.faces.len() + d.lines.len();
         verts += d.verts.len();
         if faces > MOST_FACES || verts > MOST_VERTS {
             return Err(Trouble::TooLarge);
@@ -188,6 +188,10 @@ fn mesh(f: &File, m: &Value, component: bool, raw: &mut Raw) -> RawDef {
     let name = m.get("name").and_then(Value::as_str).unwrap_or_default().chars().take(100).collect();
     let mut d = RawDef { name, component, ..RawDef::default() };
     for part in list(m, "primitives") {
+        // Many parts can share one set of points, so a small file can unfold into anything.
+        if d.verts.len() > MOST_VERTS || d.faces.len() + d.lines.len() > MOST_FACES {
+            break;
+        }
         let Some(a) = part.get("attributes") else { continue };
         if part.pointer("/extensions/KHR_draco_mesh_compression").is_some() {
             raw.skip("compressed meshes");

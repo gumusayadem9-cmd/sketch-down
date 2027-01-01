@@ -24,6 +24,7 @@ Name: "tr"; MessagesFile: "compiler:Languages\Turkish.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 
 [Files]
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\target\release\sketch-down.exe"; DestDir: "{app}"; DestName: "SketchDown.exe"; Flags: ignoreversion
 
 [Icons]

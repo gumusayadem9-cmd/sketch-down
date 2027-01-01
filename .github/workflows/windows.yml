@@ -32,10 +32,13 @@ jobs:
           & $compiler "/DAppVersion=$version" installer\windows.iss
           if ($LASTEXITCODE) { throw 'Installer compilation failed' }
           if (!(Test-Path dist\SketchDown-Setup-x64.exe)) { throw 'Installer missing' }
+          Copy-Item LICENSE dist\LICENSE.txt
           Copy-Item target\release\sketch-down.exe dist\SketchDown-Portable.exe
       - uses: actions/upload-artifact@v4
         with:
           name: SketchDown-Windows-x64
-          path: dist/*.exe
+          path: |
+            dist/*.exe
+            dist/LICENSE.txt
           if-no-files-found: error
           retention-days: 14

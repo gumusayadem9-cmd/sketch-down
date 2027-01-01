@@ -118,6 +118,10 @@ cargo test --release -- --ignored --nocapture speed   # hız ölçümü
 `.skp` dosyası yazma. Okurken alınmayanlar: çap ve yarıçap ölçüleri, serbest 3B çizgiler, dinamik bileşenlerin
 kuralları; perspektifle gerilmiş dokular yaklaşık gelir, TIFF, TGA ve GIF dokuların yalnızca rengi kalır.
 
+## Lisans
+
+SketchDown [MIT Lisansı](LICENSE) ile dağıtılır. Üçüncü taraf kütüphaneleri ve [SKP test dosyaları](src/import/skp/samples/README.md) kendi lisanslarına tabidir.
+
 ---
 
 SketchUp, Trimble Inc.'in ticari markasıdır. Bu proje Trimble ile bağlantılı değildir ve onun tarafından onaylanmamıştır.

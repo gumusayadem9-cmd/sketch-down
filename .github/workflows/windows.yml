@@ -1,0 +1,41 @@
+name: Windows Build
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select stable Rust for Windows x64
+        run: rustup default stable-x86_64-pc-windows-msvc
+      - name: Test SKP reader
+        run: cargo test --locked --test skp_process
+      - name: Build SketchDown
+        run: cargo build --release --locked
+      - name: Build Turkish installer and portable executable
+        shell: pwsh
+        run: |
+          $compiler = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE) { throw 'Inno Setup installation failed' }
+          }
+          $meta = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $version = $meta.packages[0].version
+          & $compiler "/DAppVersion=$version" installer\windows.iss
+          if ($LASTEXITCODE) { throw 'Installer compilation failed' }
+          if (!(Test-Path dist\SketchDown-Setup-x64.exe)) { throw 'Installer missing' }
+          Copy-Item target\release\sketch-down.exe dist\SketchDown-Portable.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SketchDown-Windows-x64
+          path: dist/*.exe
+          if-no-files-found: error
+          retention-days: 14
